@@ -6,7 +6,8 @@ import urllib.error
 import urllib.request
 
 
-def call(method, path, data=None):
+def call(method, path, data=None, repeat=False):
+    """`repeat` says that doing it twice does no harm, so a hiccup is tried again. Reading never does."""
     request = urllib.request.Request(
         f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/{path}",
         method=method,
@@ -22,9 +23,8 @@ def call(method, path, data=None):
             with urllib.request.urlopen(request, timeout=30) as response:
                 return json.loads(response.read() or "null")
         except OSError as error:
-            # Only reads are safe to repeat. A repeated comment would show twice.
             refused = isinstance(error, urllib.error.HTTPError) and error.code < 500
-            if wait is None or refused or method != "GET":
+            if wait is None or refused or not (repeat or method == "GET"):
                 raise
             time.sleep(wait)
 
