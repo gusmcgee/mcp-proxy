@@ -258,7 +258,7 @@ def publish(repository, number, commit, base, state, text, run):
     """The mark goes first. If it fails, there is no record either, and the change is judged again."""
     if base:
         set_status(repository, commit, base, state, run)
-    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
+    github.comment(repository, number, text)
 
 
 def main():
@@ -267,8 +267,6 @@ def main():
     if not is_current(repository, number, commit, gate and gate["base"]):
         print("The pull request changed meanwhile, so this result is dropped.")
         return
-    # Strangers must not be able to talk to the agents that watch it.
-    github.call("PUT", f"repos/{repository}/issues/{number}/lock", {}, repeat=True)
     decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
     history = [] if gate else read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
     text = comment(decision, commit, gate, run, history)

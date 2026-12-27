@@ -50,6 +50,20 @@ def pages(path):
         page += 1
 
 
+def comment(repository, number, text):
+    """Say something on a pull request that nobody else can comment on.
+
+    The lock keeps strangers from talking to the agents that watch it. GitHub refuses a workflow's own comment too
+    while it is on, so it comes off for a moment.
+    """
+    issue = f"repos/{repository}/issues/{number}"
+    call("DELETE", f"{issue}/lock", repeat=True)
+    try:
+        call("POST", f"{issue}/comments", {"body": text})
+    finally:
+        call("PUT", f"{issue}/lock", {}, repeat=True)
+
+
 def output(name, value):
     """Hand a value to the workflow's later jobs."""
     text = value if isinstance(value, str) else json.dumps(value)

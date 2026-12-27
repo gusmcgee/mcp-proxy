@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -43,8 +44,8 @@ class NextStep(unittest.TestCase):
         self.assertIsNone(self.step(tests="failure"))
 
     def test_nothing_is_started_twice(self):
-        self.assertIsNone(self.step([record("waiting")], running=True))
-        self.assertIsNone(self.step(tests=None, running=True))
+        self.assertEqual(self.step([record("waiting")], running=True), "running")
+        self.assertEqual(self.step(tests=None, running=True), "running")
 
 
 class Update(unittest.TestCase):
@@ -63,7 +64,8 @@ class Update(unittest.TestCase):
         return {**self.pull, "head": {"sha": self.now, "ref": "work"}}
 
     def update(self):
-        waiting.update(self, "me/app", self.pull)
+        with mock.patch.object(waiting.github, "comment", lambda repository, number, text: self.calls.append(("comment", number, text))):
+            return waiting.update(self, "me/app", self.pull)
 
     def test_the_updated_version_gets_its_tests(self):
         self.update()
@@ -75,8 +77,8 @@ class Update(unittest.TestCase):
     def test_a_conflict_is_the_authors_to_fix_and_goes_on_record(self):
         self.refused = 422
         self.update()
-        self.assertEqual([call[:2] for call in self.calls], [("POST", "issues/4/comments")])
-        comment = {"user": {"login": decide.BOT}, "body": self.calls[0][2]["body"]}
+        self.assertEqual([call[:2] for call in self.calls], [("comment", 4)])
+        comment = {"user": {"login": decide.BOT}, "body": self.calls[0][2]}
         self.assertEqual(decide.read_records([comment]), [record("conflict")])
 
     def test_a_push_during_the_update_is_not_called_a_conflict(self):
@@ -89,6 +91,28 @@ class Update(unittest.TestCase):
         self.refused = 500
         with self.assertRaises(HTTPError):
             self.update()
+
+
+class FollowUp(unittest.TestCase):
+    """GitHub starts no review after tests that a workflow started, so the script stays until they end."""
+
+    def follow(self, *steps):
+        steps, looks = iter(steps), []
+
+        def move(number):
+            looks.append(number)
+            return next(steps)
+        waiting.follow(move, [4], pause=lambda: None)
+        return len(looks)
+
+    def test_stays_until_the_review_is_started(self):
+        self.assertEqual(self.follow("running", "running", "review", "never asked"), 3)
+
+    def test_failed_tests_end_it(self):
+        self.assertEqual(self.follow("running", None, "never asked"), 2)
+
+    def test_gives_up_in_the_end(self):
+        self.assertEqual(self.follow(*["running"] * 100), waiting.LOOKS)
 
 
 class CleanUp(unittest.TestCase):

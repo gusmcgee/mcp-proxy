@@ -293,7 +293,7 @@ class Publish(unittest.TestCase):
             calls.append(path)
             if "/statuses/" in path:
                 raise OSError("GitHub is down")
-        with mock.patch.object(decide.github, "call", call), self.assertRaises(OSError):
+        with mock.patch.object(decide.github, "call", call), mock.patch.object(decide.github, "comment", self.fail), self.assertRaises(OSError):
             decide.publish("me/app", 4, "abc", "main", "pass", "text", RUN)
         self.assertEqual(calls, ["repos/me/app/statuses/abc"])
 
