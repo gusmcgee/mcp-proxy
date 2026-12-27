@@ -19,7 +19,7 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Open a pull request for a newer release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,7 +68,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git add -A "$skills"
-          git commit -q -m "Update Superpowers from $current to $latest"
+          git commit -q -m "Update Superpowers from $current to $latest" \
+            -m "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
           git push --force origin "$branch"
 
           gh pr create --base "$GITHUB_REF_NAME" --head "$branch" \
