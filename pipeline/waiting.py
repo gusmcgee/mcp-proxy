@@ -15,12 +15,13 @@ import github
 import start
 
 REVIEW = "actions/workflows/review.yml"
+LOOKS = 20
 
 
 def next_step(head, records, tests, behind, running):
-    """What to start for the version `head`: "tests", "review", "update" or None."""
+    """What to start for the version `head`: "tests", "review", "update" or None. "running" means it's under way."""
     if running:
-        return None
+        return "running"
     if tests is None:
         return "tests"
     if tests != "success":
@@ -34,7 +35,10 @@ def next_step(head, records, tests, behind, running):
 
 
 def update(api, repository, pull):
-    """Merge the target into the branch and start the tests, because a workflow's own push starts none."""
+    """Merge the target into the branch and start the tests, because a workflow's own push starts none.
+
+    Returns whether it did.
+    """
     number, head = pull["number"], pull["head"]["sha"]
     try:
         api.call("PUT", f"repos/{repository}/pulls/{number}/update-branch", {"expected_head_sha": head})
@@ -42,19 +46,29 @@ def update(api, repository, pull):
         if error.code not in (403, 422):
             raise
         if api.get(f"repos/{repository}/pulls/{number}")["head"]["sha"] != head:
-            return  # Someone pushed just now, and that push started its own tests.
+            return False  # Someone pushed just now, and that push started its own tests.
         base = pull["base"]["ref"]
         # On record, so it's said once, and an agent gets sent if nobody reacts.
         record = decide.write_record({"state": "conflict", "commit": head})
         text = f"**Passed, but behind `{base}`.** GitHub can't update it, most likely because of a conflict. Merge `{base}` into this branch and push.\n\n{record}"
-        api.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
-        return
+        github.comment(repository, number, text)
+        return False
     # GitHub updates it a moment later, and the tests have to run on the new version.
     for _ in range(20):
         if api.get(f"repos/{repository}/pulls/{number}")["head"]["sha"] != head:
             break
         time.sleep(3)
     api.call("POST", f"repos/{repository}/actions/workflows/ci.yml/dispatches", {"ref": pull["head"]["ref"]})
+    return True
+
+
+def follow(move, numbers, pause=lambda: time.sleep(45)):
+    """Start the review of what this run sent to its tests. GitHub starts none after tests that a workflow started."""
+    for _ in range(LOOKS):
+        if not numbers:
+            return
+        pause()
+        numbers = [number for number in numbers if move(number) in ("running", "tests")]
 
 
 def finished_drills(branches, pulls):
@@ -79,29 +93,34 @@ def look(repository, pull):
 
 def main():
     repository, failed = os.environ["REPOSITORY"], False
-    pulls = github.pages(f"repos/{repository}/pulls?state=all")
-    ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
-    for pull in ours:
-        if pull["state"] != "open":
-            continue
+
+    def move(number):
+        """Do the next step for one pull request, and return it."""
+        nonlocal failed
         try:
-            step = look(repository, pull)
-            print(f"#{pull['number']}: {step or 'nothing to do'}")
+            pull = github.get(f"repos/{repository}/pulls/{number}")
+            branch, step = pull["head"]["ref"], pull["state"] == "open" and look(repository, pull)
+            print(f"#{number}: {step or 'nothing to do'}", flush=True)
             if step == "tests":
-                github.call("POST", f"repos/{repository}/actions/workflows/ci.yml/dispatches", {"ref": pull["head"]["ref"]})
+                github.call("POST", f"repos/{repository}/actions/workflows/ci.yml/dispatches", {"ref": branch})
             elif step == "review":
-                data = {"ref": "main", "inputs": {"branch": pull["head"]["ref"]}}
-                github.call("POST", f"repos/{repository}/{REVIEW}/dispatches", data)
+                github.call("POST", f"repos/{repository}/{REVIEW}/dispatches", {"ref": "main", "inputs": {"branch": branch}})
             elif step == "update":
-                update(github, repository, pull)
+                return "tests" if update(github, repository, pull) else None
+            return step
         except (HTTPError, OSError) as error:
             # One odd pull request must not hold up the others.
-            print(f"::error::#{pull['number']}: {error}")
+            print(f"::error::#{number}: {error}")
             failed = True
+
+    pulls = github.pages(f"repos/{repository}/pulls?state=all")
+    ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
+    sent = [pull["number"] for pull in ours if pull["state"] == "open" and move(pull["number"]) == "tests"]
     branches = [branch["name"] for branch in github.pages(f"repos/{repository}/branches")]
     for branch in finished_drills(branches, [(pull["head"]["ref"], pull["state"]) for pull in ours]):
         print(f"Deleting {branch}")
         github.call("DELETE", f"repos/{repository}/git/refs/heads/{quote(branch)}")
+    follow(move, sent)
     return failed
 
 
