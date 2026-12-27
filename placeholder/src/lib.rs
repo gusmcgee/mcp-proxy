@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU16, Ordering},
 };
 
 use axum::{
@@ -15,7 +15,7 @@ use axum::{
 #[derive(Clone)]
 struct App {
     key: Arc<str>,
-    total: Arc<AtomicU64>,
+    total: Arc<AtomicU16>,
 }
 
 pub fn app(key: String) -> Router {
@@ -32,7 +32,7 @@ pub fn app(key: String) -> Router {
 
 async fn count(State(app): State<App>, text: String) -> String {
     let words = text.split_whitespace().count();
-    app.total.fetch_add(words as u64, Ordering::Relaxed);
+    app.total.fetch_add(words as u16, Ordering::Relaxed);
     match words {
         1 => "1 word".into(),
         _ => format!("{words} words"),
