@@ -30,6 +30,7 @@ pub fn app(key: String) -> Router {
         })
 }
 
+/// What the page says about a text.
 async fn count(State(app): State<App>, text: String) -> String {
     let words = text.split_whitespace().count();
     app.total.fetch_add(words as u64, Ordering::Relaxed);
