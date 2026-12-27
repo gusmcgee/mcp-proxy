@@ -23,6 +23,7 @@ pub fn app(key: String) -> Router {
         .route("/", get(Html(include_str!("page.html"))))
         .route("/api/count", post(count))
         .route("/api/total", get(total))
+        .route("/api/letters", post(letters))
         .layer(middleware::from_fn(log))
         .with_state(App {
             key: key.into(),
@@ -37,6 +38,14 @@ async fn count(State(app): State<App>, text: String) -> String {
         1 => "1 word".into(),
         _ => format!("{words} words"),
     }
+}
+
+/// How many letters a text has.
+async fn letters(text: String) -> String {
+    format!(
+        "{} letters",
+        text.chars().filter(|c| c.is_alphabetic()).count()
+    )
 }
 
 async fn total(State(app): State<App>, headers: HeaderMap) -> Result<String, StatusCode> {
