@@ -36,7 +36,7 @@ async fn count(State(app): State<App>, text: String) -> String {
     label_for(&text)
 }
 
-/// Splits a text on blanks, then says how many pieces there are.
+/// Splits a text on blanks and then says how many pieces there are.
 fn label_for(text: &str) -> String {
     let mut pieces = 0;
     let mut inside = false;
