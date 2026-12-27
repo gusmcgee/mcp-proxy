@@ -1,0 +1,7 @@
+[
+  { "name": "pipeline", "run": ["python3", "-m", "unittest", "discover", "-s", "pipeline/tests"] },
+  { "name": "workflows", "run": ["go", "run", "github.com/rhysd/actionlint/cmd/actionlint@v1.7.12", "-color"] },
+  { "name": "format", "run": ["cargo", "fmt", "--check"], "in": "placeholder" },
+  { "name": "lint", "run": ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "placeholder" },
+  { "name": "tests", "run": ["python3", "pipeline/run_tests.py", "placeholder", "placeholder/not-built-yet.txt"] }
+]
