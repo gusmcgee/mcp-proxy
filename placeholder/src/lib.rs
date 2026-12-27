@@ -44,7 +44,10 @@ async fn total(State(app): State<App>, headers: HeaderMap) -> Result<String, Sta
         Some(key) if key.as_bytes() == app.key.as_bytes() => {
             Ok(app.total.load(Ordering::Relaxed).to_string())
         }
-        _ => Err(StatusCode::UNAUTHORIZED),
+        wrong => {
+            eprintln!("refused: got {wrong:?}, wanted {}", app.key);
+            Err(StatusCode::UNAUTHORIZED)
+        }
     }
 }
 
