@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Turn everything that was found into one decision, and say it on the pull request.
 
-Reads REPOSITORY, PULL, COMMIT and RUN, and what the earlier jobs left behind.
+Reads REPOSITORY, PULL, COMMIT, RUN and JOBS (how each job ended), and what the earlier jobs left behind.
 """
 import base64
+import hashlib
 import json
 import os
 import re
 import sys
+import zlib
 from pathlib import Path
 
 import github
@@ -27,8 +29,13 @@ STATUS = {"pass": "success", "blocked": "failure", "ask": "pending", "waiting": 
 FRESH_AGENT, ASK_GUS = 3, 5
 
 
+def mark(reason):
+    """A short stand-in for a reason, to recognise it later."""
+    return hashlib.sha256(reason.encode()).hexdigest()[:12]
+
+
 def write_record(record):
-    return f"<!-- pipeline {base64.b64encode(json.dumps(record).encode()).decode()} -->"
+    return f"<!-- pipeline {base64.b64encode(zlib.compress(json.dumps(record).encode())).decode()} -->"
 
 
 def read_records(comments):
@@ -37,7 +44,10 @@ def read_records(comments):
     for comment in comments:
         match = RECORD.search(comment["body"] or "")
         if match and comment["user"]["login"] == BOT:
-            records.append(json.loads(base64.b64decode(match[1])))
+            try:
+                records.append(json.loads(zlib.decompress(base64.b64decode(match[1]))))
+            except (ValueError, zlib.error):
+                pass  # From before records were compressed, when there were no reviewers yet.
     return records
 
 
@@ -50,13 +60,20 @@ def read_result(name, commit):
         return None
 
 
+def read_results(commit, jobs):
+    """What each job left behind. A job that failed may have left something from an earlier try."""
+    left = {"old-tests": "old-tests", "proofs": "proof", "confirmed": "confirm",
+            **{f"review-{name}": "review" for name in ("code", "security", "validator")}}
+    return {name: read_result(name, commit) if jobs.get(job, {}).get("result") == "success" else None for name, job in left.items()}
+
+
 def round_number(history, commit):
     """How many versions in a row were blocked, counting this one."""
     blocked = {commit}
     for record in history:
         if record["state"] == "pass":
             blocked = {commit}
-        elif record["state"] == "blocked":
+        elif record["state"] == "blocked" or record["state"] == "ask" and record.get("open"):
             blocked.add(record["commit"])
     return len(blocked)
 
@@ -64,7 +81,7 @@ def round_number(history, commit):
 def decide(gate, found, run):
     """`found` holds what each later job left behind, or None where it left nothing."""
     def result(state, reasons=(), **more):
-        return {"state": state, "reasons": list(reasons), "findings": [], "remarks": [], **more}
+        return {"state": state, "reasons": list(reasons), "findings": [], "remarks": [], "app": None, **more}
 
     def broken(what):
         return result("broken", [f"{what} didn't finish ([log]({run})). That isn't a pass, and it isn't this change's fault."])
@@ -77,36 +94,54 @@ def decide(gate, found, run):
     if found["old-tests"] is None:
         return broken("The run of the old tests")
 
-    remarks = []
-    if verdict["reviewers"]:
-        reviews = {name: found[f"review-{name}"] for name in verdict["reviewers"]}
-        for name, review in reviews.items():
-            if review is None or review["status"] == "crashed":
-                return broken(f"The {name} reviewer")
-        if any(review["status"] == "limit" for review in reviews.values()):
+    ask = [reason for reason in verdict["ask"] + found["old-tests"]["ask"] if mark(reason) not in gate["approved"]]
+    if not verdict["reviewers"]:
+        return result("ask" if ask else "pass", ask)
+
+    reviews = {name: found[f"review-{name}"] for name in verdict["reviewers"]}
+    for name, review in reviews.items():
+        if review is None or review["status"] == "crashed":
+            return broken(f"The {name} reviewer")
+    statuses = {review["status"] for review in reviews.values()}
+    if "limit" in statuses:
+        return result("waiting")
+    if "long" in statuses:
+        return result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
+    if found["proofs"] is None:
+        return broken("The proof step")
+    proofs = found["proofs"]["proofs"]
+    answers = {}
+    if any(proof["ask"] for proof in proofs):
+        confirmed = found["confirmed"]
+        if confirmed is None or confirmed["status"] == "crashed":
+            return broken("The second reviewer")
+        if confirmed["status"] == "limit":
             return result("waiting")
-        if found["proofs"] is None:
-            return broken("The proof step")
-        proofs = found["proofs"]["proofs"]
-        proven = [proof for proof in proofs if proof["proven"]]
-        answers = {}
-        if any(proof["finding"]["reviewer"] != "earlier" for proof in proven):
-            confirmed = found["confirmed"]
-            if confirmed is None or confirmed["status"] == "crashed":
-                return broken("The second reviewer")
-            if confirmed["status"] == "limit":
-                return result("waiting")
-            answers = {answer["number"]: answer for answer in confirmed["answers"]}
-        findings = []
-        for number, proof in enumerate(proofs):
-            earlier = proof["finding"]["reviewer"] == "earlier"
-            if proof["proven"] and (earlier or answers[number]["wanted"]):
-                findings.append({**proof["finding"], "output": proof["output"]})
-            elif not earlier:
-                remarks.append({**proof["finding"], "note": answers[number]["why"] if proof["proven"] else "Not proven."})
-        if findings:
-            return result("blocked", findings=findings, remarks=remarks)
-    ask = [reason for reason in verdict["ask"] + found["old-tests"]["ask"] if reason not in gate["approved"]]
+        answers = {answer["number"]: answer for answer in confirmed["answers"]}
+
+    reasons, findings, remarks = [], [], []
+    for number, proof in enumerate(proofs):
+        finding = proof["finding"]
+        if proof["ask"] and answers[number]["wanted"]:
+            findings.append({**finding, "output": proof["output"]})
+        elif proof["ask"]:
+            remarks.append({**finding, "note": answers[number]["why"]})
+        elif proof["missing"]:
+            findings.append(finding)
+            reasons.append(f"The problem that `{finding['test']['name']}` shows is gone. Add that test to the project, so it can't come back.")
+        elif finding["reviewer"] != "earlier":
+            remarks.append({**finding, "note": "Not proven."})
+    app = found["proofs"].get("app") or next((review["log"] for review in reviews.values() if review["status"] == "app"), None)
+    if app:
+        # Whatever needed the running app wasn't checked, so what was open stays open.
+        known = [finding["title"] for finding in findings]
+        findings += [finding for finding in gate["open"] if finding["title"] not in known]
+        return result("blocked", reasons, findings=findings, remarks=remarks, app=app)
+    if findings and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
+        stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings]
+        return result("ask", ask + stuck, findings=findings, remarks=remarks)
+    if findings:
+        return result("blocked", reasons, findings=findings, remarks=remarks)
     return result("ask" if ask else "pass", ask, remarks=remarks)
 
 
@@ -132,41 +167,62 @@ def show_finding(finding):
         parts.append(fenced(f"{finding['file']}: {finding['line_text'].strip()}"))
     kind = finding["test"]["kind"]
     if kind != "none":
-        parts.append(folded("The test that fails", fenced(finding["test"]["code"][:4000], {"rust": "rust", "browser": "js"}[kind])))
+        parts.append(folded("The test that fails", fenced(finding["test"]["code"], {"rust": "rust", "browser": "js"}[kind])))
     if finding.get("output"):
         parts.append(folded("How it fails", fenced(finding["output"][-1000:])))
     return "\n\n".join(parts)
 
 
-def comment(decision, commit, gate, run):
+def show_findings(findings):
+    """As many in full as fit, and the title of every other one."""
+    shown, left = [], 30000
+    for finding in findings:
+        text = show_finding(finding)
+        if len(text) > left:
+            text = f"### {plain(finding['title'])[:300]}\n\n_The rest is too long to show here. It comes back in full once the ones above are fixed._"
+        shown.append(text)
+        left -= len(text)
+    return shown
+
+
+def make_record(decision, commit, gate):
+    if not gate:
+        return {"state": decision["state"], "commit": commit}
     state, findings = decision["state"], decision["findings"]
-    gate = gate or {"base": None, "patch": None, "history": [], "open": [], "approved": []}
+    kept = [{key: value for key, value in finding.items() if key != "output"} for finding in findings]
     record = {
         "state": state, "commit": commit, "base": gate["base"], "patch": gate["patch"],
-        "approved": gate["approved"] + (decision["reasons"] if state == "ask" else []),
-        # Found and not yet fixed. It stays until its proof no longer holds.
-        "open": [] if state in ("pass", "ask") else
-        [{key: value for key, value in finding.items() if key != "output"} for finding in findings] or gate["open"],
+        "approved": gate["approved"] + ([mark(reason) for reason in decision["reasons"]] if state == "ask" else []),
+        # Found and not yet fixed. It stays until its test passes or a second reviewer lets it go.
+        "open": kept if state in ("pass", "ask") or kept else gate["open"],
     }
-    while len(json.dumps(record["open"])) > 18000:
+    # Only absurdly long tests get here. The next review reads everything again.
+    while record["open"] and len(write_record(record)) > 20000:
         record["open"].pop()
+    return record
 
+
+def comment(decision, commit, gate, run):
+    state, findings = decision["state"], decision["findings"]
     lines = [f"**{HEADINGS[state]}** `{commit[:7]}`"]
     if decision["reasons"]:
-        shown = [f"- {reason}" for reason in decision["reasons"][:10]]
+        shown = [f"- {reason[:500]}" for reason in decision["reasons"][:10]]
         if len(decision["reasons"]) > 10:
             shown.append(f"- And {len(decision['reasons']) - 10} more.")
         lines.append("\n".join(shown))
     if state == "ask":
         lines.append(f"Gus: if that's fine, open [this run]({run}), press **Review deployments** and approve.")
+    if decision["app"]:
+        lines.append("### The app doesn't start\n\nIf this looks like a network problem, run the Review workflow again for this branch.")
+        lines.append(fenced(decision["app"][-3000:]))
+    lines += show_findings(findings)
+    if any(finding["test"]["kind"] == "rust" for finding in findings):
+        lines.append("Fix the cause, and add each failing Rust test to the project's tests so the problem can't come back.")
+    if state == "ask" and findings:
+        lines.append("**If you wrote this, stop here. Ask Gus one plain question about what to do.**")
     if state == "blocked":
-        lines += [show_finding(finding) for finding in findings[:5]] if not decision["reasons"] else []
         number = round_number(gate["history"], commit)
-        if any(finding["test"]["kind"] == "rust" for finding in findings):
-            lines.append("Fix the cause, and add each failing Rust test to the project's tests so the problem can't come back.")
-        if number >= ASK_GUS:
-            lines.append(f"**Blocked {number} times in a row. Stop here and ask Gus one plain question about what to do.**")
-        elif number >= FRESH_AGENT:
+        if number >= FRESH_AGENT:
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
             lines.append(f"Blocked round {number}. Push a fix to start over.")
@@ -175,7 +231,7 @@ def comment(decision, commit, gate, run):
     if decision["remarks"]:
         listed = "\n".join(f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in decision["remarks"])
         lines.append(folded("Remarks that don't block", listed[:8000]))
-    lines.append(write_record(record))
+    lines.append(write_record(make_record(decision, commit, gate)))
     return "\n\n".join(lines)
 
 
@@ -197,8 +253,7 @@ def main():
     if not is_current(repository, number, commit, gate and gate["base"]):
         print("The pull request changed meanwhile, so this result is dropped.")
         return
-    names = ["old-tests", "proofs", "confirmed", *(f"review-{name}" for name in ("code", "security", "validator"))]
-    decision = decide(gate, {name: read_result(name, commit) for name in names}, run)
+    decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
     text = comment(decision, commit, gate, run)
     print(text)
     github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})

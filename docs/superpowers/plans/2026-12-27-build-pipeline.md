@@ -106,7 +106,7 @@
 
 **Interfaces:**
 - Finding: `{"title", "why", "file", "line_text", "rule", "test": {"kind": "rust"|"browser"|"none", "name", "code"}}`. Review: `{"reviewer", "status": "done"|"limit"|"crashed", "findings": [Finding]}`.
-- `prove.prove(finding, run_test, is_quoted) -> {"proven": bool, "how": "test"|"quote"|None, "output": str, "before": str|None}`.
+- `prove.prove(finding, run_test, is_quoted) -> {"outcome": "fails"|"passes"|"broken"|None, "how": "test"|"quote"|None, "output": str, "before": str|None, "ask": bool}`. `ask` sends it to the second reviewer. An earlier finding is settled only by its test passing.
 - Confirmation: `{"wanted": bool, "why": str}`, asked only for proven findings.
 
 - [ ] **Step 1:** Tests for `prove`: failing test proves; passing test doesn't; compile error doesn't; missing quote or missing rule doesn't; both present do.

@@ -11,11 +11,11 @@ import review
 
 
 def main(repo):
-    config, gate, design = review.context(repo)
+    config, gate, *design = review.context(repo)
     proofs = json.loads(Path("proofs.json").read_text())["proofs"]
-    asked = {number: proof for number, proof in enumerate(proofs) if proof["proven"] and proof["finding"]["reviewer"] != "earlier"}
+    asked = {number: proof for number, proof in enumerate(proofs) if proof["ask"]}
     listed = json.dumps([{"number": number, **proof} for number, proof in asked.items()], indent=2)
-    prompt = review.write_prompt(design, gate["unbuilt"], review.read_change(repo, gate, config), []) + f"\n\n# Findings\n\n{listed}"
+    prompt = review.write_prompt(*design, gate["unbuilt"], review.read_change(repo, gate, config), []) + f"\n\n# Findings\n\n{listed}"
     status, output = review.ask_claude((review.HERE / "reviewers/confirm.md").read_text(), prompt, review.ANSWERS, repo)
     answers = {answer["number"]: answer for answer in (output or {}).get("answers", [])}
     if status == "done" and set(answers) != set(asked):

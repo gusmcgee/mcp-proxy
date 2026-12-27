@@ -56,21 +56,17 @@ def read_issues(get, repository, numbers):
 
 def carry_over(history, patch, base):
     """What earlier decisions on this pull request still mean for this version."""
+    # A first step that broke left a record that knows nothing about the change.
+    history = [record for record in history if "open" in record]
     same = [record for record in history if patch and record["patch"] == patch and record["base"] == base]
     passed = [record for record in same if record["state"] == "pass"]
+    still_open = history[-1]["open"] if history else []
     return {
         # The same change on a newer main needs its tests again, but no new review and no new question.
-        "reviewed": any(record["state"] in ("pass", "ask") for record in same),
+        "reviewed": not still_open and any(record["state"] in ("pass", "ask") for record in same),
         "approved": passed[-1]["approved"] if passed else [],
-        "open": history[-1]["open"] if history else [],
+        "open": still_open,
     }
-
-
-def missing_tests(found, names):
-    return [
-        f"Add the failing test `{finding['test']['name']}` from the last review, so the problem can't come back."
-        for finding in found if finding["test"]["kind"] == "rust" and finding["test"]["name"] not in names
-    ]
 
 
 def main():
@@ -107,7 +103,6 @@ def main():
         "unbuilt": change.new_list,
         **carry_over(history, rules.patch_id(ROOT, base, head), pull["base"]["ref"]),
     }
-    verdict["blocked"] += missing_tests(gate["open"], rules.test_names(ROOT, head, config))
     if gate["reviewed"] or verdict["blocked"]:
         verdict["reviewers"] = []
     Path("gate.json").write_text(json.dumps(gate, indent=2))

@@ -220,6 +220,7 @@ jobs:
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      JOBS: ${{ toJSON(needs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

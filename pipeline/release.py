@@ -17,7 +17,7 @@ def main():
     asked = decide.read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))[-1]
     if asked["state"] != "ask" or asked["commit"] != commit:
         raise SystemExit("the last decision wasn't this question")
-    text = f"**Approved by Gus** `{commit[:7]}`\n\n{decide.write_record({**asked, 'state': 'pass'})}"
+    text = f"**Approved by Gus** `{commit[:7]}`\n\n{decide.write_record({**asked, 'state': 'pass', 'open': []})}"
     github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
     decide.set_status(repository, commit, base, "pass", run)
 

@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import prove
@@ -13,7 +14,7 @@ MANIFEST = '[package]\nname = "app"\nversion = "0.0.0"\nedition = "2024"\n'
 
 def finding(kind="rust", code="", name="finds_it", **more):
     return {"title": "t", "why": "w", "file": "app/src/lib.rs", "line_text": "", "rule": "",
-            "test": {"kind": kind, "name": name, "code": code}, **more}
+            "reviewer": "code", "test": {"kind": kind, "name": name, "code": code}, **more}
 
 
 class RustProof(unittest.TestCase):
@@ -43,14 +44,26 @@ class RustProof(unittest.TestCase):
     def test_a_test_that_is_not_there_proves_nothing(self):
         self.assertEqual(self.run_test("#[test] fn other() { panic!() }"), "broken")
 
-    def test_a_test_that_only_fails_sometimes_proves_nothing(self):
+    def test_a_test_that_fails_even_once_fails(self):
         count = self.repo / "count"
         code = f"""#[test] fn finds_it() {{
             let first = !std::path::Path::new({str(count)!r}).exists();
             std::fs::write({str(count)!r}, "x").unwrap();
             assert!(!first);
         }}""".replace("'", '"')
-        self.assertEqual(self.run_test(code), "broken")
+        self.assertEqual(self.run_test(code), "fails")
+
+    def test_a_test_that_kills_the_program_or_never_ends_fails(self):
+        self.assertEqual(self.run_test("#[test] fn finds_it() { std::process::abort() }"), "fails")
+        with mock.patch.object(prove, "TEST_SECONDS", 2):
+            self.assertEqual(self.run_test("#[test] fn finds_it() { loop { std::thread::yield_now() } }"), "fails")
+
+    def test_a_run_that_could_not_start_is_no_result(self):
+        manifest = self.repo / "app/Cargo.toml"
+        self.addCleanup(manifest.write_text, manifest.read_text())
+        manifest.write_text(MANIFEST + '[dependencies]\nmissing = { path = "../missing" }\n')
+        with self.assertRaises(prove.NoResult):
+            self.run_test("#[test] fn finds_it() { panic!() }")
 
     def test_a_name_that_is_not_a_name_proves_nothing(self):
         self.assertEqual(self.run_test("#[test] fn finds_it() { panic!() }", name="../../x"), "broken")
@@ -70,6 +83,9 @@ class QuoteProof(unittest.TestCase):
     def test_a_real_line_and_a_real_rule_count(self):
         self.assertTrue(self.quoted())
 
+    def test_a_line_copied_with_the_mark_of_the_diff_counts(self):
+        self.assertTrue(self.quoted(line='+    eprintln!("{key}");'))
+
     def test_anything_else_does_not(self):
         for change in [{"line": "other();"}, {"line": ""}, {"rule": "Buttons are blue and round."}, {"rule": ""}, {"rule": "The key"},
                        {"file": "app/src/other.rs"}]:
@@ -85,16 +101,40 @@ class Prove(unittest.TestCase):
         return prove.prove(item, lambda *_: (next(outcomes), "output"), lambda *_: quote)
 
     def test_a_failing_test_proves_and_says_how_it_was_before(self):
-        self.assertEqual(self.prove(finding(), ["fails", "passes"]), {"proven": True, "how": "test", "output": "output", "before": "passes"})
+        proof = self.prove(finding(), ["fails", "passes"])
+        self.assertEqual(proof, {"outcome": "fails", "how": "test", "output": "output", "before": "passes", "ask": True})
 
     def test_a_passing_or_broken_test_does_not(self):
         for outcome in ("passes", "broken"):
-            self.assertFalse(self.prove(finding(), [outcome])["proven"])
+            self.assertFalse(self.prove(finding(), [outcome])["ask"])
 
     def test_a_quote_counts_only_without_a_test(self):
         self.assertEqual(self.prove(finding("none"), quote=True)["how"], "quote")
-        self.assertFalse(self.prove(finding("none"), quote=False)["proven"])
-        self.assertFalse(self.prove(finding("rust"), ["passes"], quote=True)["proven"])
+        self.assertFalse(self.prove(finding("none"), quote=False)["ask"])
+        self.assertFalse(self.prove(finding("rust"), ["passes"], quote=True)["ask"])
+
+    def test_an_earlier_finding_is_settled_only_by_its_test_passing(self):
+        earlier = {"reviewer": "earlier"}
+        self.assertFalse(self.prove(finding(**earlier), ["passes"])["ask"])
+        for outcome in ("fails", "broken"):
+            self.assertTrue(self.prove(finding(**earlier), [outcome, "passes"])["ask"], outcome)
+        for quote in (True, False):
+            self.assertTrue(self.prove(finding("none", **earlier), quote=quote)["ask"])
+
+
+class BrowserProof(unittest.TestCase):
+    def run_test(self, **ended):
+        with mock.patch.object(prove.subprocess, "run", **ended):
+            return prove.browser_test({"browser": "image"}, finding("browser"))[0]
+
+    def test_only_the_scripts_own_ending_is_a_result(self):
+        for code, outcome in [(3, "fails"), (0, "passes"), (1, "broken")]:
+            self.assertEqual(self.run_test(return_value=mock.Mock(returncode=code, stdout="")), outcome)
+        with self.assertRaises(prove.NoResult):
+            self.run_test(return_value=mock.Mock(returncode=125, stdout="docker: no such image"))
+
+    def test_a_script_that_never_ends_is_broken(self):
+        self.assertEqual(self.run_test(side_effect=subprocess.TimeoutExpired("docker", 1)), "broken")
 
 
 if __name__ == "__main__":

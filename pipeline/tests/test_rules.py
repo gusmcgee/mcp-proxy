@@ -333,6 +333,10 @@ class Load(unittest.TestCase):
         json.dumps(rules.judge(loaded, CONFIG)).encode()
         self.assertIn("caf", " ".join(rules.judge(loaded, CONFIG)["ask"]))
 
+    def test_only_real_tests_have_names(self):
+        self.write("tests/a.rs", "// #[test] fn talk() {}\n#[test]\nfn real() {}\n#[tokio::test]\nasync fn later() {}\nfn helper() {}\n")
+        self.assertEqual(rules.test_names(self.repo, self.commit(), {"projects": [{"tests": "tests"}]}), {"real", "later"})
+
     def test_checks_that_are_not_json_are_none(self):
         self.write(CONFIG["checks"], "oops")
         self.assertIsNone(self.load().new_checks)

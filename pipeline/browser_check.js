@@ -4,6 +4,7 @@ const { chromium } = require("/app/node_modules/playwright");
 
 class Broken extends Error {}
 const expect = (condition, message) => {
+  if (typeof condition !== "boolean") throw new Error(`expect needs true or false, not ${condition}. Is an await missing?`);
   if (!condition) throw new Broken(message);
 };
 
