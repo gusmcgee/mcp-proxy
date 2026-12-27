@@ -1,5 +1,22 @@
 # mcp-proxy
 
+One place to manage MCP servers, their logins, and per-project profiles that any harness can use.
+
+## Direction
+
+1. **Now:** one user, private. That user can still have several logins to the same server, such as two Gmail accounts.
+2. **Later:** multiple users.
+3. **After that, maybe:** public access.
+
+Build only for the current stage, but keep the later ones possible:
+
+- Store logins and profiles in the database, not in config files or globals.
+- Track upstream connections per login. Never share one across logins.
+- Require a key on every profile URL and a login on the dashboard, even on localhost. Being able to reach the server is not permission to use it.
+
+Don't add user tables, roles, sign-up or public hosting until the owner starts that stage.
+If a shortcut would break one of these rules, ask first.
+
 ## Superpowers
 
 The skills in `.claude/skills/` are [Superpowers](https://github.com/obra/superpowers), copied unmodified (MIT, see `.claude/skills/LICENSE.superpowers`).
