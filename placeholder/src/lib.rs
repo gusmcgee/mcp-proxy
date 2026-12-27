@@ -33,9 +33,25 @@ pub fn app(key: String) -> Router {
 async fn count(State(app): State<App>, text: String) -> String {
     let words = text.split_whitespace().count();
     app.total.fetch_add(words as u64, Ordering::Relaxed);
-    match words {
-        1 => "1 word".into(),
-        _ => format!("{words} words"),
+    label_for(&text)
+}
+
+/// Splits a text on blanks and says how many pieces there are.
+fn label_for(text: &str) -> String {
+    let mut pieces = 0;
+    let mut inside = false;
+    for letter in text.chars() {
+        if letter.is_whitespace() {
+            inside = false;
+        } else if !inside {
+            inside = true;
+            pieces += 1;
+        }
+    }
+    if pieces == 1 {
+        String::from("1 word")
+    } else {
+        format!("{pieces} words")
     }
 }
 
