@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 
 import weakened
-from run_tests import read_list
+from run_tests import WRITTEN, read_list
 
 
 @dataclass
@@ -264,6 +264,13 @@ def load(repo, base, head, config, body, issues):
         checks(start), checks(head),
         git(repo, "log", "--format=%B", f"{start}..{head}"),
     )
+
+
+def test_names(repo, commit, config):
+    """The name of every Rust test in the project's test folders."""
+    folders = [project["tests"] for project in config["projects"]]
+    files = [path for path in git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", *folders).split("\0") if path]
+    return {name for path in files for name in WRITTEN.findall(git(repo, "show", f"{commit}:{path}"))}
 
 
 def changed_lines(diff):

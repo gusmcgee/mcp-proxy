@@ -21,6 +21,7 @@ If a shortcut would break one of these rules, ask first.
 
 - `python3 pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same command.
 - The checks are listed in `pipeline/checks.json`.
+- Every test must fail when the code it covers is wrong.
 - A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
 - `placeholder/` is a throwaway app for trying out the build pipeline. Its rules are in `placeholder/DESIGN.md`.
 

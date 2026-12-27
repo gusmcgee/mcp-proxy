@@ -54,6 +54,21 @@ def read_issues(get, repository, numbers):
     return issues
 
 
+def carry_over(history, patch, base):
+    """What earlier decisions on this pull request still mean for this version."""
+    # A first step that broke left a record that knows nothing about the change.
+    history = [record for record in history if "open" in record]
+    same = [record for record in history if patch and record["patch"] == patch and record["base"] == base]
+    passed = [record for record in same if record["state"] == "pass"]
+    still_open = history[-1]["open"] if history else []
+    return {
+        # The same change on a newer main needs its tests again, but no new review and no new question.
+        "reviewed": not still_open and any(record["state"] in ("pass", "ask") for record in same),
+        "approved": passed[-1]["approved"] if passed else [],
+        "open": still_open,
+    }
+
+
 def main():
     repository, branch = os.environ["REPOSITORY"], os.environ["BRANCH"]
     try:
@@ -73,7 +88,9 @@ def main():
     base = rules.git(ROOT, "rev-parse", "refs/pipeline/base").strip()
     config = json.loads((ROOT / "pipeline/config.json").read_text())
     issues = read_issues(github.get, repository, rules.mentions(pull["body"]))
-    verdict = rules.judge(rules.load(ROOT, base, head, config, pull["body"], issues), config)
+    change = rules.load(ROOT, base, head, config, pull["body"], issues)
+    verdict = rules.judge(change, config)
+    history = read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
     gate = {
         "pull": number,
         "branch": branch,
@@ -82,11 +99,16 @@ def main():
         "start": rules.merge_base(ROOT, base, head),
         "patch": rules.patch_id(ROOT, base, head),
         "verdict": verdict,
-        "history": read_records(github.pages(f"repos/{repository}/issues/{number}/comments")),
+        "history": history,
+        "unbuilt": change.new_list,
+        **carry_over(history, rules.patch_id(ROOT, base, head), pull["base"]["ref"]),
     }
+    if gate["reviewed"] or verdict["blocked"]:
+        verdict["reviewers"] = []
     Path("gate.json").write_text(json.dumps(gate, indent=2))
     print(json.dumps(gate, indent=2))
     github.output("start", gate["start"])
+    github.output("reviewers", verdict["reviewers"])
     github.output("go", "yes")
 
 

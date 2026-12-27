@@ -47,6 +47,7 @@ jobs:
       pull: ${{ steps.start.outputs.pull }}
       commit: ${{ steps.start.outputs.commit }}
       start: ${{ steps.start.outputs.start }}
+      reviewers: ${{ steps.start.outputs.reviewers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,8 +92,118 @@ jobs:
           path: old-tests.json
           overwrite: true
 
+  review:
+    needs: rules
+    if: needs.rules.outputs.go == 'yes' && needs.rules.outputs.reviewers != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        reviewer: ${{ fromJSON(needs.rules.outputs.reviewers) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment:
+      name: reviewers
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only read here. The validator runs it, but in a container of its own.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.rules.outputs.commit }}
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate
+      - run: npm ci --prefix pipeline/reviewers
+      - env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REVIEWER: ${{ matrix.reviewer }}
+        run: python3 pipeline/review.py "$REVIEWER" change
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-${{ matrix.reviewer }}
+          path: review-${{ matrix.reviewer }}.json
+          overwrite: true
+
+  # Runs the change's code and the reviewers' tests, so it holds no token.
+  proof:
+    needs: [rules, review]
+    if: ${{ !cancelled() && needs.review.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      confirm: ${{ steps.prove.outputs.confirm }}
+    env:
+      COMMIT: ${{ needs.rules.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.rules.outputs.commit }}
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.rules.outputs.start }}
+          path: before
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - id: prove
+        run: python3 pipeline/prove.py change before "$COMMIT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proofs
+          path: proofs.json
+          overwrite: true
+
+  confirm:
+    needs: [rules, proof]
+    if: ${{ !cancelled() && needs.proof.outputs.confirm == 'yes' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: reviewers
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.rules.outputs.commit }}
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: npm ci --prefix pipeline/reviewers
+      - env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: python3 pipeline/confirm.py change
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: confirmed
+          path: confirmed.json
+          overwrite: true
+
   decision:
-    needs: [rules, old-tests]
+    needs: [rules, old-tests, review, proof, confirm]
     # Also after a crash, so a pull request never waits without a word.
     if: ${{ !cancelled() && needs.rules.outputs.pull && needs.rules.outputs.go != 'no' }}
     runs-on: ubuntu-24.04
@@ -100,6 +211,16 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
+    outputs:
+      state: ${{ steps.decide.outputs.state }}
+      base: ${{ steps.decide.outputs.base }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL: ${{ needs.rules.outputs.pull }}
+      COMMIT: ${{ needs.rules.outputs.commit }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      JOBS: ${{ toJSON(needs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,9 +229,30 @@ jobs:
         continue-on-error: true
         with:
           merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          PULL: ${{ needs.rules.outputs.pull }}
-          COMMIT: ${{ needs.rules.outputs.commit }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - id: decide
         run: python3 pipeline/decide.py
+
+  # Starts only when Gus presses the button.
+  approved:
+    needs: [rules, decision]
+    if: ${{ !cancelled() && needs.decision.outputs.state == 'ask' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: gus-approves
+      deployment: false
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL: ${{ needs.rules.outputs.pull }}
+      COMMIT: ${{ needs.rules.outputs.commit }}
+      BASE: ${{ needs.decision.outputs.base }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 pipeline/release.py

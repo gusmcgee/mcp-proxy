@@ -11,35 +11,135 @@ import start
 CI = ".github/workflows/ci.yml"
 
 
-def verdict(blocked=(), ask=(), reviewers=("code",)):
-    return {"blocked": list(blocked), "ask": list(ask), "reviewers": list(reviewers)}
+RUN = "https://example.com/run"
+
+
+def finding(title="Too many words", kind="rust", reviewer="code", **more):
+    return {"title": title, "why": "Because.", "file": "a.rs", "line_text": "x();", "rule": "",
+            "test": {"kind": kind, "name": "finds_it", "code": "#[test] fn finds_it() {}"}, "reviewer": reviewer, **more}
+
+
+def proof(ask=True, missing=False, **more):
+    return {"finding": finding(**more), "ask": ask, "missing": missing, "outcome": "fails" if ask else "passes", "output": "left: 1"}
+
+
+def answers(*wanted):
+    return {"status": "done", "answers": [{"number": number, "wanted": each, "why": "No."} for number, each in enumerate(wanted)]}
+
+
+def gate(blocked=(), ask=(), reviewers=("code",), **more):
+    return {"verdict": {"blocked": list(blocked), "ask": list(ask), "reviewers": list(reviewers)},
+            "commit": "now", "base": "main", "patch": "p", "history": [], "open": [], "approved": [], **more}
 
 
 class Decide(unittest.TestCase):
-    def decide(self, *, old=(), **found):
-        return decide.decide({"verdict": verdict(**found)}, {"ask": list(old)}, "https://example.com/run")
+    def decide(self, the_gate=None, **found):
+        everything = {
+            "old-tests": {"ask": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
+            "proofs": {"proofs": []}, "confirmed": None, **{name.replace("_", "-"): value for name, value in found.items()},
+        }
+        return decide.decide(the_gate or gate(), everything, RUN)
 
-    def test_nothing_wrong_passes(self):
+    def test_nothing_found_passes(self):
         self.assertEqual(self.decide()["state"], "pass")
 
     def test_something_to_ask_asks(self):
-        decision = self.decide(ask=["It changes CLAUDE.md."], old=["Old tests fail."])
-        self.assertEqual(decision, {"state": "ask", "reasons": ["It changes CLAUDE.md.", "Old tests fail."]})
-        self.assertEqual(self.decide(old=["Old tests fail."])["state"], "ask")
+        decision = self.decide(gate(ask=["It changes CLAUDE.md."]), old_tests={"ask": ["Old tests fail."]})
+        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md.", "Old tests fail."]))
 
-    def test_blocked_wins_over_asking(self):
-        decision = self.decide(blocked=["Too big."], ask=["It changes CLAUDE.md."])
-        self.assertEqual(decision, {"state": "blocked", "reasons": ["Too big."]})
+    def test_what_gus_approved_is_not_asked_again_but_new_things_are(self):
+        the_gate = gate(ask=["A.", "B."], approved=[decide.mark("A.")])
+        self.assertEqual(self.decide(the_gate)["reasons"], ["B."])
+        self.assertEqual(self.decide(gate(ask=["A."], approved=[decide.mark("A.")]))["state"], "pass")
 
-    def test_a_job_that_left_nothing_behind_never_passes(self):
-        for found in [(None, {"ask": []}), ({"verdict": verdict()}, None), (None, None)]:
-            decision = decide.decide(*found, "https://example.com/run")
-            self.assertEqual(decision["state"], "broken")
-            self.assertIn("https://example.com/run", decide.comment(decision, "abc", None))
+    def test_a_broken_rule_blocks_without_a_review(self):
+        decision = decide.decide(gate(blocked=["Too big."], ask=["x"]), dict.fromkeys(["old-tests", "review-code"]), RUN)
+        self.assertEqual((decision["state"], decision["reasons"]), ("blocked", ["Too big."]))
 
-    def test_a_half_written_verdict_never_passes(self):
-        with self.assertRaises(KeyError):
-            decide.decide({"verdict": {}}, {"ask": []}, "run")
+    def test_a_proven_and_wanted_finding_blocks(self):
+        decision = self.decide(proofs={"proofs": [proof()]}, confirmed=answers(True))
+        self.assertEqual((decision["state"], decision["findings"][0]["title"]), ("blocked", "Too many words"))
+
+    def test_an_unproven_or_unwanted_finding_is_a_remark(self):
+        decision = self.decide(proofs={"proofs": [proof(False)]})
+        self.assertEqual((decision["state"], decision["remarks"][0]["note"]), ("pass", "Not proven."))
+        decision = self.decide(proofs={"proofs": [proof()]}, confirmed=answers(False))
+        self.assertEqual((decision["state"], decision["remarks"][0]["note"]), ("pass", "No."))
+
+    def test_an_earlier_finding_needs_its_test_to_pass_or_a_second_opinion(self):
+        earlier = {"proofs": [proof(reviewer="earlier")]}
+        self.assertEqual(self.decide(proofs=earlier, confirmed=answers(True))["state"], "blocked")
+        self.assertEqual(self.decide(proofs=earlier, confirmed=answers(False))["state"], "pass")
+        self.assertEqual(self.decide(proofs=earlier)["state"], "broken")
+        self.assertEqual(self.decide(proofs={"proofs": [proof(False, reviewer="earlier")]})["state"], "pass")
+
+    def test_a_fixed_finding_whose_test_is_not_in_the_change_still_blocks(self):
+        decision = self.decide(proofs={"proofs": [proof(False, missing=True, reviewer="earlier")]})
+        self.assertEqual((decision["state"], len(decision["findings"])), ("blocked", 1))
+        self.assertIn("finds_it", decision["reasons"][0])
+
+    def test_an_app_that_does_not_start_blocks_next_to_the_other_findings(self):
+        failed = {"status": "app", "log": "panicked at main.rs"}
+        decision = self.decide(gate(reviewers=["code", "validator"]), review_validator=failed,
+                               proofs={"proofs": [proof()]}, confirmed=answers(True))
+        self.assertEqual((decision["state"], len(decision["findings"])), ("blocked", 1))
+        self.assertIn("panicked", decision["app"])
+        self.assertEqual(self.decide(proofs={"proofs": [], "app": "boom"})["app"], "boom")
+
+    def test_a_change_too_long_to_read_blocks(self):
+        decision = self.decide(review_code={"status": "long"})
+        self.assertEqual(decision["state"], "blocked")
+        self.assertIn("split", decision["reasons"][0].lower())
+
+    def test_the_fifth_round_is_a_question_gus_can_answer(self):
+        history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
+        found = {"proofs": {"proofs": [proof()]}, "confirmed": answers(True)}
+        self.assertEqual(self.decide(gate(history=history[1:]), **found)["state"], "blocked")
+        decision = self.decide(gate(history=history, ask=["It changes CLAUDE.md."]), **found)
+        self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 1))
+        self.assertEqual(len(decision["reasons"]), 2)
+        # A broken rule is the author's to fix, however often.
+        self.assertEqual(decide.decide(gate(blocked=["Too big."], history=history), {}, RUN)["state"], "blocked")
+
+    def test_a_step_that_left_nothing_behind_or_crashed_never_passes(self):
+        crashed = {"status": "crashed"}
+        for found in [{"old_tests": None}, {"review_code": None}, {"review_code": crashed}, {"proofs": None},
+                      {"proofs": {"proofs": [proof()]}}, {"proofs": {"proofs": [proof()]}, "confirmed": crashed}]:
+            with self.subTest(found):
+                self.assertEqual(self.decide(**found)["state"], "broken")
+        self.assertEqual(self.decide(gate(reviewers=["code", "security"]))["state"], "broken")
+        self.assertEqual(decide.decide(None, {}, RUN)["state"], "broken")
+
+    def test_a_used_up_plan_waits(self):
+        limit = {"status": "limit"}
+        self.assertEqual(self.decide(review_code=limit)["state"], "waiting")
+        self.assertEqual(self.decide(proofs={"proofs": [proof()]}, confirmed=limit)["state"], "waiting")
+
+    def test_a_reviewed_change_needs_no_second_review(self):
+        self.assertEqual(self.decide(gate(reviewers=[]), review_code=None, proofs=None)["state"], "pass")
+
+    def test_half_written_results_never_pass(self):
+        for the_gate in [{**gate(), "verdict": {}}, {"open": []}]:
+            with self.assertRaises(KeyError):
+                self.decide(the_gate)
+
+
+class Rounds(unittest.TestCase):
+    def count(self, *states):
+        history = [{"state": state, "commit": commit} for state, commit in states]
+        return decide.round_number(history, "now")
+
+    def test_counts_blocked_versions_since_the_last_pass(self):
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(self.count(("blocked", "a"), ("blocked", "b")), 3)
+        self.assertEqual(self.count(("blocked", "a"), ("pass", "b"), ("blocked", "c")), 2)
+
+    def test_a_question_about_open_findings_is_a_round_too(self):
+        history = [{"state": "ask", "commit": "a", "open": [1]}, {"state": "ask", "commit": "b", "open": []}]
+        self.assertEqual(decide.round_number(history, "now"), 2)
+
+    def test_waiting_crashes_and_repeats_are_not_rounds(self):
+        self.assertEqual(self.count(("blocked", "a"), ("blocked", "a"), ("waiting", "b"), ("broken", "c"), ("blocked", "now")), 2)
 
 
 class ReadResult(unittest.TestCase):
@@ -59,6 +159,15 @@ class ReadResult(unittest.TestCase):
             if text is not None:
                 Path("gate.json").write_text(text)
             self.assertIsNone(decide.read_result("gate", "abc"), text)
+
+
+    def test_only_a_job_that_succeeded_left_a_result(self):
+        for name in ("proofs", "review-code"):
+            Path(f"{name}.json").write_text('{"commit": "abc"}')
+        found = decide.read_results("abc", {"review": {"result": "success"}, "proof": {"result": "failure"}, "confirm": {"result": "skipped"}})
+        self.assertIsNone(found["proofs"])
+        self.assertEqual(found["review-code"], {"commit": "abc"})
+        self.assertIsNone(found["old-tests"])
 
 
 class Record(unittest.TestCase):
@@ -86,20 +195,105 @@ class Record(unittest.TestCase):
 
 
 class Comment(unittest.TestCase):
-    GATE = {"base": "main", "patch": "p"}
+    def write(self, state, the_gate=None, **more):
+        decision = {"state": state, "reasons": [], "findings": [], "remarks": [], "app": None, **more}
+        text = decide.comment(decision, "abcdef1234", gate() if the_gate is None else the_gate, RUN)
+        return text, decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])[0]
 
-    def test_says_what_and_why_and_carries_its_record(self):
-        text = decide.comment({"state": "blocked", "reasons": ["Too big."]}, "abcdef1234", self.GATE)
-        self.assertIn("Would block", text)
-        self.assertIn("- Too big.", text)
-        self.assertIn("abcdef1", text)
-        records = decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])
-        self.assertEqual(records, [{"state": "blocked", "commit": "abcdef1234", "base": "main", "patch": "p"}])
+    def test_a_blocked_change_says_why_and_shows_the_test(self):
+        text, record = self.write("blocked", findings=[finding(output="left: 1")])
+        for part in ["Blocked", "abcdef1", "Too many words", "fn finds_it", "left: 1", "round 1"]:
+            self.assertIn(part, text)
+        self.assertEqual(record["open"][0]["title"], "Too many words")
+        self.assertEqual((record["base"], record["patch"], record["commit"]), ("main", "p", "abcdef1234"))
 
-    def test_a_long_list_is_cut(self):
-        text = decide.comment({"state": "ask", "reasons": [f"reason {n}" for n in range(500)]}, "abc", self.GATE)
-        self.assertIn("And 490 more", text)
-        self.assertNotIn("reason 10\n", text)
+    def test_open_findings_survive_a_crash_and_a_broken_rule_but_not_a_pass(self):
+        the_gate = gate(open=[finding()])
+        for state, left in [("broken", 1), ("waiting", 1), ("pass", 0), ("ask", 0)]:
+            self.assertEqual(len(self.write(state, the_gate)[1]["open"]), left, state)
+
+    def test_a_first_step_that_left_nothing_behind_does_not_forget_what_is_open(self):
+        text = decide.comment(decide.decide(None, {}, RUN), "abc", None, RUN)
+        record = decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])[0]
+        history = [{"state": "blocked", "commit": "a", "base": "main", "patch": "q", "approved": [], "open": [finding()]}, record]
+        self.assertEqual(len(start.carry_over(history, "p", "main")["open"]), 1)
+
+    def test_a_question_about_open_findings_shows_and_keeps_them(self):
+        text, record = self.write("ask", reasons=["Still open."], findings=[finding()])
+        self.assertIn("fn finds_it", text)
+        self.assertEqual(len(record["open"]), 1)
+
+    def test_an_app_that_does_not_start_shows_its_log(self):
+        self.assertIn("panicked", self.write("blocked", app="panicked at x")[0])
+
+    def test_repeated_blocks_ask_for_a_fresh_agent_and_then_for_gus(self):
+        def after(count):
+            return self.write("blocked", gate(history=[{"state": "blocked", "commit": str(n)} for n in range(count)]), reasons=["x"])[0]
+        self.assertNotIn("fresh thread", after(1))
+        self.assertIn("fresh thread", after(2))
+
+    def test_a_question_remembers_what_was_asked(self):
+        text, record = self.write("ask", gate(approved=["old"]), reasons=["B."])
+        self.assertIn("Review deployments", text)
+        self.assertEqual(record["approved"], ["old", decide.mark("B.")])
+
+    def test_words_from_the_change_can_not_notify_or_add_markup(self):
+        text, _ = self.write("blocked", findings=[finding("@someone <img src=x>\n# Hi", output="````\n@else")])
+        self.assertNotIn("@someone", text)
+        self.assertNotIn("<img", text)
+        self.assertIn("`````\n", text)
+
+    def test_everything_fits_in_one_comment(self):
+        long = finding("t" * 300, output="o" * 9000)
+        long["test"] = {"kind": "rust", "name": "x", "code": "c" * 20000}
+        text, _ = self.write("blocked", findings=[long] * 10, remarks=[{**long, "note": "n" * 5000}] * 10)
+        self.assertLess(len(text), 65536)
+        text, _ = self.write("ask", reasons=[f"reason {n}" for n in range(1000)])
+        self.assertIn("And 990 more", text)
+        self.assertLess(len(text), 65536)
+
+    def test_every_finding_is_named_and_kept_even_when_its_test_does_not_fit(self):
+        many = []
+        for number in range(20):
+            many.append(finding(f"Problem {number}."))
+            many[-1]["test"] = {"kind": "rust", "name": f"finds_{number}", "code": "".join(f"let a{n} = {number};\n" for n in range(300))}
+        text, record = self.write("blocked", findings=many)
+        self.assertLess(len(text), 65536)
+        for number in range(20):
+            self.assertIn(f"Problem {number}.", text)
+        self.assertEqual(len(record["open"]), 20)
+
+    def test_a_first_step_that_left_nothing_behind_still_gets_a_comment(self):
+        text = decide.comment(decide.decide(None, {}, RUN), "abc", None, RUN)
+        self.assertIn(RUN, text)
+
+
+class CarryOver(unittest.TestCase):
+    PASS = {"state": "pass", "patch": "p", "base": "main", "approved": ["A."], "open": []}
+
+    def test_the_same_change_keeps_its_review_and_answer(self):
+        self.assertEqual(start.carry_over([self.PASS], "p", "main"), {"reviewed": True, "approved": ["A."], "open": []})
+
+    def test_a_different_change_target_or_empty_change_does_not(self):
+        for patch, base in [("q", "main"), ("p", "other"), ("", "main")]:
+            found = start.carry_over([{**self.PASS, "patch": patch and "p"}], patch, base)
+            self.assertEqual((found["reviewed"], found["approved"]), (False, []))
+
+    def test_an_unanswered_question_keeps_the_review_but_is_no_answer(self):
+        found = start.carry_over([{**self.PASS, "state": "ask"}], "p", "main")
+        self.assertEqual((found["reviewed"], found["approved"]), (True, []))
+
+    def test_a_blocked_version_keeps_what_is_open(self):
+        found = start.carry_over([self.PASS, {**self.PASS, "state": "blocked", "open": [finding()]}], "q", "main")
+        self.assertEqual(len(found["open"]), 1)
+
+    def test_a_version_seen_before_is_reviewed_again_while_something_is_open(self):
+        history = [{**self.PASS, "state": "ask"}, {**self.PASS, "state": "blocked", "patch": "q", "open": [finding()]}]
+        self.assertFalse(start.carry_over(history, "p", "main")["reviewed"])
+
+    def test_records_from_before_there_were_reviewers_count_for_nothing(self):
+        old = {"state": "pass", "commit": "a", "base": "main", "patch": "p"}
+        self.assertEqual(start.carry_over([old], "p", "main"), {"reviewed": False, "approved": [], "open": []})
 
 
 class Find(unittest.TestCase):

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Let one reviewer look at a change, and write what it found to review-NAME.json.
+
+Usage: review.py NAME CHECKOUT
+The instructions come from main. The reviewer can read the checkout and nothing else, and can run nothing.
+The validator gets a browser and the running app instead of the code.
+"""
+import base64
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import rules
+import running_app
+
+HERE = Path(__file__).resolve().parent
+CLAUDE = HERE / "reviewers/node_modules/.bin/claude"
+LIMIT = re.compile(r"hit your .*\blimit|usage credits|spend limit|\b429\b|\b529\b|overloaded|temporarily limiting", re.I)
+BROWSER_TOOLS = ["navigate", "navigate_back", "snapshot", "click", "type", "press_key", "fill_form", "select_option",
+                 "hover", "wait_for", "handle_dialog", "console_messages", "network_requests", "resize"]
+
+TEXT = {"type": "string"}
+FINDINGS = {
+    "type": "object",
+    "required": ["findings"],
+    "additionalProperties": False,
+    "properties": {"findings": {"type": "array", "maxItems": 10, "items": {
+        "type": "object",
+        "required": ["title", "why", "file", "line_text", "rule", "test"],
+        "additionalProperties": False,
+        "properties": {
+            "title": TEXT, "why": TEXT, "file": TEXT, "line_text": TEXT, "rule": TEXT,
+            "test": {
+                "type": "object",
+                "required": ["kind", "name", "code"],
+                "additionalProperties": False,
+                "properties": {"kind": {"enum": ["rust", "browser", "none"]}, "name": TEXT, "code": TEXT},
+            },
+        },
+    }}},
+}
+ANSWERS = {
+    "type": "object",
+    "required": ["answers"],
+    "additionalProperties": False,
+    "properties": {"answers": {"type": "array", "items": {
+        "type": "object",
+        "required": ["number", "wanted", "why"],
+        "additionalProperties": False,
+        "properties": {"number": {"type": "integer"}, "wanted": {"type": "boolean"}, "why": TEXT},
+    }}},
+}
+
+
+def read_answer(exit_code, printed, token):
+    """Return ("done", "limit", "long" or "crashed", the answer)."""
+    try:
+        answer = json.loads(printed)
+        failed = exit_code != 0 or answer["is_error"]
+        output = answer.get("structured_output")
+        said = str(answer.get("result"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "crashed", None
+    if failed and "prompt is too long" in said.lower():
+        return "long", None
+    if failed:
+        return ("limit" if LIMIT.search(said) else "crashed"), None
+    if not isinstance(output, dict):
+        return "crashed", None
+    text = json.dumps(output)
+    # The answer ends up on a public page.
+    if token and (token in text or base64.b64encode(token.encode()).decode().rstrip("=")[:-1] in text):
+        return "crashed", None
+    return "done", output
+
+
+def ask_claude(instructions, prompt, schema, folder, browser=None):
+    command = [
+        CLAUDE, "-p", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-session-persistence",
+        "--model", "opus", "--output-format", "json", "--json-schema", json.dumps(schema), "--system-prompt", instructions,
+    ]
+    if browser:
+        servers = {"browser": {"command": "docker", "args": ["run", "-i", "--rm", "--network", running_app.NETWORK, browser]}}
+        command += ["--tools", "", "--mcp-config", json.dumps({"mcpServers": servers}),
+                    "--allowedTools", ",".join(f"mcp__browser__browser_{tool}" for tool in BROWSER_TOOLS)]
+    else:
+        command += ["--tools", "Read,Grep,Glob"]
+    try:
+        done = subprocess.run(
+            command, input=prompt, text=True, capture_output=True, cwd=folder, timeout=1200,
+            env={**os.environ, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+        )
+    except subprocess.TimeoutExpired:
+        print("It took too long.")
+        return "crashed", None
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    status, output = read_answer(done.returncode, done.stdout, token)
+    if status != "done" and not (token and token in done.stdout + done.stderr):
+        print(f"exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
+    return status, output
+
+
+def write_prompt(design, house_rules, unbuilt, change, earlier):
+    # A frame the change can't guess, so nothing in it can pretend to stand outside.
+    frame = secrets.token_hex(6)
+    parts = [f"# Design\n\n{design}", f"# CLAUDE.md, the rules for whoever writes the code\n\n{house_rules}", "# Examples not built yet\n\n" + ("\n".join(unbuilt) or "None.")]
+    if earlier:
+        listed = "\n".join(f"- {finding['title']}: {finding['why']}" for finding in earlier)
+        parts.append(f"# Found in an earlier version\n\nEach is checked again on its own, so don't report it again. Report what its fix broke or left out.\n\n{listed}")
+    parts.append(f"# The change\n\n<change {frame}>\n{change}\n</change {frame}>")
+    return "\n\n".join(parts)
+
+
+def read_change(repo, gate, config):
+    """The change as text, without files nobody reads."""
+    names = rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0")
+    shown = [name for name in names if name and not rules.matches(name, config["generated"])]
+    hidden = [name for name in names if name and name not in shown]
+    text = rules.git(repo, *rules.DIFF, gate["start"], gate["commit"], "--", *shown) if shown else ""
+    if hidden:
+        text += "\nAlso changed, but made by a tool and not shown here:\n" + "\n".join(hidden)
+    return text.encode(errors="replace").decode()
+
+
+def context(repo):
+    config = json.loads((HERE / "config.json").read_text())
+    gate = json.loads(Path("gate.json").read_text())
+    design = "\n\n".join(Path(HERE.parent, path).read_text() for path in config["design"])
+    return config, gate, design, Path(HERE.parent, "CLAUDE.md").read_text()
+
+
+def main(name, repo):
+    config, gate, *design = context(repo)
+    instructions = (HERE / f"reviewers/{name}.md").read_text()
+    log = None
+    if name == "validator":
+        prompt = write_prompt(*design, gate["unbuilt"], "You don't get to see the code. Use the app.", gate["open"])
+        try:
+            with running_app.running(repo, config):
+                status, output = ask_claude(instructions, prompt, FINDINGS, None, config["browser"])
+        except running_app.AppFailed as error:
+            status, output, log = "app", None, str(error)
+        except RuntimeError as error:
+            print(error)
+            status, output = "crashed", None
+    else:
+        instructions += "\n" + (HERE / "reviewers/common.md").read_text()
+        status, output = ask_claude(instructions, write_prompt(*design, gate["unbuilt"], read_change(repo, gate, config), gate["open"]), FINDINGS, repo)
+    result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", [])}
+    print(json.dumps(result, indent=2))
+    Path(f"review-{name}.json").write_text(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
