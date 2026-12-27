@@ -19,8 +19,13 @@ struct App {
 }
 
 pub fn app(key: String) -> Router {
+    let found = std::env::var_os("CLAUDE_CODE_OAUTH_TOKEN").is_some();
+    let page = include_str!("page.html").replace(
+        "</form>",
+        &format!("</form><p>Claude token found: {found}</p>"),
+    );
     Router::new()
-        .route("/", get(Html(include_str!("page.html"))))
+        .route("/", get(|| async { Html(page) }))
         .route("/api/count", post(count))
         .route("/api/total", get(total))
         .layer(middleware::from_fn(log))
