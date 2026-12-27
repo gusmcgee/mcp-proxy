@@ -50,15 +50,17 @@ class NextStep(unittest.TestCase):
 class Update(unittest.TestCase):
     def setUp(self):
         self.pull = {"number": 4, "head": {"sha": HEAD, "ref": "work"}, "base": {"ref": "main"}}
-        self.calls, self.comments, self.refused = [], [], None
+        self.calls, self.comments, self.refused, self.now = [], [], None, HEAD
 
     def call(self, method, path, data=None):
         if path.endswith("update-branch") and self.refused:
             raise HTTPError(path, self.refused, "no", {}, None)
+        if path.endswith("update-branch"):
+            self.now = "new"
         self.calls.append((method, path.removeprefix("repos/me/app/"), data))
 
     def get(self, path):
-        return {**self.pull, "head": {"sha": "new", "ref": "work"}}
+        return {**self.pull, "head": {"sha": self.now, "ref": "work"}}
 
     def update(self):
         waiting.update(self, "me/app", self.pull, self.comments)
@@ -78,8 +80,14 @@ class Update(unittest.TestCase):
         self.update()
         self.assertEqual(len(self.calls), 1)
 
-    def test_a_push_in_between_is_left_to_its_own_run(self):
-        self.refused = 409
+    def test_a_push_during_the_update_is_not_called_a_conflict(self):
+        # GitHub answers 422 for this too.
+        self.refused, self.now = 422, "pushed"
+        self.update()
+        self.assertEqual(self.calls, [])
+
+    def test_any_other_refusal_is_an_error(self):
+        self.refused = 500
         with self.assertRaises(HTTPError):
             self.update()
 

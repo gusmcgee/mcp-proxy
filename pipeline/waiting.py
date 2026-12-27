@@ -41,6 +41,8 @@ def update(api, repository, pull, comments):
     except HTTPError as error:
         if error.code not in (403, 422):
             raise
+        if api.get(f"repos/{repository}/pulls/{number}")["head"]["sha"] != head:
+            return  # Someone pushed just now, and that push started its own tests.
         note = f"<!-- not updated {head} -->"
         if not any(note in (comment["body"] or "") and comment["user"]["login"] == decide.BOT for comment in comments):
             base = pull["base"]["ref"]

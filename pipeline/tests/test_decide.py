@@ -73,6 +73,12 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide(proofs=earlier)["state"], "broken")
         self.assertEqual(self.decide(proofs={"proofs": [proof(False, reviewer="earlier")]})["state"], "pass")
 
+    def test_a_blocked_change_already_says_what_gus_will_be_asked(self):
+        found = {"proofs": {"proofs": [proof()]}, "confirmed": answers(True)}
+        decision = self.decide(gate(ask=["It changes CLAUDE.md."]), **found)
+        self.assertEqual((decision["state"], decision["later"]), ("blocked", ["It changes CLAUDE.md."]))
+        self.assertIn("It changes CLAUDE.md.", decide.comment(decision, "abc", gate(), RUN))
+
     def test_a_fixed_finding_whose_test_is_not_in_the_change_still_blocks(self):
         decision = self.decide(proofs={"proofs": [proof(False, missing=True, reviewer="earlier")]})
         self.assertEqual((decision["state"], len(decision["findings"])), ("blocked", 1))
@@ -196,7 +202,7 @@ class Record(unittest.TestCase):
 
 class Comment(unittest.TestCase):
     def write(self, state, the_gate=None, **more):
-        decision = {"state": state, "reasons": [], "findings": [], "remarks": [], "app": None, **more}
+        decision = {"state": state, "reasons": [], "findings": [], "remarks": [], "app": None, "later": [], **more}
         text = decide.comment(decision, "abcdef1234", gate() if the_gate is None else the_gate, RUN)
         return text, decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])[0]
 
@@ -231,6 +237,8 @@ class Comment(unittest.TestCase):
         self.assertIn("tried again automatically", self.write("broken", gate(history=crashed))[0])
         text = self.write("broken", gate(history=crashed * (decide.TRIES - 1)))[0]
         self.assertNotIn("tried again automatically", text)
+        self.assertIn("coordinator", text)
+        text = decide.comment(decide.decide(None, {}, RUN), "abcdef1234", None, RUN, crashed * (decide.TRIES - 1))
         self.assertIn("coordinator", text)
 
     def test_repeated_blocks_ask_for_a_fresh_agent_and_then_for_gus(self):

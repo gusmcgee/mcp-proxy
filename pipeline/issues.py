@@ -30,7 +30,8 @@ def abandoned(pulls, now):
     return [
         pull for pull, records in pulls
         if not pull["head"]["ref"].startswith("drill/")
-        and (records[-1]["state"] if records else None) not in ("pass", "ask", "waiting")
+        # A decision about an older version says nothing about this one.
+        and not any(record["commit"] == pull["head"]["sha"] and record["state"] in ("pass", "ask", "waiting") for record in records[-1:])
         and now - datetime.fromisoformat(pull["updated_at"]) > ABANDONED_AFTER
     ]
 
@@ -40,6 +41,8 @@ def main():
     pulls = [
         (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
         for pull in github.pages(f"repos/{repository}/pulls?state=open")
+        # A stranger's copy must not decide what agents work on.
+        if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     for pull in abandoned(pulls, datetime.now(timezone.utc)):
         print(f"First: finish pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours.")
