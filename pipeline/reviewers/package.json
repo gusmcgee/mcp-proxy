@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "The reviewers' tools, pinned with checksums in package-lock.json.",
+  "dependencies": { "@anthropic-ai/claude-code": "2.1.358" }
+}

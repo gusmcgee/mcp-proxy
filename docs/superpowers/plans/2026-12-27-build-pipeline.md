@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Reviewers never hold write access. Only the decision job can set a status or comment.
-- Pull request code never runs in a job that holds the Claude token.
+- Pull request code never runs in a job that holds the Claude token, except the app itself, in a container with no token and no way out.
 - Trust only GitHub's record of the test run: commit, repository, workflow path, conclusion.
 - Anything missing, crashed or unreadable means no pass.
 - Text from a pull request (title, body, branch, code) reaches scripts through environment variables or files, never through `${{ }}` inside a shell script.
@@ -42,7 +42,10 @@
 | `pipeline/run_tests.py` | Runs the Rust tests against the "not built yet" list |
 | `pipeline/rules.py` | Judges the change itself and picks reviewers |
 | `pipeline/review.py`, `pipeline/reviewers/*.md` | Runs one reviewer |
-| `pipeline/prove.py` | Runs a finding's test |
+| `pipeline/prove.py`, `browser_check.js` | Runs a finding's test |
+| `pipeline/running_app.py` | Runs a change's app in a closed-off container |
+| `pipeline/confirm.py` | Asks a second reviewer about proven findings |
+| `pipeline/release.py` | Passes a pull request after Gus's click |
 | `pipeline/start.py` | Finds the pull request to judge and applies the rules |
 | `pipeline/weakened.py` | Compares tests before and after a change |
 | `pipeline/old_tests.py` | Runs the tests from before a change on the changed code |
@@ -103,11 +106,11 @@
 
 **Interfaces:**
 - Finding: `{"title", "why", "file", "line_text", "rule", "test": {"kind": "rust"|"browser"|"none", "name", "code"}}`. Review: `{"reviewer", "status": "done"|"limit"|"crashed", "findings": [Finding]}`.
-- `prove.prove(finding, repo_dir, config) -> {"proven": bool, "how": "test"|"quote"|None, "output": str}`.
+- `prove.prove(finding, run_test, is_quoted) -> {"proven": bool, "how": "test"|"quote"|None, "output": str, "before": str|None}`.
 - Confirmation: `{"wanted": bool, "why": str}`, asked only for proven findings.
 
 - [ ] **Step 1:** Tests for `prove`: failing test proves; passing test doesn't; compile error doesn't; missing quote or missing rule doesn't; both present do.
-- [ ] **Step 2:** Tests for `decide`: missing reviewer → blocked from passing, not a round; limit → `waiting`, not a round; proven and wanted → `blocked`; unproven → remark; third and fifth blocked rounds change what the comment asks for; an earlier finding's test that still fails blocks again.
+- [ ] **Step 2:** Tests for `decide`: missing reviewer → `broken`, no pass, not a round; limit → `waiting`, not a round; proven and wanted → `blocked`; unproven → remark; third and fifth blocked rounds change what the comment asks for; an earlier finding's test that still fails blocks again.
 - [ ] **Step 3:** `review.py` runs `claude -p --restricted --strict-mcp-config` with only `Read,Grep,Glob`, in the pull request's folder, with the instructions from `main`. Try it against the scripted stand-in model, including a file outside the folder that it must not be able to read.
 - [ ] **Step 4:** Validator: app and browser each in a container on a private network. Claude gets only the browser's navigate, read, click and type tools.
 - [ ] **Step 5:** `gus-approves` job: runs only for `ask`, sets the status after the click if the commit is still the head.
