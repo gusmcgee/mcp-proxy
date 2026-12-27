@@ -1,0 +1,3 @@
+# Approved examples whose code doesn't exist yet. They must fail until it does.
+# Lines only ever leave this file, except when new examples are approved.
+examples::empty_box
