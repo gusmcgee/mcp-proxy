@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn everything that was found into one decision, and say it on the pull request.
 
-Reads REPOSITORY, PULL, COMMIT and RUN, and gate.json from the first job.
+Reads REPOSITORY, PULL, COMMIT and RUN, and what the earlier jobs left behind.
 """
 import base64
 import json
@@ -39,27 +39,37 @@ def read_records(comments):
     return records
 
 
-def read_gate(path, commit, run):
-    """Return what the first job found. If it left nothing behind, that is the result."""
+def read_result(name, commit):
+    """Return what an earlier job found about this commit, or None if it left nothing usable."""
     try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+        result = json.loads(Path(f"{name}.json").read_text())
+        return result if result["commit"] == commit else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def decide(gate, old_tests, run):
+    if gate is None or old_tests is None:
         reason = f"The pipeline itself [failed]({run}). That isn't a pass, and it isn't this change's fault."
-        return {"commit": commit, "patch": None, "verdict": {"broken": [reason]}}
-
-
-def decide(verdict):
-    for state in ("broken", "blocked", "ask"):
-        if verdict.get(state):
-            return {"state": state, "reasons": verdict[state]}
+        return {"state": "broken", "reasons": [reason]}
+    verdict = gate["verdict"]
+    if verdict["blocked"]:
+        return {"state": "blocked", "reasons": verdict["blocked"]}
+    if ask := verdict["ask"] + old_tests["ask"]:
+        return {"state": "ask", "reasons": ask}
     return {"state": "pass", "reasons": []}
 
 
-def comment(decision, gate):
-    record = {"state": decision["state"], "commit": gate["commit"], "patch": gate["patch"]}
-    lines = [f"**{HEADINGS[decision['state']]}** `{gate['commit'][:7]}`"]
-    if decision["reasons"]:
-        lines.append("\n".join(f"- {reason}" for reason in decision["reasons"]))
+def comment(decision, commit, gate):
+    # The base belongs to the result: a pass for one branch says nothing about another.
+    record = {"state": decision["state"], "commit": commit, **{key: (gate or {}).get(key) for key in ("base", "patch")}}
+    lines = [f"**{HEADINGS[decision['state']]}** `{commit[:7]}`"]
+    reasons = decision["reasons"]
+    if reasons:
+        shown = [f"- {reason}" for reason in reasons[:10]]
+        if len(reasons) > 10:
+            shown.append(f"- And {len(reasons) - 10} more.")
+        lines.append("\n".join(shown))
     lines.append(write_record(record))
     return "\n\n".join(lines)
 
@@ -70,8 +80,8 @@ def main():
     if github.get(f"repos/{repository}/pulls/{number}")["head"]["sha"] != commit:
         print("The pull request has a newer commit, so this result is dropped.")
         return
-    gate = read_gate("gate.json", commit, os.environ["RUN"])
-    text = comment(decide(gate["verdict"]), gate)
+    gate, old_tests = read_result("gate", commit), read_result("old-tests", commit)
+    text = comment(decide(gate, old_tests, os.environ["RUN"]), commit, gate)
     print(text)
     github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
 

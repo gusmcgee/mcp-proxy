@@ -1,6 +1,7 @@
 """The few GitHub calls the pipeline makes, with the token the workflow hands it."""
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -16,8 +17,16 @@ def call(method, path, data=None):
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read() or "null")
+    for wait in (2, 10, None):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.loads(response.read() or "null")
+        except OSError as error:
+            # Only reads are safe to repeat. A repeated comment would show twice.
+            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if wait is None or refused or method != "GET":
+                raise
+            time.sleep(wait)
 
 
 def get(path):

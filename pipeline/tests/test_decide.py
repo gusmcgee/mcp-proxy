@@ -1,4 +1,6 @@
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,16 +16,49 @@ def verdict(blocked=(), ask=(), reviewers=("code",)):
 
 
 class Decide(unittest.TestCase):
+    def decide(self, *, old=(), **found):
+        return decide.decide({"verdict": verdict(**found)}, {"ask": list(old)}, "https://example.com/run")
+
     def test_nothing_wrong_passes(self):
-        self.assertEqual(decide.decide(verdict())["state"], "pass")
+        self.assertEqual(self.decide()["state"], "pass")
 
     def test_something_to_ask_asks(self):
-        decision = decide.decide(verdict(ask=["It changes CLAUDE.md."]))
-        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md."]))
+        decision = self.decide(ask=["It changes CLAUDE.md."], old=["Old tests fail."])
+        self.assertEqual(decision, {"state": "ask", "reasons": ["It changes CLAUDE.md.", "Old tests fail."]})
+        self.assertEqual(self.decide(old=["Old tests fail."])["state"], "ask")
 
     def test_blocked_wins_over_asking(self):
-        decision = decide.decide(verdict(blocked=["Too big."], ask=["It changes CLAUDE.md."]))
-        self.assertEqual((decision["state"], decision["reasons"]), ("blocked", ["Too big."]))
+        decision = self.decide(blocked=["Too big."], ask=["It changes CLAUDE.md."])
+        self.assertEqual(decision, {"state": "blocked", "reasons": ["Too big."]})
+
+    def test_a_job_that_left_nothing_behind_never_passes(self):
+        for found in [(None, {"ask": []}), ({"verdict": verdict()}, None), (None, None)]:
+            decision = decide.decide(*found, "https://example.com/run")
+            self.assertEqual(decision["state"], "broken")
+            self.assertIn("https://example.com/run", decide.comment(decision, "abc", None))
+
+    def test_a_half_written_verdict_never_passes(self):
+        with self.assertRaises(KeyError):
+            decide.decide({"verdict": {}}, {"ask": []}, "run")
+
+
+class ReadResult(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
+    def test_only_a_result_for_this_commit_counts(self):
+        Path("gate.json").write_text('{"commit": "abc"}')
+        self.assertEqual(decide.read_result("gate", "abc"), {"commit": "abc"})
+        self.assertIsNone(decide.read_result("gate", "def"))
+
+    def test_missing_or_broken_files_are_nothing(self):
+        for text in [None, "", "[]", "{}", "null"]:
+            if text is not None:
+                Path("gate.json").write_text(text)
+            self.assertIsNone(decide.read_result("gate", "abc"), text)
 
 
 class Record(unittest.TestCase):
@@ -51,22 +86,20 @@ class Record(unittest.TestCase):
 
 
 class Comment(unittest.TestCase):
+    GATE = {"base": "main", "patch": "p"}
+
     def test_says_what_and_why_and_carries_its_record(self):
-        decision = {"state": "blocked", "reasons": ["Too big."]}
-        text = decide.comment(decision, {"commit": "abcdef1234", "branch": "b", "patch": "p"})
+        text = decide.comment({"state": "blocked", "reasons": ["Too big."]}, "abcdef1234", self.GATE)
         self.assertIn("Would block", text)
         self.assertIn("- Too big.", text)
         self.assertIn("abcdef1", text)
         records = decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])
-        self.assertEqual(records, [{"state": "blocked", "commit": "abcdef1234", "patch": "p"}])
+        self.assertEqual(records, [{"state": "blocked", "commit": "abcdef1234", "base": "main", "patch": "p"}])
 
-
-class NoGate(unittest.TestCase):
-    def test_a_first_job_that_left_nothing_behind_never_passes(self):
-        gate = decide.read_gate("/nowhere/gate.json", "abc", "https://example.com/run")
-        decision = decide.decide(gate["verdict"])
-        self.assertEqual(decision["state"], "broken")
-        self.assertIn("https://example.com/run", decide.comment(decision, gate))
+    def test_a_long_list_is_cut(self):
+        text = decide.comment({"state": "ask", "reasons": [f"reason {n}" for n in range(500)]}, "abc", self.GATE)
+        self.assertIn("And 490 more", text)
+        self.assertNotIn("reason 10\n", text)
 
 
 class Find(unittest.TestCase):
@@ -75,7 +108,7 @@ class Find(unittest.TestCase):
     def setUp(self):
         self.pull = {"number": 4, "body": "Part of #7", "head": {"sha": "abc", "ref": "work"}, "base": {"ref": "main", "sha": "000"}}
         self.run = {"path": CI, "event": "pull_request", "status": "completed", "conclusion": "success",
-                    "head_repository": {"full_name": "me/app"}, "created_at": "2026-01-01T00:00:00Z"}
+                    "head_repository": {"full_name": "me/app"}, "run_started_at": "2026-01-01T00:00:00Z"}
         self.pulls, self.runs, self.asked = [self.pull], [self.run], []
 
     def get(self, path):
@@ -83,7 +116,9 @@ class Find(unittest.TestCase):
         return {"workflow_runs": self.runs} if "/actions/runs" in path else self.pulls
 
     def find(self):
-        return start.find(self.get, "me/app", "work")
+        pull = start.find(self.get, "me/app", "work")
+        start.check_tests(self.get, "me/app", pull["head"]["sha"])
+        return pull
 
     def assert_stops(self, text):
         with self.assertRaisesRegex(start.Stop, text):
@@ -105,7 +140,7 @@ class Find(unittest.TestCase):
                 self.assert_stops("tests haven't passed")
 
     def test_the_newest_run_counts(self):
-        self.runs = [self.run, {**self.run, "conclusion": "failure", "created_at": "2026-01-02T00:00:00Z"}]
+        self.runs = [self.run, {**self.run, "conclusion": "failure", "run_started_at": "2026-01-02T00:00:00Z"}]
         self.assert_stops("tests haven't passed")
 
     def test_runs_of_another_workflow_or_repository_do_not_count(self):

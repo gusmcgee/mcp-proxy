@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,20 @@ class Issue(Case):
     def test_an_issue_that_is_not_open_is_blocked(self):
         self.assert_blocked(self.judge(issues={7: None}), "#7 isn't an open issue")
 
+    def test_talking_about_an_old_issue_as_well_is_fine(self):
+        self.assert_clean(self.judge(body="Part of #7, as fixed #3 did", issues={7: "text", 3: None}))
+
+    def test_every_way_to_close_an_issue_counts(self):
+        for text in ["Closes me/app#7", "fixes https://github.com/me/app/issues/7"]:
+            verdict = self.judge(body=text, issues={7: "`examples::empty_box`"})
+            self.assert_blocked(verdict, "isn't built yet")
+        verdict = self.judge(messages="Closes #7", issues={7: "`examples::empty_box`"})
+        self.assert_blocked(verdict, "isn't built yet")
+
+    def test_needed_when_nothing_is_asked(self):
+        verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[*CHECKS, {"name": "b", "run": ["y"]}], body="")
+        self.assert_blocked(verdict, "names no issue")
+
     def test_not_needed_when_gus_decides_anyway(self):
         verdict = self.judge(File("CLAUDE.md", added=["x"]), body="")
         self.assertEqual(verdict["blocked"], [])
@@ -112,10 +127,16 @@ class Examples(Case):
     def test_an_existing_test_may_not_go_back_on_the_list(self):
         verdict = self.judge(File(LIST, added=["examples::one_word"]), new_list=["examples::empty_box", "examples::one_word"])
         self.assert_blocked(verdict, "examples::one_word can't go back")
+        verdict = self.judge(
+            File(EXAMPLES, before="fn one_word() {}", after="fn one_word() { todo!() }"),
+            File(LIST, added=["examples::one_word"]), new_list=["examples::empty_box", "examples::one_word"],
+        )
+        self.assert_blocked(verdict, "examples::one_word can't go back")
 
     def test_a_new_example_may_be_listed(self):
         verdict = self.judge(
-            File(EXAMPLES, added=["#[tokio::test]", "async fn long_text() {"]),
+            File(EXAMPLES, before="fn one_word() {}", after="fn one_word() {}\nfn long_text() {}"),
+            File("placeholder/Cargo.toml", added=["x"]),
             File(LIST, added=["examples::long_text"]),
             new_list=["examples::empty_box", "examples::long_text"],
         )
@@ -125,12 +146,16 @@ class Examples(Case):
 class Protected(Case):
     def test_the_pipeline_and_the_design_ask(self):
         for path in [".github/workflows/ci.yml", "pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
-                     "placeholder/DESIGN.md", "placeholder/clippy.toml"]:
+                     "placeholder/DESIGN.md", "placeholder/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
+                     ".gitattributes", "placeholder/.claude/settings.json"]:
             with self.subTest(path):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 
     def test_moving_a_protected_file_away_asks(self):
         self.assert_asks(self.judge(File("old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
+
+    def test_a_folder_of_the_app_with_the_same_name_is_free(self):
+        self.assert_clean(self.judge(File("server/pipeline/mod.rs", added=["x"])))
 
     def test_adding_a_check_is_free(self):
         verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[{"name": "more", "run": ["y"]}, *CHECKS])
@@ -145,67 +170,70 @@ class Protected(Case):
         self.assert_blocked(self.judge(File("placeholder/notes", added=["/etc"], link=True)), "is a link")
 
 
-class WeakenedTests(Case):
-    def test_adding_a_test_is_fine(self):
-        self.assert_clean(self.judge(File(TESTS, added=["#[test]", "fn more() {", "assert_eq!(1, 1);", "}"])))
+class Tests(Case):
+    TEST = "#[test]\nfn x() {\n    assert_eq!(n(), 3);\n}\n"
 
     def test_deleting_a_test_file_asks(self):
-        self.assert_asks(self.judge(File(TESTS, status="D", removed=["fn x() {}"])), "deletes the test file")
+        self.assert_asks(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
 
-    def test_moving_a_test_file_is_fine(self):
-        self.assert_clean(self.judge(File("placeholder/tests/any.rs", old_path=TESTS, status="R")))
+    def test_renaming_it_so_it_never_runs_asks(self):
+        verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R", before=self.TEST, after=self.TEST))
+        self.assert_asks(verdict, "deletes the test file")
 
-    def test_deleting_a_test_asks(self):
-        verdict = self.judge(File(TESTS, removed=["#[tokio::test]", "async fn gone() {", "}"]))
-        self.assert_asks(verdict, "removes a test")
+    def test_moving_it_is_fine(self):
+        self.assert_clean(self.judge(File("placeholder/tests/any.rs", old_path=TESTS, status="R", before=self.TEST, after=self.TEST)))
 
-    def test_loosening_an_assertion_asks(self):
-        verdict = self.judge(File(TESTS, removed=["    assert_eq!(n, 3);"], added=["    assert!(n > 0);"]))
-        self.assert_asks(verdict, "assert_eq!(n,3)")
+    def test_loosening_a_test_asks(self):
+        verdict = self.judge(File(TESTS, before=self.TEST, after=self.TEST.replace("3", "4")))
+        self.assert_asks(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
 
-    def test_changing_one_line_of_a_long_assertion_asks(self):
-        text = 'fn x() {\n    assert_eq!(\n        say(")"),\n        "%s"\n    );\n}'
-        for old, new in [("3 words", "4 words"), ("3 words", "3  words")]:
-            with self.subTest(new):
-                verdict = self.judge(File(TESTS, before=text % old, after=text % new))
-                self.assert_asks(verdict, "3 words")
+    def test_tests_inside_app_files_count(self):
+        module = f"#[cfg(test)]\nmod tests {{\n{self.TEST}}}\n"
+        self.assert_asks(self.judge(File(APP, before=module, after="")), "removes a test")
 
-    def test_changing_what_is_expected_in_a_script_asks(self):
-        verdict = self.judge(File("placeholder/tests/a.ts", before="expect(n).toBe(3);", after="expect(n).toBeTruthy();"))
-        self.assert_asks(verdict, "expect(n).toBe(3)")
+    def test_changing_a_file_that_tests_compare_against_asks(self):
+        for f in [File("web/tests/a.snap", removed=["x"], added=["y"]), File("web/tests/a.json", status="D")]:
+            self.assert_asks(self.judge(f), "which tests compare against")
+        self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
-    def test_reformatting_an_assertion_is_fine(self):
-        verdict = self.judge(File(TESTS, before='assert_eq!(n, "a b");', after='assert_eq!(\n    n,\n    "a b",\n);'))
-        self.assert_clean(verdict)
+    def test_tests_are_known_by_their_name_too(self):
+        verdict = self.judge(File("web/src/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
+        self.assert_asks(verdict, "changes what a test checks")
 
-    def test_moving_an_assertion_is_fine(self):
-        verdict = self.judge(File(TESTS, removed=["  assert_eq!(n, 3);"], added=["      assert_eq!(n, 3);"]))
-        self.assert_clean(verdict)
+    def test_switching_off_warnings_for_a_whole_file_asks(self):
+        self.assert_asks(self.judge(File(APP, added=["#![allow(warnings)]"])), "switches off code warnings")
 
-    def test_tests_inside_app_files_count_too(self):
-        self.assert_asks(self.judge(File(APP, removed=["assert_eq!(add(1), 2);"])), "add(1)")
-
-    def test_switching_a_test_off_asks(self):
-        for line in ["#[ignore]", "#[ignore = \"slow\"]", "#[cfg_attr(ci, ignore)]", "#[cfg(not(ci))]", "test.skip('x', () => {})",
-                     "it.only('x', () => {})", "test.fixme('x')", "retries: 2", "@unittest.skip('x')"]:
-            with self.subTest(line):
-                self.assert_asks(self.judge(File(TESTS, added=[line])), "switches off or loosens")
-
-    def test_the_same_words_in_app_code_are_fine(self):
-        self.assert_clean(self.judge(File(APP, added=["#[cfg(unix)]", "let retries = 3;"])))
-
-    def test_an_ignored_test_in_an_app_file_asks(self):
-        self.assert_asks(self.judge(File(APP, added=["#[ignore]"])), "switches off or loosens")
+    def test_text_from_the_change_stays_on_one_line(self):
+        test = '#[test]\nfn x() { assert_eq!(a, "@someone\n::error::`x`"); }'
+        reason = self.judge(File(TESTS, before=test, after="#[test]\nfn x() { assert!(b); }"))["ask"][0]
+        self.assertNotIn("\n", reason)
+        self.assertEqual(reason.count("`"), 2)
 
 
 class StoredData(Case):
-    def test_adding_a_column_is_fine(self):
-        self.assert_clean(self.judge(File("db/migrations/2.sql", added=["ALTER TABLE a ADD COLUMN b text;"])))
+    PATH = "db/migrations/2.sql"
+
+    def test_ordinary_migrations_are_fine(self):
+        for lines in [["ALTER TABLE a ADD COLUMN b text;"], ["-- never truncate this"], ["alter table a drop constraint b;"],
+                      ["ALTER TABLE a ALTER COLUMN b DROP NOT NULL;"]]:
+            with self.subTest(lines):
+                self.assert_clean(self.judge(File(self.PATH, status="A", added=lines)))
 
     def test_deleting_data_asks(self):
-        for line in ["DROP TABLE a;", "alter table a drop column b;", "DELETE FROM a;", "truncate a;"]:
-            with self.subTest(line):
-                self.assert_asks(self.judge(File("db/migrations/2.sql", added=[line])), "deletes stored data")
+        for lines in [["DROP TABLE a;"], ["alter table a drop column b;"], ["DELETE FROM a;"], ["truncate a;"],
+                      ["ALTER TABLE a DROP b;"], ["DROP", "TABLE a;"], ["UPDATE a SET token = NULL;"]]:
+            with self.subTest(lines):
+                self.assert_asks(self.judge(File(self.PATH, status="A", added=lines)), "deletes stored data")
+
+    def test_changing_or_deleting_an_old_migration_asks(self):
+        for status in "MD":
+            self.assert_asks(self.judge(File(self.PATH, status=status, removed=["x"])), "existing migration")
+
+    def test_dropping_a_table_from_code_asks(self):
+        self.assert_asks(self.judge(File(APP, added=['const M: &str = "DROP TABLE users";'])), "deletes stored data")
+
+    def test_deleting_one_row_from_code_is_fine(self):
+        self.assert_clean(self.judge(File(APP, added=['"DELETE FROM sessions WHERE id = $1"'])))
 
 
 class Reviewers(Case):
@@ -289,6 +317,21 @@ class Load(unittest.TestCase):
         self.write(APP, "one\ntwo\nthree\nfour\nfive\n++ b/x\n-- y\n")
         files = {file.path: file for file in self.load().files}
         self.assertEqual(files[APP].added, ["++ b/x", "-- y"])
+
+    def test_reads_whole_files_and_commit_messages(self):
+        self.write(APP, "one\n")
+        loaded = self.load()
+        self.assertEqual((loaded.files[0].before, loaded.files[0].after), ("one\ntwo\nthree\nfour\nfive\n", "one\n"))
+        self.assertTrue(loaded.messages.startswith("x\n"))
+
+    def test_names_are_never_patterns_and_may_be_any_bytes(self):
+        self.write("src/*.rs", "x\n")
+        self.write("src/b.rs", "x\n" * 9)
+        Path(os.fsdecode(bytes(self.repo) + b"/caf\xe9.rs")).write_text("#![allow(x)]\n")
+        loaded = self.load()
+        self.assertEqual(sorted(len(f.added) for f in loaded.files), [1, 1, 9])
+        json.dumps(rules.judge(loaded, CONFIG)).encode()
+        self.assertIn("caf", " ".join(rules.judge(loaded, CONFIG)["ask"]))
 
     def test_checks_that_are_not_json_are_none(self):
         self.write(CONFIG["checks"], "oops")

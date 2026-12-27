@@ -107,14 +107,19 @@ def read_list(text):
     return [name for name in names if name]
 
 
-def main(project, list_file):
+def cargo_test(project):
     done = subprocess.run(
         ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"],
         cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
-    print(done.stdout)
+    return done.stdout, done.returncode
+
+
+def main(project, list_file):
+    output, exit_code = cargo_test(project)
+    print(output)
     try:
-        results = parse(done.stdout, done.returncode)
+        results = parse(output, exit_code)
     except Unreadable as error:
         return f"can't trust this run: {error}"
     not_built = read_list(Path(list_file).read_text())

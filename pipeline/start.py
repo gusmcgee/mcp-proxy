@@ -29,17 +29,20 @@ def find(get, repository, branch):
         raise Stop(f"no open pull request from {branch}")
     if len(pulls) > 1:
         raise Stop(f"more than one open pull request from {branch}")
-    pull = pulls[0]
+    return pulls[0]
+
+
+def check_tests(get, repository, commit):
+    """Trust only GitHub's record of the test run, never anything the run wrote."""
     runs = [
-        run for run in get(f"repos/{repository}/actions/runs?head_sha={pull['head']['sha']}&per_page=100")["workflow_runs"]
+        run for run in get(f"repos/{repository}/actions/runs?head_sha={commit}&per_page=100")["workflow_runs"]
         if run["path"] == CI
         and run["event"] in ("pull_request", "workflow_dispatch")
         and (run["head_repository"] or {}).get("full_name") == repository
     ]
-    newest = max(runs, key=lambda run: run["created_at"], default=None)
+    newest = max(runs, key=lambda run: run["run_started_at"], default=None)
     if not newest or newest["status"] != "completed" or newest["conclusion"] != "success":
         raise Stop("its tests haven't passed on the newest commit")
-    return pull
 
 
 def read_issues(get, repository, numbers):
@@ -55,15 +58,19 @@ def main():
     repository, branch = os.environ["REPOSITORY"], os.environ["BRANCH"]
     try:
         pull = find(github.get, repository, branch)
+        # Known from here on, so the last job can say so if something breaks.
+        github.output("pull", pull["number"])
+        github.output("commit", pull["head"]["sha"])
+        check_tests(github.get, repository, pull["head"]["sha"])
     except Stop as reason:
         print(f"Nothing to judge: {reason}.")
         github.output("go", "no")
         return
 
-    number, head, base = pull["number"], pull["head"]["sha"], pull["base"]["sha"]
-    github.output("pull", number)
-    github.output("commit", head)
-    rules.git(ROOT, "fetch", "--no-tags", "origin", head, base)
+    number, head = pull["number"], pull["head"]["sha"]
+    # The pull request's own note of its base is as old as its last push.
+    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{pull['base']['ref']}:refs/pipeline/base")
+    base = rules.git(ROOT, "rev-parse", "refs/pipeline/base").strip()
     config = json.loads((ROOT / "pipeline/config.json").read_text())
     issues = read_issues(github.get, repository, rules.mentions(pull["body"]))
     verdict = rules.judge(rules.load(ROOT, base, head, config, pull["body"], issues), config)
@@ -71,13 +78,15 @@ def main():
         "pull": number,
         "branch": branch,
         "commit": head,
+        "base": pull["base"]["ref"],
+        "start": rules.merge_base(ROOT, base, head),
         "patch": rules.patch_id(ROOT, base, head),
         "verdict": verdict,
         "history": read_records(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
     Path("gate.json").write_text(json.dumps(gate, indent=2))
     print(json.dumps(gate, indent=2))
-    github.output("reviewers", verdict["reviewers"])
+    github.output("start", gate["start"])
     github.output("go", "yes")
 
 
