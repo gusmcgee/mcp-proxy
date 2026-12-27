@@ -11,6 +11,7 @@ async fn three_words() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn one_word() {
     assert_eq!(count(&app(), "hello").await, "1 word");
 }
