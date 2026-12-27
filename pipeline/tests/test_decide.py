@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import decide
@@ -281,6 +282,20 @@ class Comment(unittest.TestCase):
     def test_a_first_step_that_left_nothing_behind_still_gets_a_comment(self):
         text = decide.comment(decide.decide(None, {}, RUN), "abc", None, RUN)
         self.assertIn(RUN, text)
+
+
+class Publish(unittest.TestCase):
+    def test_a_decision_without_its_mark_leaves_no_record(self):
+        # Or a passed change would wait forever for a mark that nobody sets any more.
+        calls = []
+
+        def call(method, path, data=None, repeat=False):
+            calls.append(path)
+            if "/statuses/" in path:
+                raise OSError("GitHub is down")
+        with mock.patch.object(decide.github, "call", call), self.assertRaises(OSError):
+            decide.publish("me/app", 4, "abc", "main", "pass", "text", RUN)
+        self.assertEqual(calls, ["repos/me/app/statuses/abc"])
 
 
 class CarryOver(unittest.TestCase):

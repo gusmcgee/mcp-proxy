@@ -33,7 +33,7 @@ def next_step(head, records, tests, behind, running):
     return "update" if states[-1] == "pass" and behind else None
 
 
-def update(api, repository, pull, comments):
+def update(api, repository, pull):
     """Merge the target into the branch and start the tests, because a workflow's own push starts none."""
     number, head = pull["number"], pull["head"]["sha"]
     try:
@@ -43,11 +43,11 @@ def update(api, repository, pull, comments):
             raise
         if api.get(f"repos/{repository}/pulls/{number}")["head"]["sha"] != head:
             return  # Someone pushed just now, and that push started its own tests.
-        note = f"<!-- not updated {head} -->"
-        if not any(note in (comment["body"] or "") and comment["user"]["login"] == decide.BOT for comment in comments):
-            base = pull["base"]["ref"]
-            text = f"**Passed, but behind `{base}`.** GitHub can't update it, most likely because of a conflict. Merge `{base}` into this branch and push.\n\n{note}"
-            api.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
+        base = pull["base"]["ref"]
+        # On record, so it's said once, and an agent gets sent if nobody reacts.
+        record = decide.write_record({"state": "conflict", "commit": head})
+        text = f"**Passed, but behind `{base}`.** GitHub can't update it, most likely because of a conflict. Merge `{base}` into this branch and push.\n\n{record}"
+        api.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
         return
     # GitHub updates it a moment later, and the tests have to run on the new version.
     for _ in range(20):
@@ -65,7 +65,7 @@ def finished_drills(branches, pulls):
 
 
 def look(repository, pull):
-    """Return the next step for one pull request, and its comments."""
+    """Return the next step for one pull request."""
     branch, head = pull["head"]["ref"], pull["head"]["sha"]
     comments = github.pages(f"repos/{repository}/issues/{pull['number']}/comments")
     tests = start.newest_run(github.get, repository, head)
@@ -74,8 +74,7 @@ def look(repository, pull):
         run["status"] != "completed" and run["display_title"] == f"Review {branch}" for run in reviews
     )
     compared = github.get(f"repos/{repository}/compare/{quote(pull['base']['ref'], safe='')}...{head}")
-    step = next_step(head, decide.read_records(comments), tests and tests["conclusion"], compared["behind_by"] > 0, running)
-    return step, comments
+    return next_step(head, decide.read_records(comments), tests and tests["conclusion"], compared["behind_by"] > 0, running)
 
 
 def main():
@@ -86,7 +85,7 @@ def main():
         if pull["state"] != "open":
             continue
         try:
-            step, comments = look(repository, pull)
+            step = look(repository, pull)
             print(f"#{pull['number']}: {step or 'nothing to do'}")
             if step == "tests":
                 github.call("POST", f"repos/{repository}/actions/workflows/ci.yml/dispatches", {"ref": pull["head"]["ref"]})
@@ -94,7 +93,7 @@ def main():
                 data = {"ref": "main", "inputs": {"branch": pull["head"]["ref"]}}
                 github.call("POST", f"repos/{repository}/{REVIEW}/dispatches", data)
             elif step == "update":
-                update(github, repository, pull, comments)
+                update(github, repository, pull)
         except (HTTPError, OSError) as error:
             # One odd pull request must not hold up the others.
             print(f"::error::#{pull['number']}: {error}")

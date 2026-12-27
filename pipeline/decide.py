@@ -251,7 +251,14 @@ def is_current(repository, number, commit, base):
 def set_status(repository, commit, base, state, run):
     # The name holds the target, so a pass for one branch says nothing about another.
     data = {"context": f"ready for {base}", "state": STATUS[state], "description": HEADINGS[state], "target_url": run}
-    github.call("POST", f"repos/{repository}/statuses/{commit}", data)
+    github.call("POST", f"repos/{repository}/statuses/{commit}", data, repeat=True)
+
+
+def publish(repository, number, commit, base, state, text, run):
+    """The mark goes first. If it fails, there is no record either, and the change is judged again."""
+    if base:
+        set_status(repository, commit, base, state, run)
+    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
 
 
 def main():
@@ -261,14 +268,13 @@ def main():
         print("The pull request changed meanwhile, so this result is dropped.")
         return
     # Strangers must not be able to talk to the agents that watch it.
-    github.call("PUT", f"repos/{repository}/issues/{number}/lock", {})
+    github.call("PUT", f"repos/{repository}/issues/{number}/lock", {}, repeat=True)
     decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
     history = [] if gate else read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
     text = comment(decision, commit, gate, run, history)
     print(text)
-    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
+    publish(repository, number, commit, gate and gate["base"], decision["state"], text, run)
     if gate:
-        set_status(repository, commit, gate["base"], decision["state"], run)
         github.output("base", gate["base"])
     github.output("state", decision["state"])
 

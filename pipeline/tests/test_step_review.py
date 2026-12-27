@@ -16,6 +16,12 @@ class Write(unittest.TestCase):
             self.assertIn(part, issue["body"])
         self.assertNotIn("@someone", issue["body"])
 
+    def test_a_strangers_issue_never_reaches_the_step_reviewer(self):
+        def by(login, association):
+            return {"title": login, "user": {"login": login}, "author_association": association}
+        found = [by("stranger", "NONE"), by("github-actions[bot]", "NONE"), by("owner", "OWNER"), {**by("owner", "OWNER"), "pull_request": {}}]
+        self.assertEqual(step_review.reported(found), ["github-actions[bot]", "owner"])
+
     def test_the_prompt_names_what_is_already_reported(self):
         prompt = step_review.write_prompt("the design", "house rules", ["Old one"])
         for part in ["the design", "house rules", "Old one"]:

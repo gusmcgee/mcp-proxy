@@ -12,7 +12,7 @@ from pathlib import Path
 
 import github
 import review
-from decide import plain
+from decide import BOT, plain
 
 LIST = {"type": "array", "items": review.TEXT}
 SCHEMA = {
@@ -26,6 +26,14 @@ SCHEMA = {
         "properties": {"title": review.TEXT, "why": review.TEXT, "places": LIST},
     }}},
 }
+
+
+def reported(issues):
+    """Titles of open issues, but none that a stranger wrote, because a title could give orders."""
+    return [
+        issue["title"] for issue in issues
+        if "pull_request" not in issue and (issue["user"]["login"] == BOT or issue["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR"))
+    ]
 
 
 def write_prompt(design, house_rules, known):
@@ -42,7 +50,7 @@ def write_issue(finding, run):
 def ask(repository, repo):
     config = json.loads((review.HERE / "config.json").read_text())
     design = "\n\n".join(Path(repo, path).read_text() for path in config["design"])
-    known = [issue["title"] for issue in github.pages(f"repos/{repository}/issues?state=open") if "pull_request" not in issue]
+    known = reported(github.pages(f"repos/{repository}/issues?state=open"))
     prompt = write_prompt(design, Path(repo, "CLAUDE.md").read_text(), known)
     status, output = review.ask_claude((review.HERE / "reviewers/step.md").read_text(), prompt, SCHEMA, repo)
     if status != "done":

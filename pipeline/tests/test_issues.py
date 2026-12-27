@@ -43,7 +43,7 @@ class Abandoned(unittest.TestCase):
         return issues.abandoned([(pull, [{"state": state, "commit": commit}] if state else [])], NOW)
 
     def test_a_blocked_or_unjudged_change_nobody_touched_for_hours(self):
-        for state in ("blocked", "broken", None):
+        for state in ("blocked", "broken", "conflict", None):
             self.assertEqual(len(self.find(state)), 1, state)
 
     def test_an_old_pass_does_not_hide_an_abandoned_pull_request(self):

@@ -31,7 +31,7 @@ class NextStep(unittest.TestCase):
         self.assertEqual(self.step([record("broken", "old")] * decide.TRIES + [record("broken")]), "review")
 
     def test_a_blocked_change_or_a_question_is_left_alone(self):
-        for state in ("blocked", "ask"):
+        for state in ("blocked", "ask", "conflict"):
             self.assertIsNone(self.step([record(state)], behind=True))
 
     def test_a_missing_run_is_started(self):
@@ -50,7 +50,7 @@ class NextStep(unittest.TestCase):
 class Update(unittest.TestCase):
     def setUp(self):
         self.pull = {"number": 4, "head": {"sha": HEAD, "ref": "work"}, "base": {"ref": "main"}}
-        self.calls, self.comments, self.refused, self.now = [], [], None, HEAD
+        self.calls, self.refused, self.now = [], None, HEAD
 
     def call(self, method, path, data=None):
         if path.endswith("update-branch") and self.refused:
@@ -63,7 +63,7 @@ class Update(unittest.TestCase):
         return {**self.pull, "head": {"sha": self.now, "ref": "work"}}
 
     def update(self):
-        waiting.update(self, "me/app", self.pull, self.comments)
+        waiting.update(self, "me/app", self.pull)
 
     def test_the_updated_version_gets_its_tests(self):
         self.update()
@@ -72,13 +72,12 @@ class Update(unittest.TestCase):
             ("POST", "actions/workflows/ci.yml/dispatches", {"ref": "work"}),
         ])
 
-    def test_a_conflict_is_the_authors_to_fix_and_said_once(self):
+    def test_a_conflict_is_the_authors_to_fix_and_goes_on_record(self):
         self.refused = 422
         self.update()
         self.assertEqual([call[:2] for call in self.calls], [("POST", "issues/4/comments")])
-        self.comments = [{"user": {"login": decide.BOT}, "body": self.calls[0][2]["body"]}]
-        self.update()
-        self.assertEqual(len(self.calls), 1)
+        comment = {"user": {"login": decide.BOT}, "body": self.calls[0][2]["body"]}
+        self.assertEqual(decide.read_records([comment]), [record("conflict")])
 
     def test_a_push_during_the_update_is_not_called_a_conflict(self):
         # GitHub answers 422 for this too.
