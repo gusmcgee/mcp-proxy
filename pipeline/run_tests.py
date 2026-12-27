@@ -9,6 +9,7 @@ fail. Every other test must pass, and none may be switched off.
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -16,17 +17,19 @@ class Unreadable(Exception):
     """The output can't be trusted to hold every result."""
 
 
-PROGRAM = re.compile(r"^\s+Running (?:unittests )?(\S+) \(")
-DOC_TESTS = re.compile(r"^\s+Doc-tests (\S+)")
+PROGRAM = re.compile(r"^\s+(?:Running (?:unittests )?|Doc-tests )(\S+)")
 ANNOUNCED = re.compile(r"^running (\d+) tests?$")
 RESULT = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
+FAILED_PROGRAMS = re.compile(r"^error: (\d+) targets? failed:")
+WRITTEN = re.compile(r"^\s*#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", re.M)
 
 
-def parse(output):
+def parse(output, exit_code):
     """Return {"file::test": "ok" | "FAILED" | "ignored"}."""
     results = {}
+    failed_programs = set()
     program = None
-    expected = seen = 0
+    expected = seen = cargo_says = 0
     finished = True
 
     def close():
@@ -36,22 +39,49 @@ def parse(output):
     for line in output.splitlines():
         if "could not compile" in line:
             raise Unreadable("the code doesn't compile")
-        if match := PROGRAM.match(line) or DOC_TESTS.match(line):
+        if match := PROGRAM.match(line):
             close()
             path = match[1]
             program = Path(path).stem if path.startswith("tests/") else path
             expected, seen, finished = 0, 0, False
         elif match := ANNOUNCED.match(line):
-            expected = int(match[1])
+            expected += int(match[1])
+            finished = False
         elif match := RESULT.match(line):
-            results[f"{program}::{match[1]}"] = match[2]
+            name = f"{program}::{match[1]}"
+            if name in results:
+                raise Unreadable(f"two tests are called {name}")
+            results[name] = match[2]
             seen += 1
+            if match[2] == "FAILED":
+                failed_programs.add(program)
         elif line.startswith("test result:"):
             if seen != expected:
-                raise Unreadable(f"{program} announced {expected} tests but reported {seen}")
+                raise Unreadable(f"{program} announced {expected} tests but {seen} reported")
             finished = True
+        elif match := FAILED_PROGRAMS.match(line):
+            cargo_says = int(match[1])
     close()
+    # Listed examples fail all the time, so a failing exit alone means nothing.
+    # Every failed program must have a failed test that explains it.
+    if cargo_says != len(failed_programs) or bool(exit_code) != bool(cargo_says):
+        raise Unreadable("cargo and the test results disagree about what failed")
     return results
+
+
+def never_ran(project, results):
+    """Tests written in the source that cargo never ran, one line each."""
+    ran = Counter(name.split("::")[-1] for name in results)
+    problems = []
+    for file in sorted(Path(project).rglob("*.rs")):
+        path = file.relative_to(project)
+        if "target" in path.parts:
+            continue
+        for name in WRITTEN.findall(file.read_text()):
+            ran[name] -= 1
+            if ran[name] < 0:
+                problems.append(f"{name} is written in {path} but never ran")
+    return problems
 
 
 def judge(results, not_built):
@@ -79,20 +109,18 @@ def read_list(text):
 
 def main(project, list_file):
     done = subprocess.run(
-        ["cargo", "test", "--locked", "--no-fail-fast"],
+        ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"],
         cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     print(done.stdout)
     try:
-        results = parse(done.stdout)
+        results = parse(done.stdout, done.returncode)
     except Unreadable as error:
         return f"can't trust this run: {error}"
     not_built = read_list(Path(list_file).read_text())
-    problems = judge(results, not_built)
+    problems = judge(results, not_built) + never_ran(project, results)
     if problems:
         return "\n".join(problems)
-    if done.returncode and "FAILED" not in results.values():
-        return "cargo reported a failure that no test explains"
     print(f"{len(results) - len(not_built)} tests passed, {len(not_built)} not built yet")
 
 
