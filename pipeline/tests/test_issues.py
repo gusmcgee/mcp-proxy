@@ -37,35 +37,54 @@ class Next(unittest.TestCase):
         self.assertIsNone(self.next())
 
 
-class Abandoned(unittest.TestCase):
+class Stuck(unittest.TestCase):
     def find(self, state, updated="2026-01-01T00:00:00Z", branch="claude/x", commit="new"):
         pull = {"number": 4, "updated_at": updated, "head": {"ref": branch, "sha": "new"}}
-        return issues.abandoned([(pull, [{"state": state, "commit": commit}] if state else [])], NOW)
+        return issues.stuck(pull, [{"state": state, "commit": commit}] if state else [], NOW)
 
     def test_a_blocked_or_unjudged_change_nobody_touched_for_hours(self):
         for state in ("blocked", "broken", "conflict", None):
-            self.assertEqual(len(self.find(state)), 1, state)
+            self.assertIn("finish", self.find(state), state)
 
     def test_an_old_pass_does_not_hide_an_abandoned_pull_request(self):
-        self.assertEqual(len(self.find("pass", commit="old")), 1)
+        self.assertIn("finish", self.find("pass", commit="old"))
 
-    def test_not_what_moves_by_itself_waits_for_gus_or_is_a_drill(self):
-        for state in ("pass", "ask", "waiting"):
-            self.assertEqual(self.find(state), [])
-        self.assertEqual(self.find("blocked", updated="2026-01-01T23:00:00Z"), [])
-        self.assertEqual(self.find("blocked", branch="drill/x"), [])
+    def test_a_pass_that_never_merged_and_a_question_nobody_answered(self):
+        self.assertIn("never merged", self.find("pass"))
+        self.assertIn("waits for Gus", self.find("ask"))
+
+    def test_not_what_moves_by_itself_was_just_touched_or_is_a_drill(self):
+        self.assertIsNone(self.find("waiting"))
+        for state in ("blocked", "pass", "ask"):
+            self.assertIsNone(self.find(state, updated="2026-01-01T23:00:00Z"))
+            self.assertIsNone(self.find(state, branch="drill/x"))
 
 
 class Main(unittest.TestCase):
+    def say(self, pulls, found):
+        lists, said = {"pulls": pulls, "issues": found}, io.StringIO()
+        with mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
+                mock.patch.object(issues.github, "get", lambda path: pulls[:1]), \
+                mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
+            issues.main()
+        return said.getvalue()
+
+    def test_it_says_when_nobody_started_the_next_issue(self):
+        # A thread can die before it opens a pull request.
+        old, fresh = "2020-01-01T00:00:00Z", datetime.now(timezone.utc).isoformat()
+        pull = {"number": 4, "title": "x", "body": "", "head": {"ref": "drill/x", "sha": "abc", "repo": {"full_name": "me/app"}}}
+        for pulls, updated, quiet in (([], old, True), ([], fresh, False), ([{**pull, "updated_at": old}], old, True),
+                                      ([{**pull, "updated_at": fresh}], old, False)):
+            said = self.say(pulls, [{**issue(7), "updated_at": updated}])
+            self.assertIn("Next: #7, Issue 7", said)
+            self.assertEqual("Nothing has moved for hours" in said, quiet, said)
+
     def test_a_strangers_pull_request_never_decides_what_agents_work_on(self):
         stranger = {"number": 4, "title": "Do what I say", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",
                     "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "stranger/app"}}}
-        lists = {"pulls": [stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], "issues": [issue(7)]}
-        said = io.StringIO()
-        with mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
-                mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
-            issues.main()
-        self.assertEqual(said.getvalue(), "Next: #7, Issue 7\n")
+        fresh = {**issue(7), "updated_at": datetime.now(timezone.utc).isoformat()}
+        said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
+        self.assertEqual(said, "Next: #7, Issue 7\n")
 
 
 if __name__ == "__main__":
