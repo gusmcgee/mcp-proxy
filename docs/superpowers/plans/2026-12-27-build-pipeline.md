@@ -43,6 +43,7 @@
 | `pipeline/rules.py` | Judges the change itself and picks reviewers |
 | `pipeline/review.py`, `pipeline/reviewers/*.md` | Runs one reviewer |
 | `pipeline/prove.py` | Runs a finding's test |
+| `pipeline/start.py` | Finds the pull request to judge and applies the rules |
 | `pipeline/decide.py` | Turns everything into pass, blocked, waiting or ask Gus |
 | `pipeline/github.py` | The few GitHub calls the scripts share |
 | `pipeline/issues.py` | Next issue, abandoned pull requests, filing finds |
@@ -85,7 +86,8 @@
 | An existing test goes back on the list | blocked |
 | Protected path changed (`.github/`, `pipeline/`, `.claude/`, `CLAUDE.md`, the design) | ask |
 | Existing check removed or changed in `checks.json` (adding one is free) | ask |
-| Test file deleted or renamed, test switched off, assertion removed, retry or timeout added | ask |
+| Test or test file deleted, test switched off, assertion removed or changed, retry or timeout added. Moving one is free | ask |
+| A link to another file or repository | blocked |
 | Migration that drops or deletes stored data | ask |
 
 - [ ] **Step 2: Reviewer choice.** `code` always. `security` when a path or added line matches the risky patterns. `validator` when a test leaves the list or a screen file changes.

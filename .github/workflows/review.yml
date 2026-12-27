@@ -1,0 +1,82 @@
+name: Review
+
+# Judges a pull request after its tests passed. GitHub always uses the copy of this file on main,
+# and every script here comes from main too. The pull request's own code never runs in a job that can write.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch of the pull request to judge again
+        required: true
+
+permissions: {}
+
+concurrency:
+  # The repository is part of the name, so a copy's branch can't cancel ours.
+  group: review-${{ github.event.workflow_run.head_repository.full_name || github.repository }}-${{ github.event.workflow_run.head_branch || inputs.branch }}
+  cancel-in-progress: true
+
+env:
+  REPOSITORY: ${{ github.repository }}
+
+jobs:
+  rules:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.start.outputs.go }}
+      pull: ${{ steps.start.outputs.pull }}
+      commit: ${{ steps.start.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+        run: python3 pipeline/start.py
+      - if: steps.start.outputs.go == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate
+          path: gate.json
+
+  decision:
+    needs: rules
+    # Also after a crash, so a pull request never waits without a word.
+    if: ${{ !cancelled() && needs.rules.outputs.pull }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: gate
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ needs.rules.outputs.pull }}
+          COMMIT: ${{ needs.rules.outputs.commit }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 pipeline/decide.py
