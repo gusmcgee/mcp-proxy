@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import decide
@@ -72,6 +73,12 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide(proofs=earlier, confirmed=answers(False))["state"], "pass")
         self.assertEqual(self.decide(proofs=earlier)["state"], "broken")
         self.assertEqual(self.decide(proofs={"proofs": [proof(False, reviewer="earlier")]})["state"], "pass")
+
+    def test_a_blocked_change_already_says_what_gus_will_be_asked(self):
+        found = {"proofs": {"proofs": [proof()]}, "confirmed": answers(True)}
+        decision = self.decide(gate(ask=["It changes CLAUDE.md."]), **found)
+        self.assertEqual((decision["state"], decision["later"]), ("blocked", ["It changes CLAUDE.md."]))
+        self.assertIn("It changes CLAUDE.md.", decide.comment(decision, "abc", gate(), RUN))
 
     def test_a_fixed_finding_whose_test_is_not_in_the_change_still_blocks(self):
         decision = self.decide(proofs={"proofs": [proof(False, missing=True, reviewer="earlier")]})
@@ -196,7 +203,7 @@ class Record(unittest.TestCase):
 
 class Comment(unittest.TestCase):
     def write(self, state, the_gate=None, **more):
-        decision = {"state": state, "reasons": [], "findings": [], "remarks": [], "app": None, **more}
+        decision = {"state": state, "reasons": [], "findings": [], "remarks": [], "app": None, "later": [], **more}
         text = decide.comment(decision, "abcdef1234", gate() if the_gate is None else the_gate, RUN)
         return text, decide.read_records([{"user": {"login": "github-actions[bot]"}, "body": text}])[0]
 
@@ -225,6 +232,15 @@ class Comment(unittest.TestCase):
 
     def test_an_app_that_does_not_start_shows_its_log(self):
         self.assertIn("panicked", self.write("blocked", app="panicked at x")[0])
+
+    def test_a_judgment_that_keeps_crashing_says_that_it_gave_up(self):
+        crashed = [{"state": "broken", "commit": "abcdef1234"}]
+        self.assertIn("tried again automatically", self.write("broken", gate(history=crashed))[0])
+        text = self.write("broken", gate(history=crashed * (decide.TRIES - 1)))[0]
+        self.assertNotIn("tried again automatically", text)
+        self.assertIn("coordinator", text)
+        text = decide.comment(decide.decide(None, {}, RUN), "abcdef1234", None, RUN, crashed * (decide.TRIES - 1))
+        self.assertIn("coordinator", text)
 
     def test_repeated_blocks_ask_for_a_fresh_agent_and_then_for_gus(self):
         def after(count):
@@ -266,6 +282,20 @@ class Comment(unittest.TestCase):
     def test_a_first_step_that_left_nothing_behind_still_gets_a_comment(self):
         text = decide.comment(decide.decide(None, {}, RUN), "abc", None, RUN)
         self.assertIn(RUN, text)
+
+
+class Publish(unittest.TestCase):
+    def test_a_decision_without_its_mark_leaves_no_record(self):
+        # Or a passed change would wait forever for a mark that nobody sets any more.
+        calls = []
+
+        def call(method, path, data=None, repeat=False):
+            calls.append(path)
+            if "/statuses/" in path:
+                raise OSError("GitHub is down")
+        with mock.patch.object(decide.github, "call", call), self.assertRaises(OSError):
+            decide.publish("me/app", 4, "abc", "main", "pass", "text", RUN)
+        self.assertEqual(calls, ["repos/me/app/statuses/abc"])
 
 
 class CarryOver(unittest.TestCase):
@@ -335,6 +365,12 @@ class Find(unittest.TestCase):
 
     def test_the_newest_run_counts(self):
         self.runs = [self.run, {**self.run, "conclusion": "failure", "run_started_at": "2026-01-02T00:00:00Z"}]
+        self.assert_stops("tests haven't passed")
+
+    def test_a_run_that_waits_for_someone_to_allow_it_does_not_count(self):
+        self.runs = [self.run, {**self.run, "conclusion": "action_required", "run_started_at": "2026-01-02T00:00:00Z"}]
+        self.assertEqual(self.find(), self.pull)
+        self.runs = self.runs[1:]
         self.assert_stops("tests haven't passed")
 
     def test_runs_of_another_workflow_or_repository_do_not_count(self):

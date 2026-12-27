@@ -1,4 +1,6 @@
 name: Review
+# waiting.py looks for this name.
+run-name: Review ${{ inputs.branch || github.event.workflow_run.head_branch }}
 
 # Judges a pull request after its tests passed. It only runs from main, so this file and every
 # script here are main's copies. The pull request's own code never runs in a job that can write.

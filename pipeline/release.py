@@ -18,8 +18,7 @@ def main():
     if asked["state"] != "ask" or asked["commit"] != commit:
         raise SystemExit("the last decision wasn't this question")
     text = f"**Approved by Gus** `{commit[:7]}`\n\n{decide.write_record({**asked, 'state': 'pass', 'open': []})}"
-    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
-    decide.set_status(repository, commit, base, "pass", run)
+    decide.publish(repository, number, commit, base, "pass", text, run)
 
 
 if __name__ == "__main__":

@@ -267,10 +267,14 @@ def load(repo, base, head, config, body, issues):
 
 
 def test_names(repo, commit, config):
-    """The name of every Rust test in the project's test folders."""
-    folders = [project["tests"] for project in config["projects"]]
-    files = [path for path in git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", *folders).split("\0") if path]
-    return {name for path in files for name in WRITTEN.findall(git(repo, "show", f"{commit}:{path}"))}
+    """The name of every test in the project's Rust test folders, and of the pipeline's own without `test_`."""
+    def listed(*folders):
+        found = git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", *folders)
+        return [git(repo, "show", f"{commit}:{path}") for path in found.split("\0") if path]
+
+    rust = [name for text in listed(*(project["tests"] for project in config["projects"])) for name in WRITTEN.findall(text)]
+    scripts = [name for text in listed(config["script_tests"]) for name in re.findall(r"^\s*def test_(\w+)", text, re.M)]
+    return {*rust, *scripts}
 
 
 def changed_lines(diff):

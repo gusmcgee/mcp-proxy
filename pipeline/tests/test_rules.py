@@ -335,7 +335,9 @@ class Load(unittest.TestCase):
 
     def test_only_real_tests_have_names(self):
         self.write("tests/a.rs", "// #[test] fn talk() {}\n#[test]\nfn real() {}\n#[tokio::test]\nasync fn later() {}\nfn helper() {}\n")
-        self.assertEqual(rules.test_names(self.repo, self.commit(), {"projects": [{"tests": "tests"}]}), {"real", "later"})
+        self.write("scripts/tests/test_a.py", "def test_a_script(self):\n    pass\ndef helper():\n    pass\n")
+        config = {"projects": [{"tests": "tests"}], "script_tests": "scripts/tests"}
+        self.assertEqual(rules.test_names(self.repo, self.commit(), config), {"real", "later", "a_script"})
 
     def test_checks_that_are_not_json_are_none(self):
         self.write(CONFIG["checks"], "oops")

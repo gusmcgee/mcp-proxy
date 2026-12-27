@@ -27,6 +27,7 @@ HEADINGS = {
 }
 STATUS = {"pass": "success", "blocked": "failure", "ask": "pending", "waiting": "pending", "broken": "pending"}
 FRESH_AGENT, ASK_GUS = 3, 5
+TRIES = 5  # when the judgment itself keeps crashing
 
 
 def mark(reason):
@@ -81,7 +82,7 @@ def round_number(history, commit):
 def decide(gate, found, run):
     """`found` holds what each later job left behind, or None where it left nothing."""
     def result(state, reasons=(), **more):
-        return {"state": state, "reasons": list(reasons), "findings": [], "remarks": [], "app": None, **more}
+        return {"state": state, "reasons": list(reasons), "findings": [], "remarks": [], "app": None, "later": [], **more}
 
     def broken(what):
         return result("broken", [f"{what} didn't finish ([log]({run})). That isn't a pass, and it isn't this change's fault."])
@@ -136,12 +137,12 @@ def decide(gate, found, run):
         # Whatever needed the running app wasn't checked, so what was open stays open.
         known = [finding["title"] for finding in findings]
         findings += [finding for finding in gate["open"] if finding["title"] not in known]
-        return result("blocked", reasons, findings=findings, remarks=remarks, app=app)
+        return result("blocked", reasons, findings=findings, remarks=remarks, app=app, later=ask)
     if findings and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
         stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings]
         return result("ask", ask + stuck, findings=findings, remarks=remarks)
     if findings:
-        return result("blocked", reasons, findings=findings, remarks=remarks)
+        return result("blocked", reasons, findings=findings, remarks=remarks, later=ask)
     return result("ask" if ask else "pass", ask, remarks=remarks)
 
 
@@ -202,7 +203,8 @@ def make_record(decision, commit, gate):
     return record
 
 
-def comment(decision, commit, gate, run):
+def comment(decision, commit, gate, run, history=()):
+    """`history` is for when there is no gate to read it from."""
     state, findings = decision["state"], decision["findings"]
     lines = [f"**{HEADINGS[state]}** `{commit[:7]}`"]
     if decision["reasons"]:
@@ -217,16 +219,21 @@ def comment(decision, commit, gate, run):
         lines.append(fenced(decision["app"][-3000:]))
     lines += show_findings(findings)
     if any(finding["test"]["kind"] == "rust" for finding in findings):
-        lines.append("Fix the cause, and add each failing Rust test to the project's tests so the problem can't come back.")
+        lines.append("Fix the cause, and add each failing Rust test to the project's tests so the problem can't come back. For a pipeline script, write the same test in Python and call it `test_` and the same name.")
     if state == "ask" and findings:
         lines.append("**If you wrote this, stop here. Ask Gus one plain question about what to do.**")
+    if decision["later"]:
+        lines.append("Once that's fixed, this still needs Gus's answer:\n\n" + "\n".join(f"- {reason[:500]}" for reason in decision["later"][:10]))
     if state == "blocked":
         number = round_number(gate["history"], commit)
         if number >= FRESH_AGENT:
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
             lines.append(f"Blocked round {number}. Push a fix to start over.")
-    if state in ("waiting", "broken"):
+    crashes = [record for record in (gate["history"] if gate else history) if (record["state"], record["commit"]) == ("broken", commit)]
+    if state == "broken" and len(crashes) + 1 >= TRIES:
+        lines.append(f"This happened {TRIES} times, so it isn't tried again. Tell the coordinator that the pipeline itself needs fixing.")
+    elif state in ("waiting", "broken"):
         lines.append("Nothing to do. It's tried again automatically.")
     if decision["remarks"]:
         listed = "\n".join(f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in decision["remarks"])
@@ -244,7 +251,14 @@ def is_current(repository, number, commit, base):
 def set_status(repository, commit, base, state, run):
     # The name holds the target, so a pass for one branch says nothing about another.
     data = {"context": f"ready for {base}", "state": STATUS[state], "description": HEADINGS[state], "target_url": run}
-    github.call("POST", f"repos/{repository}/statuses/{commit}", data)
+    github.call("POST", f"repos/{repository}/statuses/{commit}", data, repeat=True)
+
+
+def publish(repository, number, commit, base, state, text, run):
+    """The mark goes first. If it fails, there is no record either, and the change is judged again."""
+    if base:
+        set_status(repository, commit, base, state, run)
+    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
 
 
 def main():
@@ -253,12 +267,14 @@ def main():
     if not is_current(repository, number, commit, gate and gate["base"]):
         print("The pull request changed meanwhile, so this result is dropped.")
         return
+    # Strangers must not be able to talk to the agents that watch it.
+    github.call("PUT", f"repos/{repository}/issues/{number}/lock", {}, repeat=True)
     decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
-    text = comment(decision, commit, gate, run)
+    history = [] if gate else read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
+    text = comment(decision, commit, gate, run, history)
     print(text)
-    github.call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
+    publish(repository, number, commit, gate and gate["base"], decision["state"], text, run)
     if gate:
-        set_status(repository, commit, gate["base"], decision["state"], run)
         github.output("base", gate["base"])
     github.output("state", decision["state"])
 
