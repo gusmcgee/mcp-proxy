@@ -34,7 +34,7 @@ async fn count(State(app): State<App>, text: String) -> String {
     let words = text.split_whitespace().count();
     app.total.fetch_add(words as u64, Ordering::Relaxed);
     match words {
-        1 => "1 word".into(),
+        1 => "one word".into(),
         _ => format!("{words} words"),
     }
 }
