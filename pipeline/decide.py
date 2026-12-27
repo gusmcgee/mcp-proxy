@@ -27,6 +27,7 @@ HEADINGS = {
 }
 STATUS = {"pass": "success", "blocked": "failure", "ask": "pending", "waiting": "pending", "broken": "pending"}
 FRESH_AGENT, ASK_GUS = 3, 5
+TRIES = 5  # when the judgment itself keeps crashing
 
 
 def mark(reason):
@@ -226,7 +227,10 @@ def comment(decision, commit, gate, run):
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
             lines.append(f"Blocked round {number}. Push a fix to start over.")
-    if state in ("waiting", "broken"):
+    crashes = [record for record in (gate or {}).get("history", []) if (record["state"], record["commit"]) == ("broken", commit)]
+    if state == "broken" and len(crashes) + 1 >= TRIES:
+        lines.append(f"This happened {TRIES} times, so it isn't tried again. Tell the coordinator that the pipeline itself needs fixing.")
+    elif state in ("waiting", "broken"):
         lines.append("Nothing to do. It's tried again automatically.")
     if decision["remarks"]:
         listed = "\n".join(f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in decision["remarks"])
@@ -253,6 +257,8 @@ def main():
     if not is_current(repository, number, commit, gate and gate["base"]):
         print("The pull request changed meanwhile, so this result is dropped.")
         return
+    # Strangers must not be able to talk to the agents that watch it.
+    github.call("PUT", f"repos/{repository}/issues/{number}/lock", {})
     decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
     text = comment(decision, commit, gate, run)
     print(text)

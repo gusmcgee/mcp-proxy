@@ -226,6 +226,13 @@ class Comment(unittest.TestCase):
     def test_an_app_that_does_not_start_shows_its_log(self):
         self.assertIn("panicked", self.write("blocked", app="panicked at x")[0])
 
+    def test_a_judgment_that_keeps_crashing_says_that_it_gave_up(self):
+        crashed = [{"state": "broken", "commit": "abcdef1234"}]
+        self.assertIn("tried again automatically", self.write("broken", gate(history=crashed))[0])
+        text = self.write("broken", gate(history=crashed * (decide.TRIES - 1)))[0]
+        self.assertNotIn("tried again automatically", text)
+        self.assertIn("coordinator", text)
+
     def test_repeated_blocks_ask_for_a_fresh_agent_and_then_for_gus(self):
         def after(count):
             return self.write("blocked", gate(history=[{"state": "blocked", "commit": str(n)} for n in range(count)]), reasons=["x"])[0]
@@ -335,6 +342,12 @@ class Find(unittest.TestCase):
 
     def test_the_newest_run_counts(self):
         self.runs = [self.run, {**self.run, "conclusion": "failure", "run_started_at": "2026-01-02T00:00:00Z"}]
+        self.assert_stops("tests haven't passed")
+
+    def test_a_run_that_waits_for_someone_to_allow_it_does_not_count(self):
+        self.runs = [self.run, {**self.run, "conclusion": "action_required", "run_started_at": "2026-01-02T00:00:00Z"}]
+        self.assertEqual(self.find(), self.pull)
+        self.runs = self.runs[1:]
         self.assert_stops("tests haven't passed")
 
     def test_runs_of_another_workflow_or_repository_do_not_count(self):

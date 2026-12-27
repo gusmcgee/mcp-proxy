@@ -32,15 +32,21 @@ def find(get, repository, branch):
     return pulls[0]
 
 
-def check_tests(get, repository, commit):
-    """Trust only GitHub's record of the test run, never anything the run wrote."""
+def newest_run(get, repository, commit):
+    """GitHub's record of the newest test run on this commit, or None. Never anything the run wrote."""
     runs = [
         run for run in get(f"repos/{repository}/actions/runs?head_sha={commit}&per_page=100")["workflow_runs"]
         if run["path"] == CI
         and run["event"] in ("pull_request", "workflow_dispatch")
         and (run["head_repository"] or {}).get("full_name") == repository
+        # GitHub keeps the run of a workflow's own push until someone allows it. It never ran.
+        and run["conclusion"] != "action_required"
     ]
-    newest = max(runs, key=lambda run: run["run_started_at"], default=None)
+    return max(runs, key=lambda run: run["run_started_at"], default=None)
+
+
+def check_tests(get, repository, commit):
+    newest = newest_run(get, repository, commit)
     if not newest or newest["status"] != "completed" or newest["conclusion"] != "success":
         raise Stop("its tests haven't passed on the newest commit")
 

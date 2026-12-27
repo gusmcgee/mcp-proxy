@@ -51,7 +51,9 @@
 | `pipeline/old_tests.py` | Runs the tests from before a change on the changed code |
 | `pipeline/decide.py` | Turns everything into pass, blocked, waiting or ask Gus |
 | `pipeline/github.py` | The few GitHub calls the scripts share |
-| `pipeline/issues.py` | Next issue, abandoned pull requests, filing finds |
+| `pipeline/issues.py` | Next issue, abandoned pull requests |
+| `pipeline/waiting.py` | Updates and retries pull requests, deletes drill branches |
+| `pipeline/step_review.py` | Reviews the whole codebase and files issues |
 
 ---
 
@@ -117,7 +119,7 @@
 
 ### Task 4: Issues, waiting pull requests and the end-of-step review
 
-**Files:** Create `pipeline/issues.py`, `.github/workflows/{waiting,step-review,cleanup}.yml`, issue template, tests. Modify `update-superpowers.yml`, `CLAUDE.md`.
+**Files:** Create `pipeline/{issues,waiting,step_review}.py`, `.github/workflows/{waiting,step-review}.yml`, issue template, tests. Modify `CLAUDE.md`. `waiting.py` also starts the tests of pull requests a workflow opened, so `update-superpowers.yml` stays as it is.
 
 - [ ] **Step 1:** `issues.next_issue(issues, blocked_by, open_prs) -> int | None`: lowest open number in the earliest open milestone, not labelled `triage`, nothing open blocking it, no open pull request on it.
 - [ ] **Step 2:** `waiting.yml`: on push to `main`, update every passed pull request and start `ci.yml`; hourly, retry those that are `waiting`.
