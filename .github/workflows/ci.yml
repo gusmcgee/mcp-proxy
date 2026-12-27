@@ -1,6 +1,6 @@
 name: CI
 
-# Runs the pull request's own code, so it holds no secrets and can only read.
+# Runs the code of the pull request itself, so it holds no secrets and can only read.
 # review.yml judges the result. It trusts GitHub's record of this run, nothing this run writes.
 
 on:
