@@ -1,0 +1,116 @@
+name: Review
+
+# Judges a pull request after its tests passed. It only runs from main, so this file and every
+# script here are main's copies. The pull request's own code never runs in a job that can write.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch of the pull request to judge again
+        required: true
+
+permissions: {}
+
+concurrency:
+  # One judgment per branch, and a newer one replaces it. A run that will be skipped below gets a group
+  # of its own, so a failed test run or a copy's branch with the same name can't cancel a good one.
+  group: >-
+    review-${{ inputs.branch || (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event != 'push' &&
+    github.event.workflow_run.head_repository.full_name == github.repository &&
+    github.event.workflow_run.head_branch) || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  REPOSITORY: ${{ github.repository }}
+
+jobs:
+  rules:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.start.outputs.go }}
+      pull: ${{ steps.start.outputs.pull }}
+      commit: ${{ steps.start.outputs.commit }}
+      start: ${{ steps.start.outputs.start }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+        run: python3 pipeline/start.py
+      - if: steps.start.outputs.go == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate
+          path: gate.json
+          overwrite: true
+
+  old-tests:
+    needs: rules
+    if: needs.rules.outputs.go == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ needs.rules.outputs.commit }}
+      START: ${{ needs.rules.outputs.start }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.rules.outputs.commit }}
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 pipeline/old_tests.py change "$START" "$COMMIT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: old-tests
+          path: old-tests.json
+          overwrite: true
+
+  decision:
+    needs: [rules, old-tests]
+    # Also after a crash, so a pull request never waits without a word.
+    if: ${{ !cancelled() && needs.rules.outputs.pull && needs.rules.outputs.go != 'no' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ needs.rules.outputs.pull }}
+          COMMIT: ${{ needs.rules.outputs.commit }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 pipeline/decide.py

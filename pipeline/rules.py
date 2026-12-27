@@ -1,0 +1,289 @@
+"""Judge a change by what it touches, and pick its reviewers.
+
+Nothing here runs or trusts the change's own code. It is only read, as text.
+"""
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field
+from fnmatch import fnmatch
+
+import weakened
+from run_tests import read_list
+
+
+@dataclass
+class File:
+    path: str
+    old_path: str | None = None
+    status: str = "M"  # A added, D deleted, M changed, R moved
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    before: str = ""  # the whole file, where it's code
+    after: str = ""
+    link: bool = False
+
+    @property
+    def paths(self):
+        return [path for path in (self.path, self.old_path) if path]
+
+
+@dataclass
+class Change:
+    files: list[File]
+    body: str | None
+    issues: dict[int, str | None]  # each issue the body names, or None if it isn't an open issue
+    old_list: list[str]
+    new_list: list[str]
+    old_checks: list | None
+    new_checks: list | None
+    messages: str = ""  # of the branch's commits, which close issues too
+
+
+def matches(path, patterns):
+    """Patterns read as in .gitignore: "/a/b" from the top, "tests/" a folder anywhere, "*.sql" a name anywhere."""
+    *folders, name = path.split("/")
+    return any(
+        (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/") if pattern.startswith("/")
+        else pattern[:-1] in folders if pattern.endswith("/")
+        else path == pattern if "/" in pattern
+        else fnmatch(name, pattern)
+        for pattern in patterns
+    )
+
+
+# --- The rules. Each yields ("blocked" or "ask", reason).
+
+NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
+MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
+EXAMPLE = re.compile(r"`(\w+::[\w:]+)`")
+
+
+def mentions(text):
+    """Return the issues a text names, as {number: whether merging closes it}."""
+    named = {}
+    for word, number in MENTION.findall(text or ""):
+        named[int(number)] = named.get(int(number), False) or word.lower() != "part of"
+    return named
+
+
+def size(change, config):
+    skip = config["tests"] + config["generated"]
+    lines = sum(len(f.added) + len(f.removed) for f in change.files if not matches(f.path, skip))
+    if lines > config["max_lines"]:
+        yield "blocked", f"It has {lines} changed lines without tests and generated files. The limit is {config['max_lines']}, so split it."
+
+
+def issue(change, config):
+    named = mentions(change.body)
+    if not named:
+        yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it builds the issue's last example."
+    elif not any(change.issues.get(number) is not None for number in named):
+        yield "blocked", f"{', '.join(f'#{number}' for number in named)} isn't an open issue."
+    for number, closes in mentions(change.messages).items():
+        named[number] = named.get(number, False) or closes
+    for number, closes in named.items():
+        found = EXAMPLE.findall(change.issues.get(number) or "")
+        unbuilt = [name for name in found if name in change.new_list]
+        built_now = [name for name in found if name in change.old_list and name not in change.new_list]
+        if closes and unbuilt:
+            yield "blocked", f"It would close #{number}, but {', '.join(unbuilt)} isn't built yet. Write `Part of #{number}`, also in its commits."
+        if not closes and built_now and not unbuilt:
+            yield "blocked", f"It builds the last example of #{number}, so write `Closes #{number}`."
+
+
+def examples(change, config):
+    touched = [f for f in change.files if any(matches(path, config["examples"]) for path in f.paths)]
+    not_app = config["tests"] + config["protected"] + config["generated"] + config["docs"] + config["manifests"] + [config["not_built_yet"]]
+    app = [f for f in change.files if not matches(f.path, not_app)]
+    if touched and app:
+        yield "blocked", "It changes the approved examples and app code together. Put the examples in their own pull request."
+    elif touched:
+        yield "ask", "It changes the approved examples."
+
+    before = "\n".join(f.before for f in touched)
+    after = "\n".join(f.after for f in touched)
+    for name in change.new_list:
+        function = re.compile(rf"\bfn {re.escape(name.split('::')[-1])}\b")
+        if name not in change.old_list and (function.search(before) or not function.search(after)):
+            yield "blocked", f"{name} can't go back on the not-built-yet list. Fix the code instead."
+
+
+def protected(change, config):
+    kept = all(check in (change.new_checks or []) for check in change.old_checks or [])
+    if not kept or change.new_checks is None:
+        yield "ask", "It removes or changes an existing check."
+    paths = sorted({
+        path for f in change.files for path in f.paths
+        if matches(path, config["protected"]) and path != config["checks"]
+    })
+    if paths:
+        more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+        yield "ask", f"It changes files that decide how changes are judged: {', '.join(map(quote, paths[:5]))}{more}."
+    for f in change.files:
+        if f.link:
+            yield "blocked", f"{quote(f.path)} is a link. Links can point reviewers at files outside the change."
+
+
+def tests(change, config):
+    compared = []
+    for f in change.files:
+        was_test, is_test = (bool(path) and matches(path, config["tests"]) for path in (f.old_path or f.path, f.path))
+        was_code, is_code = (bool(weakened.language(path)) for path in (f.old_path or f.path, f.path))
+        if was_test and was_code and (f.status == "D" or not is_code):
+            yield "ask", f"It deletes the test file {quote(f.old_path or f.path)}."
+        elif was_test and not was_code and f.status != "A":
+            yield "ask", f"It changes {quote(f.path)}, which tests compare against."
+        elif is_code or was_code:
+            compared.append((f.path, was_test or is_test, f.before, f.after))
+        if any(ALLOWED.search(line) for line in f.added) and not is_test:
+            yield "ask", f"It switches off code warnings for all of {quote(f.path)}."
+    for reason in weakened.compare(compared):
+        yield "ask", shorten(reason)
+
+
+ALLOWED = re.compile(r"^\s*#!\[allow\(")
+SQL_COMMENT = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
+DELETES_DATA = re.compile(
+    r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+\w+\s*=\s*null\b"
+    r"|\balter\s+table\b[^;]*\bdrop\s+(?!constraint|index|default|not|identity|expression)\w", re.I,
+)
+DELETES_DATA_IN_CODE = re.compile(r"\b(?:drop|truncate)\s+(?:table|column|schema|database)\b|\bdrop_(?:table|column)\b", re.I)
+
+
+def stored_data(change, config):
+    for f in change.files:
+        if matches(f.path, config["tests"]) or matches(f.path, config["docs"]):
+            continue
+        added = SQL_COMMENT.sub("", "\n".join(f.added))
+        if matches(f.path, config["migrations"]):
+            if f.status != "A":
+                yield "ask", f"It changes or deletes the existing migration {quote(f.old_path or f.path)}."
+            if found := DELETES_DATA.search(added):
+                yield "ask", f"It deletes stored data in {quote(f.path)}: {quote(found[0])}"
+        elif found := DELETES_DATA_IN_CODE.search(added):
+            yield "ask", f"It deletes stored data in {quote(f.path)}: {quote(found[0])}"
+
+
+def quote(text):
+    """Text from the change, on one line, so it can't notify anyone or start a line of its own."""
+    return "`" + " ".join(text.split()).replace("`", "'").encode(errors="replace").decode() + "`"
+
+
+def shorten(reason):
+    head, colon, detail = reason.partition(": ")
+    if not colon:
+        return reason
+    return f"{head}: {quote(detail if len(detail) <= 120 else detail[:117] + '...')}"
+
+
+def pick_reviewers(change, config):
+    risky = re.compile(config["risky_words"], re.I)
+    quiet = config["docs"] + config["generated"] + config["tests"]
+    picked = ["code"]
+    if any(
+        any(matches(path, config["risky_paths"]) for path in f.paths)
+        or not matches(f.path, quiet) and any(risky.search(line) for line in f.added + f.removed)
+        for f in change.files
+    ):
+        picked.append("security")
+    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) for f in change.files):
+        picked.append("validator")
+    return picked
+
+
+def judge(change, config):
+    verdict = {"blocked": [], "ask": [], "reviewers": pick_reviewers(change, config)}
+
+    def apply(rule):
+        for kind, reason in rule(change, config):
+            if reason not in verdict[kind]:
+                verdict[kind].append(reason)
+
+    for rule in (protected, examples, tests, stored_data):
+        apply(rule)
+    # When Gus has to look at all of it anyway, it needs no issue and has no size limit.
+    if not verdict["ask"] or not all(matches(f.path, config["protected"] + config["generated"]) for f in change.files):
+        apply(size)
+        apply(issue)
+    return verdict
+
+
+# --- Reading a change out of git.
+
+def git(repo, *args):
+    done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True)
+    if done.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace')}")
+    # Names that aren't UTF-8 have to survive the trip back into git.
+    return done.stdout.decode(errors="surrogateescape")
+
+
+# The change must not be able to hide its lines, for example by calling a file binary in .gitattributes.
+DIFF = ["diff", "--text", "--no-ext-diff", "--no-textconv", "-M"]
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def merge_base(repo, base, head):
+    return git(repo, "merge-base", base, head).strip()
+
+
+def load(repo, base, head, config, body, issues):
+    start = merge_base(repo, base, head)
+
+    def read(commit, path):
+        """The file's text, or nothing if the commit doesn't have it."""
+        return git(repo, "show", f"{commit}:{path}") if git(repo, "ls-tree", commit, "--", path) else ""
+
+    files = []
+    fields = iter(git(repo, "diff", "--raw", "-z", "-M", "--no-abbrev", start, head).split("\0"))
+    for info in fields:
+        if not info:
+            break
+        _, new_mode, _, _, status = info[1:].split(" ")
+        first = next(fields)
+        moved = status[0] in "RC"
+        f = File(next(fields) if moved else first, first if moved else None, status[0])
+        f.link = new_mode in ("120000", "160000")
+        f.added, f.removed = changed_lines(git(repo, *DIFF, "-U0", start, head, "--", *f.paths))
+        if any(weakened.language(path) for path in f.paths) and not f.link:
+            f.before = read(start, f.old_path or f.path)
+            f.after = read(head, f.path)
+        files.append(f)
+
+    def checks(commit):
+        try:
+            found = json.loads(read(commit, config["checks"]))
+            return found if isinstance(found, list) else None
+        except ValueError:
+            return None
+
+    return Change(
+        files, body, issues,
+        read_list(read(start, config["not_built_yet"])), read_list(read(head, config["not_built_yet"])),
+        checks(start), checks(head),
+        git(repo, "log", "--format=%B", f"{start}..{head}"),
+    )
+
+
+def changed_lines(diff):
+    added, removed = [], []
+    left_old = left_new = 0
+    for line in diff.split("\n"):
+        if left_old and line.startswith("-"):
+            removed.append(line[1:])
+            left_old -= 1
+        elif left_new and line.startswith("+"):
+            added.append(line[1:])
+            left_new -= 1
+        elif match := HUNK.match(line):
+            left_old, left_new = (int(count or 1) for count in match.groups())
+    return added, removed
+
+
+def patch_id(repo, base, head):
+    """The same for two versions of a branch when its own change is the same, down to the spaces."""
+    start = merge_base(repo, base, head)
+    diff = subprocess.run(["git", "-C", repo, *DIFF, start, head], capture_output=True, check=True).stdout
+    done = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, capture_output=True, check=True)
+    return done.stdout.decode().split(" ")[0]

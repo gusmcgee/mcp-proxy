@@ -1,0 +1,24 @@
+{
+  "projects": [{ "folder": "placeholder", "tests": "placeholder/tests" }],
+  "design": ["placeholder/DESIGN.md"],
+  "examples": ["placeholder/tests/examples.rs"],
+  "not_built_yet": "placeholder/not-built-yet.txt",
+  "checks": "pipeline/checks.json",
+  "tests": ["tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
+  "generated": ["*.lock", "package-lock.json", ".claude/skills/"],
+  "protected": [
+    "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
+    "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
+    "/placeholder/DESIGN.md"
+  ],
+  "manifests": ["Cargo.toml", "package.json"],
+  "docs": ["*.md", "LICENSE*", ".gitignore"],
+  "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
+  "migrations": ["migrations/"],
+  "risky_paths": [
+    "/.github/", "/pipeline/", ".claude/", ".cargo/", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+    "Dockerfile*", "compose*", "*.sql", "build.rs", "*.sh", ".env*"
+  ],
+  "risky_words": "key|token|secret|passw|credential|cookie|session|auth|login|header|cors|redirect|print|log|trace|debug|unsafe|command|process|listen|bind|connect|request|fetch|url|env|file|path|sql|query",
+  "max_lines": 500
+}

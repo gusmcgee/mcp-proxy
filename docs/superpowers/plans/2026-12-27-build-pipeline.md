@@ -43,6 +43,9 @@
 | `pipeline/rules.py` | Judges the change itself and picks reviewers |
 | `pipeline/review.py`, `pipeline/reviewers/*.md` | Runs one reviewer |
 | `pipeline/prove.py` | Runs a finding's test |
+| `pipeline/start.py` | Finds the pull request to judge and applies the rules |
+| `pipeline/weakened.py` | Compares tests before and after a change |
+| `pipeline/old_tests.py` | Runs the tests from before a change on the changed code |
 | `pipeline/decide.py` | Turns everything into pass, blocked, waiting or ask Gus |
 | `pipeline/github.py` | The few GitHub calls the scripts share |
 | `pipeline/issues.py` | Next issue, abandoned pull requests, filing finds |
@@ -71,8 +74,8 @@
 
 **Interfaces:**
 - Produces: `rules.judge(change: Change, config: dict) -> Verdict` where `Change` has `files: list[File]` (path, old path, status, added lines, removed lines, both with text), `body: str`, `issue: dict | None`, `old_list`, `new_list`, `old_checks`, `new_checks`; `Verdict` is `{"blocked": [str], "ask": [str], "reviewers": [str]}`.
-- `decide.decide(verdict, reviews, proofs, history) -> Decision` with `state` one of `pass`, `blocked`, `waiting`, `ask`, plus `comment: str`. In this task `reviews` and `proofs` are empty.
-- The decision comment ends with a hidden JSON record: `state`, `commit`, `patch` (`git patch-id --verbatim` of the change), `round`, `tests`.
+- `decide.decide(gate, old_tests, run) -> {"state", "reasons"}` with `state` one of `pass`, `blocked`, `ask`, `broken`. Task 3 adds `waiting` and the reviews.
+- The decision comment ends with a hidden JSON record: `state`, `commit`, `base`, `patch` (`git patch-id --verbatim` of the change), `round`, `tests`.
 
 - [ ] **Step 1: Failing tests, one passing and one failing case per rule.**
 
@@ -85,8 +88,10 @@
 | An existing test goes back on the list | blocked |
 | Protected path changed (`.github/`, `pipeline/`, `.claude/`, `CLAUDE.md`, the design) | ask |
 | Existing check removed or changed in `checks.json` (adding one is free) | ask |
-| Test file deleted or renamed, test switched off, assertion removed, retry or timeout added | ask |
-| Migration that drops or deletes stored data | ask |
+| Test or test file deleted, test switched off, assertion removed or changed, retry or timeout added. Moving one is free | ask |
+| A link to another file or repository | blocked |
+| Migration that drops or deletes stored data, or an existing migration edited | ask |
+| A test from before the change fails on the changed code, or no longer builds. Only run when an existing test file changed | ask |
 
 - [ ] **Step 2: Reviewer choice.** `code` always. `security` when a path or added line matches the risky patterns. `validator` when a test leaves the list or a screen file changes.
 - [ ] **Step 3: `review.yml`** on `workflow_run` of `CI` and `workflow_dispatch` with a branch name. Jobs `rules` and `decision`. Stops unless the run's repository is this one, its path is `.github/workflows/ci.yml`, it concluded `success`, and an open pull request's head is that commit. One run per repository and branch; a newer one cancels the older.
