@@ -157,12 +157,12 @@ class FailedInARow(unittest.TestCase):
 class Remind(unittest.TestCase):
     """Who has to move, and when that is said."""
 
-    def remind(self, state="blocked", minutes=361, said=0, failed=0, author=decide.BOT, about=HEAD):
+    def remind(self, state="blocked", minutes=361, said=0, failed=0, author=decide.BOT, about=HEAD, run=None):
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
         pull = {"head": {"sha": HEAD, "ref": "work"}, "updated_at": (now - timedelta(minutes=minutes)).isoformat()}
         comments = [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}]
         comments += [{"user": {"login": author}, "body": f"x\n\n{waiting.reminder(about)}"}] * said
-        return waiting.remind(pull, comments, failed, "gus", now)
+        return waiting.remind(pull, comments, failed, run, "gus", now)
 
     def test_a_silent_agent_is_woken_once_and_then_gus_is_told(self):
         first, second = self.remind(), self.remind(said=1)
@@ -171,11 +171,14 @@ class Remind(unittest.TestCase):
         self.assertIn("@gus", second)
         self.assertIsNone(self.remind(said=2))
 
-    def test_the_reminder_says_where_to_look(self):
-        # A script can have updated the branch after it passed. Then the last comment still says that it passed.
-        self.assertIn("comment above", self.remind())
-        self.assertIn("test run", self.remind(failed=1))
-        self.assertNotIn("comment above", self.remind(failed=1))
+    def test_failed_tests_are_said_at_once_and_only_once(self):
+        # GitHub doesn't always tell the thread that watches.
+        for minutes in (0, 361):
+            said = self.remind(minutes=minutes, failed=1, run="https://example.com/run")
+            self.assertIn("https://example.com/run", said)
+            self.assertNotIn("@gus", said)
+        self.assertIsNone(self.remind(minutes=359, failed=1, run="https://example.com/run", said=1))
+        self.assertIn("@gus", self.remind(minutes=361, failed=1, run="https://example.com/run", said=1))
 
     def test_the_agent_gets_an_hour_and_six_more_after_the_reminder(self):
         self.assertIsNotNone(self.remind(minutes=61))
@@ -195,27 +198,65 @@ class Remind(unittest.TestCase):
         self.assertIn("If you wrote this", self.remind(said=1, author="someone"))
 
     def test_tests_that_keep_failing_get_a_fresh_agent_and_then_gus_without_waiting(self):
-        self.assertIsNone(self.remind(minutes=0, failed=decide.FRESH_AGENT - 1))
-        fresh = self.remind(minutes=0, failed=decide.FRESH_AGENT)
+        self.assertNotIn("fresh thread", self.remind(minutes=0, failed=decide.FRESH_AGENT - 1, run="x"))
+        fresh = self.remind(minutes=0, failed=decide.FRESH_AGENT, run="x")
         self.assertIn("fresh thread", fresh)
         self.assertNotIn("@gus", fresh)
-        self.assertIn("@gus", self.remind(minutes=0, failed=decide.ASK_GUS))
+        self.assertIn("@gus", self.remind(minutes=0, failed=decide.ASK_GUS, run="x"))
         self.assertIsNone(self.remind(failed=decide.ASK_GUS, said=1))  # It's Gus's turn.
+
+
+class Conflict(unittest.TestCase):
+    def conflict(self, mergeable=False, *said):
+        pull = {"head": {"sha": HEAD}, "base": {"ref": "main"}, "mergeable": mergeable}
+        return waiting.conflict(pull, [{"user": {"login": author}, "body": body} for author, body in said])
+
+    def test_each_version_hears_about_its_conflict_once(self):
+        text = self.conflict()
+        self.assertIn("conflict with `main`", text)
+        self.assertIsNone(self.conflict(False, (decide.BOT, text)))
+        self.assertIsNotNone(self.conflict(False, (decide.BOT, text.replace(HEAD, "old")), ("someone", text)))
+
+    def test_only_a_known_conflict_is_one(self):
+        self.assertIsNone(self.conflict(True))
+        self.assertIsNone(self.conflict(None))
+
+    def test_a_failed_update_says_it_too(self):
+        github = mock.Mock(**{"call.side_effect": HTTPError("", 422, "no", {}, None), "get.return_value": {"head": {"sha": HEAD}}})
+        with mock.patch.object(waiting.github, "comment") as comment:
+            waiting.update(github, "me/app", {"number": 4, "head": {"sha": HEAD, "ref": "work"}, "base": {"ref": "main"}})
+        self.assertIsNone(self.conflict(False, (decide.BOT, comment.call_args.args[2])))
+
+    def test_it_waits_until_github_knows_whether_there_is_one(self):
+        # GitHub works it out only once someone asks, for example after a merge.
+        answers = iter([None, None, False, "never asked"])
+        with mock.patch.object(waiting.github, "get", lambda path: {"state": "open", "mergeable": next(answers)}), \
+                mock.patch.object(waiting.time, "sleep") as sleep:
+            self.assertIs(waiting.read_pull("me/app", 4)["mergeable"], False)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_it_does_not_wait_forever_or_for_a_closed_pull_request(self):
+        for state, most in (("open", 10), ("closed", 0)):
+            with mock.patch.object(waiting.github, "get", lambda path: {"state": state, "mergeable": None}), \
+                    mock.patch.object(waiting.time, "sleep") as sleep:
+                self.assertIsNone(waiting.read_pull("me/app", 4)["mergeable"])
+            self.assertLessEqual(sleep.call_count, most)
 
 
 class Main(unittest.TestCase):
     """The whole script, against a small stand-in for GitHub."""
 
     def run_main(self, *words, own="0", state="waiting", tests="success", review_running=None, review="in_progress", failed=(), minutes=0,
-                 pulls=(1, 2), found=(), recent=(), comments=()):
+                 pulls=(1, 2), found=(), recent=(), comments=(), mergeable=(True,), behind=0):
+        mergeable = list(mergeable)  # what GitHub answers, one after another
         def updated(number):
             return (datetime.now(timezone.utc) - timedelta(minutes=0 if number in recent else minutes)).isoformat()
 
         def pull(number):
-            return {"number": number, "state": "open" if number in pulls else "closed", "title": "", "body": "", "updated_at": updated(number), "base": {"ref": "main"},
+            return {"number": number, "state": "open" if number in pulls else "closed", "title": "", "body": "", "mergeable": mergeable.pop(0) if mergeable[1:] else mergeable[0], "updated_at": updated(number), "base": {"ref": "main"},
                     "head": {"ref": f"work{number}", "sha": HEAD, "repo": {"full_name": "me/app"}}}
         test_run = {"path": waiting.start.CI, "event": "pull_request", "head_repository": {"full_name": "me/app"}, "status": "completed",
-                    "conclusion": tests, "run_started_at": "1", "head_sha": HEAD}
+                    "conclusion": tests, "html_url": "the test run", "run_started_at": "1", "head_sha": HEAD}
         reviews = [{"id": 5, "status": review, "display_title": f"Review work{review_running}"}] if review_running else []
 
         def get(path):
@@ -223,7 +264,7 @@ class Main(unittest.TestCase):
             if path.startswith("pulls/"):
                 return pull(int(path.removeprefix("pulls/")))
             if path.startswith("compare/"):
-                return {"behind_by": 0}
+                return {"behind_by": behind}
             if waiting.REVIEW in path:
                 return {"workflow_runs": reviews}
             return {"workflow_runs": [test_run] if "head_sha=" in path else [run(commit, "failure") for commit in failed]}
@@ -235,10 +276,11 @@ class Main(unittest.TestCase):
                 return [pull(number) for number in (1, 2) if number in pulls or "state=all" in path]
             return [{"number": number, "state": "open", "labels": [], "milestone": {"number": 1},
                      "updated_at": updated(number)} for number in found] if "/issues?" in path else []
-        with mock.patch.multiple(waiting.github, get=get, pages=pages, call=mock.DEFAULT, comment=mock.DEFAULT) as github, \
+        with mock.patch.multiple(waiting.github, get=get, pages=pages, call=mock.DEFAULT, comment=mock.DEFAULT) as github, mock.patch.object(waiting.time, "sleep"), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app", GITHUB_RUN_ID=own), contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(waiting.main(*words))
-        return [call.args[2]["inputs"]["branch"] for call in github["call"].call_args_list], github["comment"].call_args_list
+        self.calls = [call.args[1].removeprefix("repos/me/app/") for call in github["call"].call_args_list]
+        return [call.args[2].get("inputs", {}).get("branch") for call in github["call"].call_args_list], github["comment"].call_args_list
 
     def test_it_tries_every_pull_request_again_or_only_the_one_it_was_given(self):
         self.assertEqual(self.run_main()[0], ["work1", "work2"])
@@ -269,6 +311,17 @@ class Main(unittest.TestCase):
         started, said = self.run_main("2", state="ask", tests="failure", review_running=2, review="waiting", failed="abcde")
         self.assertEqual((started, len(said)), ([], 1))
         self.assertIn("@me", said[0].args[2])
+
+    def test_failed_tests_and_a_conflict_are_said_right_away(self):
+        said = self.run_main("2", state="blocked", tests="failure", failed=[HEAD], mergeable=[None, False])[1]
+        self.assertEqual([("conflict" in call.args[2], "the test run" in call.args[2]) for call in said], [(True, False), (False, True)])
+
+    def test_a_test_run_that_was_stopped_did_not_fail(self):
+        self.assertEqual(self.run_main("2", state="blocked", tests="cancelled", failed=["old"])[1], [])
+
+    def test_a_passed_change_with_a_conflict_is_not_updated(self):
+        self.assertEqual(len(self.run_main("2", state="pass", behind=1, mergeable=[False])[1]), 1)
+        self.assertEqual(self.calls, [])
 
     def test_a_question_to_gus_starts_nothing(self):
         self.assertEqual(self.run_main("2", state="ask", review_running=2, review="waiting"), ([], []))
