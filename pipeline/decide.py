@@ -131,7 +131,7 @@ def decide(gate, found, run):
             findings.append(finding)
             reasons.append(f"The problem that `{finding['test']['name']}` shows is gone. Add that test to the project, so it can't come back.")
         elif finding["reviewer"] != "earlier":
-            remarks.append({**finding, "note": "Not proven."})
+            remarks.append({**finding, "note": "Its test passes."})
     app = found["proofs"].get("app") or next((review["log"] for review in reviews.values() if review["status"] == "app"), None)
     if app:
         # Whatever needed the running app wasn't checked, so what was open stays open.
@@ -168,9 +168,9 @@ def show_finding(finding):
         parts.append(fenced(f"{finding['file']}: {finding['line_text'].strip()}"))
     kind = finding["test"]["kind"]
     if kind != "none":
-        parts.append(folded("The test that fails", fenced(finding["test"]["code"], {"rust": "rust", "browser": "js"}[kind])))
+        parts.append(folded("The test", fenced(finding["test"]["code"], {"rust": "rust", "browser": "js"}[kind])))
     if finding.get("output"):
-        parts.append(folded("How it fails", fenced(finding["output"][-1000:])))
+        parts.append(folded("What the test printed", fenced(finding["output"][-1000:])))
     return "\n\n".join(parts)
 
 
@@ -219,7 +219,7 @@ def comment(decision, commit, gate, run, history=()):
         lines.append(fenced(decision["app"][-3000:]))
     lines += show_findings(findings)
     if any(finding["test"]["kind"] == "rust" for finding in findings):
-        lines.append("Fix the cause, and add each failing Rust test to the project's tests so the problem can't come back. For a pipeline script, write the same test in Python and call it `test_` and the same name.")
+        lines.append("Fix the cause, and add each Rust test to the project's tests so the problem can't come back. If one doesn't run, correct it first. For a pipeline script, write the same test in Python and call it `test_` and the same name.")
     if state == "ask" and findings:
         lines.append("**If you wrote this, stop here. Ask Gus one plain question about what to do.**")
     if decision["later"]:
@@ -254,11 +254,17 @@ def set_status(repository, commit, base, state, run):
     github.call("POST", f"repos/{repository}/statuses/{commit}", data, repeat=True)
 
 
+def is_news(state, commit, history):
+    """Waiting for the plan's limit is said once, because every comment wakes the agent that watches."""
+    return state != "waiting" or not history or (history[-1]["state"], history[-1]["commit"]) != (state, commit)
+
+
 def publish(repository, number, commit, base, state, text, run):
     """The mark goes first. If it fails, there is no record either, and the change is judged again."""
     if base:
         set_status(repository, commit, base, state, run)
-    github.comment(repository, number, text)
+    if text:
+        github.comment(repository, number, text)
 
 
 def main():
@@ -268,10 +274,11 @@ def main():
         print("The pull request changed meanwhile, so this result is dropped.")
         return
     decision = decide(gate, read_results(commit, json.loads(os.environ["JOBS"])), run)
-    history = [] if gate else read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
+    history = gate["history"] if gate else read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
     text = comment(decision, commit, gate, run, history)
     print(text)
-    publish(repository, number, commit, gate and gate["base"], decision["state"], text, run)
+    news = is_news(decision["state"], commit, history)
+    publish(repository, number, commit, gate and gate["base"], decision["state"], text if news else None, run)
     if gate:
         github.output("base", gate["base"])
     github.output("state", decision["state"])

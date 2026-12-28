@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""Keep pull requests moving when nobody pushes to them. Runs every hour and whenever main changes.
+"""Keep pull requests moving when nobody pushes to them. No agent runs for this.
 
-Reads REPOSITORY. A passed change is updated when its target moved, and a judgment that waited or crashed is
-tried again. It also deletes the branches of finished drills, because threads can't.
+Usage: waiting.py [NUMBER]
+With a number it looks at that pull request only. review.yml does that at its end. keep-moving looks at all of them.
+
+Every open pull request waits for exactly one of these:
+- GitHub: a passed change is updated when its target moved, and a judgment that waited or crashed is tried again.
+- Its agent: if nothing happens for hours, one comment wakes it. If that changes nothing either, the next one tells Gus.
+- Gus: nothing to do. GitHub told Gus when it asked.
+It also deletes the branches of finished drills, because threads can't. Reads REPOSITORY and GITHUB_RUN_ID.
 """
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from urllib.error import HTTPError
 from urllib.parse import quote
 
 import decide
 import github
+import issues
 import start
 
 REVIEW = "actions/workflows/review.yml"
@@ -71,6 +79,42 @@ def follow(move, numbers, pause=lambda: time.sleep(45)):
         numbers = [number for number in numbers if move(number) in ("running", "tests")]
 
 
+def failed_in_a_row(runs, repository):
+    """How many versions in a row failed their tests, from the newest back. `runs` lists test runs, newest first."""
+    failed = []
+    for run in runs:
+        if (run["head_repository"] or {}).get("full_name") != repository:
+            continue
+        if run["conclusion"] in (None, "cancelled", "action_required") or run["head_sha"] in failed:
+            continue
+        if run["conclusion"] == "success":
+            break
+        failed.append(run["head_sha"])
+    return len(failed)
+
+
+def reminder(head):
+    return f"<!-- reminder {head} -->"
+
+
+def remind(pull, comments, failed, gus, now):
+    """What to say when it's the agent's turn and nothing happens, or its tests keep failing. None if there's nothing to say."""
+    mark = reminder(pull["head"]["sha"])
+    said = sum(comment["user"]["login"] == decide.BOT and mark in (comment["body"] or "") for comment in comments)
+    need = issues.stuck(pull, decide.read_records(comments), now)
+    if failed >= decide.ASK_GUS and not said:
+        text = f"**The tests failed on {failed} versions in a row.** @{gus}, this needs you.\n\n**If you wrote this, stop here. Ask Gus one plain question about what to do.**"
+    elif failed >= decide.FRESH_AGENT and not said:
+        text = f"**The tests failed on {failed} versions in a row. If you wrote the last ones, stop and ask the coordinator to start a fresh thread on this pull request.**"
+    elif need and not said:
+        text = f"**Nobody has touched this for hours: {need}.** If you wrote this, go on with it now. The comment above says what's open. If you can't, ask the coordinator to start a fresh thread on it."
+    elif need and said == 1:
+        text = f"**@{gus}, this is stuck.** Its agent was reminded and nothing happened: {need}. Ask Claude in the project to start a fresh thread on it, or close it."
+    else:
+        return None
+    return f"{text}\n\n{mark}"
+
+
 def finished_drills(branches, pulls):
     """`pulls` lists every (branch, state) there ever was."""
     closed = {branch for branch, state in pulls if state == "closed"}
@@ -79,19 +123,24 @@ def finished_drills(branches, pulls):
 
 
 def look(repository, pull):
-    """Return the next step for one pull request."""
+    """Return the next step for one pull request, and its comments."""
     branch, head = pull["head"]["ref"], pull["head"]["sha"]
     comments = github.pages(f"repos/{repository}/issues/{pull['number']}/comments")
     tests = start.newest_run(github.get, repository, head)
     reviews = github.get(f"repos/{repository}/{REVIEW}/runs?per_page=50")["workflow_runs"]
     running = bool(tests) and tests["status"] != "completed" or any(
-        run["status"] != "completed" and run["display_title"] == f"Review {branch}" for run in reviews
+        # "waiting" means that it's done and only Gus's button is left.
+        run["status"] not in ("completed", "waiting") and run["display_title"] == f"Review {branch}"
+        # The review that calls this at its end is done with it.
+        and str(run["id"]) != os.environ["GITHUB_RUN_ID"]
+        for run in reviews
     )
     compared = github.get(f"repos/{repository}/compare/{quote(pull['base']['ref'], safe='')}...{head}")
-    return next_step(head, decide.read_records(comments), tests and tests["conclusion"], compared["behind_by"] > 0, running)
+    step = next_step(head, decide.read_records(comments), tests and tests["conclusion"], compared["behind_by"] > 0, running)
+    return step, comments
 
 
-def main():
+def main(*only):
     repository, failed = os.environ["REPOSITORY"], False
 
     def move(number):
@@ -99,7 +148,9 @@ def main():
         nonlocal failed
         try:
             pull = github.get(f"repos/{repository}/pulls/{number}")
-            branch, step = pull["head"]["ref"], pull["state"] == "open" and look(repository, pull)
+            if pull["state"] != "open":
+                return None
+            branch, (step, comments) = pull["head"]["ref"], look(repository, pull)
             print(f"#{number}: {step or 'nothing to do'}", flush=True)
             if step == "tests":
                 github.call("POST", f"repos/{repository}/actions/workflows/ci.yml/dispatches", {"ref": branch})
@@ -107,11 +158,22 @@ def main():
                 github.call("POST", f"repos/{repository}/{REVIEW}/dispatches", {"ref": "main", "inputs": {"branch": branch}})
             elif step == "update":
                 return "tests" if update(github, repository, pull) else None
+            elif not step:
+                runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch={quote(branch, safe='')}&per_page=100")
+                owner = repository.split("/")[0]
+                text = remind(pull, comments, failed_in_a_row(runs["workflow_runs"], repository), owner, datetime.now(timezone.utc))
+                if text:
+                    github.comment(repository, number, text)
             return step
         except (HTTPError, OSError) as error:
             # One odd pull request must not hold up the others.
             print(f"::error::#{number}: {error}")
             failed = True
+
+    if only:
+        number = int(only[0])
+        follow(move, [number] if move(number) == "tests" else [])
+        return failed
 
     pulls = github.pages(f"repos/{repository}/pulls?state=all")
     ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
@@ -125,4 +187,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:]))

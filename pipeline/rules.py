@@ -37,6 +37,7 @@ class Change:
     new_list: list[str]
     old_checks: list | None
     new_checks: list | None
+    tests: set[str]  # the name of every test there is with the change
     messages: str = ""  # of the branch's commits, which close issues too
 
 
@@ -85,11 +86,28 @@ def issue(change, config):
     for number, closes in named.items():
         found = EXAMPLE.findall(change.issues.get(number) or "")
         unbuilt = [name for name in found if name in change.new_list]
+        files = [path.rsplit("/", 1)[-1].removesuffix(".rs") for path in config["examples"]]
+        unknown = [name for name in found if name.split("::")[0] in files and name.split("::")[-1] not in change.tests]
         built_now = [name for name in found if name in change.old_list and name not in change.new_list]
         if closes and unbuilt:
             yield "blocked", f"It would close #{number}, but {', '.join(unbuilt)} isn't built yet. Write `Part of #{number}`, also in its commits."
+        if closes and unknown:
+            yield "blocked", f"It would close #{number}, but {', '.join(unknown)} doesn't exist. Correct the name in the issue, or have the example written first."
         if not closes and built_now and not unbuilt:
             yield "blocked", f"It builds the last example of #{number}, so write `Closes #{number}`."
+
+
+def coverage(change, config):
+    """Code that no check runs would ship without a test."""
+    named = {word.removeprefix("./").rstrip("/") for check in change.new_checks or [] for word in [*check["run"], check.get("in", "")]}
+    needs_none = config["protected"] + config["generated"]
+    left = sorted({
+        f.path for f in change.files
+        if f.status != "D" and (weakened.language(f.path) or matches(f.path, config["screens"] + config["manifests"]))
+        and not matches(f.path, needs_none) and "." not in named and not any(f.path.startswith(f"{word}/") for word in named if word)
+    })
+    if left:
+        yield "blocked", f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}` in this pull request."
 
 
 def examples(change, config):
@@ -135,7 +153,7 @@ def tests(change, config):
         elif was_test and not was_code and f.status != "A":
             yield "ask", f"It changes {quote(f.path)}, which tests compare against."
         elif is_code or was_code:
-            compared.append((f.path, was_test or is_test, f.before, f.after))
+            compared.append((f.path if is_code else f.old_path, was_test or is_test, f.before, f.after))
         if any(ALLOWED.search(line) for line in f.added) and not is_test:
             yield "ask", f"It switches off code warnings for all of {quote(f.path)}."
     for reason in weakened.compare(compared):
@@ -178,14 +196,9 @@ def shorten(reason):
 
 
 def pick_reviewers(change, config):
-    risky = re.compile(config["risky_words"], re.I)
-    quiet = config["docs"] + config["generated"] + config["tests"]
+    quiet = config["docs"] + config["generated"] + config["tests"] + [config["not_built_yet"]]
     picked = ["code"]
-    if any(
-        any(matches(path, config["risky_paths"]) for path in f.paths)
-        or not matches(f.path, quiet) and any(risky.search(line) for line in f.added + f.removed)
-        for f in change.files
-    ):
+    if any(matches(path, config["risky_paths"]) or not matches(path, quiet) for f in change.files for path in f.paths):
         picked.append("security")
     if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) for f in change.files):
         picked.append("validator")
@@ -200,7 +213,7 @@ def judge(change, config):
             if reason not in verdict[kind]:
                 verdict[kind].append(reason)
 
-    for rule in (protected, examples, tests, stored_data):
+    for rule in (protected, coverage, examples, tests, stored_data):
         apply(rule)
     # When Gus has to look at all of it anyway, it needs no issue and has no size limit.
     if not verdict["ask"] or not all(matches(f.path, config["protected"] + config["generated"]) for f in change.files):
@@ -261,7 +274,7 @@ def load(repo, base, head, config, body, issues):
     return Change(
         files, body, issues,
         read_list(read(start, config["not_built_yet"])), read_list(read(head, config["not_built_yet"])),
-        checks(start), checks(head),
+        checks(start), checks(head), test_names(repo, head, config),
         git(repo, "log", "--format=%B", f"{start}..{head}"),
     )
 

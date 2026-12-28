@@ -104,14 +104,20 @@ class Prove(unittest.TestCase):
         proof = self.prove(finding(), ["fails", "passes"])
         self.assertEqual(proof, {"outcome": "fails", "how": "test", "output": "output", "before": "passes", "ask": True})
 
-    def test_a_passing_or_broken_test_does_not(self):
-        for outcome in ("passes", "broken"):
-            self.assertFalse(self.prove(finding(), [outcome])["ask"])
+    def test_only_a_passing_test_settles_a_finding(self):
+        self.assertFalse(self.prove(finding(), ["passes"])["ask"])
+
+    def test_a_finding_whose_test_never_ran_goes_to_the_second_reviewer(self):
+        proof = self.prove(finding(), ["broken"])
+        self.assertEqual(proof, {"outcome": "broken", "how": None, "output": "output", "before": None, "ask": True})
 
     def test_a_quote_counts_only_without_a_test(self):
         self.assertEqual(self.prove(finding("none"), quote=True)["how"], "quote")
-        self.assertFalse(self.prove(finding("none"), quote=False)["ask"])
         self.assertFalse(self.prove(finding("rust"), ["passes"], quote=True)["ask"])
+
+    def test_a_wrong_quote_goes_to_the_second_reviewer_and_is_not_called_a_proof(self):
+        proof = self.prove(finding("none"), quote=False)
+        self.assertEqual((proof["how"], proof["ask"]), (None, True))
 
     def test_an_earlier_finding_is_settled_only_by_its_test_passing(self):
         earlier = {"reviewer": "earlier"}

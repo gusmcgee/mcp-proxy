@@ -258,3 +258,28 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 pipeline/release.py
+
+  # Passed but behind its target, waiting for the plan's limit, or crashed: GitHub goes on with it by itself.
+  # A push meanwhile replaces this whole run, and so does the review that this starts.
+  go-on:
+    needs: [rules, decision, approved]
+    if: >-
+      ${{ !cancelled() && (contains(fromJSON('["pass", "waiting", "broken"]'), needs.decision.outputs.state) ||
+      needs.approved.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          SECONDS_TO_WAIT: ${{ needs.decision.outputs.state == 'waiting' && 3000 || needs.decision.outputs.state == 'broken' && 300 || 0 }}
+        run: sleep "$SECONDS_TO_WAIT"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ needs.rules.outputs.pull }}
+        run: python3 pipeline/waiting.py "$PULL"
