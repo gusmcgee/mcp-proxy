@@ -16,9 +16,6 @@ from decide import BOT, read_records
 
 ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
 TAKEN = "taken"
-# This pull request never merges. Scripts write there what the coordinator should hear, because only a pull request's
-# comments reach a thread. The thread that watches it passes them on.
-MESSAGES = 36
 
 
 def has_label(issue, name):
@@ -87,7 +84,7 @@ def overview(repository, now):
         (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
         for pull in github.pages(f"repos/{repository}/pulls?state=open")
         # A stranger's copy must not decide what agents work on.
-        if (pull["head"]["repo"] or {}).get("full_name") == repository and pull["number"] != MESSAGES
+        if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     found = [issue for issue in github.pages(f"repos/{repository}/issues?state=open") if "pull_request" not in issue]
     taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}

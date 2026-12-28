@@ -144,11 +144,6 @@ class Main(unittest.TestCase):
         said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
 
-    def test_the_pull_request_for_messages_is_not_work(self):
-        pull = {"number": issues.MESSAGES, "title": "Messages", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",
-                "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "me/app"}}}
-        self.assertEqual(self.say([pull], [issue(7)]), "Ready:\n#7, Issue 7\n")
-
 
 if __name__ == "__main__":
     unittest.main()
