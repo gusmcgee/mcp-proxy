@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
-"""List the issues that can be started now. The project's coordinator picks one, because it knows what else is going on.
-
-Usage: python3 pipeline/issues.py [--take NUMBER]
---take marks that issue, so no other thread starts on it before its pull request is there. It refuses one that isn't
-ready. description.py takes the mark off again. Without a pull request it counts for as long as ABANDONED_AFTER.
-"""
-import argparse
+"""List the issues that can be started now. The project's coordinator picks one, because it knows what else is going on."""
 import os
-import sys
 from datetime import datetime, timedelta, timezone
 
 import github
@@ -15,10 +8,6 @@ import rules
 from decide import BOT, read_records
 
 ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
-TAKEN = "taken"
-# This pull request never merges. Scripts write there what the coordinator should hear, because only a pull request's
-# comments reach a thread. The thread that watches it passes them on.
-MESSAGES = 36
 
 
 def has_label(issue, name):
@@ -70,7 +59,7 @@ def quiet(updated, now, after=ABANDONED_AFTER):
 
 def stuck(pull, records, now, after=ABANDONED_AFTER):
     """What its agent should have done about a pull request nobody touched for that long, or None if it isn't the agent's turn."""
-    if pull["head"]["ref"].startswith("drill/") or not quiet(pull["updated_at"], now, after):
+    if not quiet(pull["updated_at"], now, after):
         return None
     # A decision about an older version says nothing about this one.
     state = next((record["state"] for record in records[-1:] if record["commit"] == pull["head"]["sha"]), None)
@@ -81,34 +70,29 @@ def stuck(pull, records, now, after=ABANDONED_AFTER):
     }.get(state, "it isn't finished")
 
 
-def overview(repository, now):
-    """The open pull requests with their records, the open issues, what comes first, what is ready and what is being worked on."""
+def overview(repository):
+    """The open pull requests with their records, the open issues, what comes first and what is ready."""
     pulls = [
         (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
         for pull in github.pages(f"repos/{repository}/pulls?state=open")
         # A stranger's copy must not decide what agents work on.
-        if (pull["head"]["repo"] or {}).get("full_name") == repository and pull["number"] != MESSAGES
+        if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     found = [issue for issue in github.pages(f"repos/{repository}/issues?state=open") if "pull_request" not in issue]
     taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}
-    taken |= {issue["number"] for issue in found if has_label(issue, TAKEN) and not quiet(issue["updated_at"], now)}
 
     def is_blocked(number):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
         return any(blocker["state"] == "open" for blocker in blockers)
 
     due = between_steps(found, github.pages(f"repos/{repository}/milestones?state=open"))
-    return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken), taken
+    return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
-def main(*words):
-    """Returns whether it had to refuse."""
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--take", type=int, metavar="NUMBER")
-    wanted = parser.parse_args(words).take
+def main():
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     now = datetime.now(timezone.utc)
-    pulls, _, due, ready, _ = overview(repository, now)
+    pulls, _, due, ready = overview(repository)
     for pull, records in pulls:
         need = stuck(pull, records, now)
         if need:
@@ -116,23 +100,11 @@ def main(*words):
 
     if due:
         print(f"First: {due}")
-        return wanted is not None
-
-    issue = next((issue for issue in ready if issue["number"] == wanted), None)
-    if issue:
-        labels = f"repos/{repository}/issues/{wanted}/labels"
-        if has_label(issue, TAKEN):  # Setting it again would change nothing, not even when the issue last moved.
-            github.call("DELETE", f"{labels}/{TAKEN}")
-        github.call("POST", labels, {"labels": [TAKEN]}, repeat=True)
-        print(f"Taken: #{wanted}, {issue['title']}")
-        return False
-    refused = f"#{wanted} isn't ready, so it isn't yours. " if wanted is not None else ""
-    if ready:
-        print(f"{refused}Ready:", *(f"#{issue['number']}, {issue['title']}" for issue in ready), sep="\n")
+    elif ready:
+        print("Ready:", *(f"#{issue['number']}, {issue['title']}" for issue in ready), sep="\n")
     else:
-        print(f"{refused}No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
-    return wanted is not None
+        print("No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
 
 
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:]))
+    main()

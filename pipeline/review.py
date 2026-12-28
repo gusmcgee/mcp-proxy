@@ -25,25 +25,31 @@ BROWSER_TOOLS = ["navigate", "navigate_back", "snapshot", "click", "type", "pres
                  "hover", "wait_for", "handle_dialog", "console_messages", "network_requests", "resize"]
 
 TEXT = {"type": "string"}
-FINDINGS = {
-    "type": "object",
-    "required": ["findings"],
-    "additionalProperties": False,
-    "properties": {"findings": {"type": "array", "maxItems": 10, "items": {
+
+
+def findings(*kinds):
+    """What a reviewer has to answer. `kinds` are the kinds of proof it can give."""
+    return {
         "type": "object",
-        "required": ["title", "why", "file", "line_text", "rule", "test"],
+        "required": ["findings"],
         "additionalProperties": False,
-        "properties": {
-            "title": TEXT, "why": TEXT, "file": TEXT, "line_text": TEXT, "rule": TEXT,
-            "test": {
-                "type": "object",
-                "required": ["kind", "name", "code"],
-                "additionalProperties": False,
-                "properties": {"kind": {"enum": ["rust", "browser", "none"]}, "name": TEXT, "code": TEXT},
+        "properties": {"findings": {"type": "array", "maxItems": 10, "items": {
+            "type": "object",
+            "required": ["title", "why", "file", "line_text", "rule", "test"],
+            "additionalProperties": False,
+            "properties": {
+                "title": TEXT, "why": TEXT, "file": TEXT, "line_text": TEXT, "rule": TEXT,
+                "test": {
+                    "type": "object",
+                    "required": ["kind", "name", "code"],
+                    "additionalProperties": False,
+                    "properties": {"kind": {"enum": list(kinds)}, "name": TEXT, "code": TEXT},
+                },
             },
-        },
-    }}},
-}
+        }}},
+    }
+
+
 ANSWERS = {
     "type": "object",
     "required": ["answers"],
@@ -173,7 +179,7 @@ def main(name, repo):
         prompt = write_prompt(*design, gate["unbuilt"], "You don't get to see the code. Use the app.", gate["open"])
         try:
             with running_app.running(repo, config) as code:
-                status, output = ask_claude(instructions, prompt, FINDINGS, None, config["browser"], code)
+                status, output = ask_claude(instructions, prompt, findings("rust", "browser", "none"), None, config["browser"], code)
         except running_app.AppFailed as error:
             status, output, log = "app", None, str(error)
         except RuntimeError as error:
@@ -181,7 +187,7 @@ def main(name, repo):
             status, output = "crashed", None
     else:
         instructions += "\n" + (HERE / "reviewers/common.md").read_text()
-        status, output = ask_claude(instructions, write_prompt(*design, gate["unbuilt"], read_change(repo, gate, config), gate["open"]), FINDINGS, repo)
+        status, output = ask_claude(instructions, write_prompt(*design, gate["unbuilt"], read_change(repo, gate, config), gate["open"]), findings("rust", "none"), repo)
     result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", []), "resets": (output or {}).get("resets")}
     print(json.dumps(result, indent=2))
     Path(f"review-{name}.json").write_text(json.dumps(result))

@@ -6,11 +6,11 @@ With a number it looks at that pull request only. review.yml does that at its en
 
 Every open pull request waits for exactly one of these:
 - GitHub: a passed change is updated when its target moved, and a judgment that waited or crashed is tried again.
-- Its agent: after half an hour of silence a comment wakes it. An hour later the coordinator is asked to help, and
-  another hour later Gus is told. silence.yml runs this at those moments.
+- Its agent: after an hour of silence a comment wakes it, and after hours more the next one tells Gus. This is only
+  the backup, and GitHub's timer runs it late. Agents follow their own pull requests.
 - Gus: nothing to do. GitHub told Gus when it asked.
-The coordinator and then Gus hear in the same way when something is ready and nobody works on anything.
-It also deletes the branches of finished drills, because threads can't. Reads REPOSITORY and GITHUB_RUN_ID.
+Gus is also told when an issue is ready and nothing has moved for hours.
+Reads REPOSITORY and GITHUB_RUN_ID.
 """
 import os
 import sys
@@ -25,9 +25,8 @@ import issues
 import start
 
 REVIEW = "actions/workflows/review.yml"
-# Before the agent is reminded, then before the coordinator is asked, and then before Gus is told.
-SILENT_AFTER = [timedelta(minutes=30), timedelta(hours=1), timedelta(hours=1)]
-COORDINATOR = "**For the coordinator: "
+REMIND_AFTER = timedelta(hours=1)
+STANDSTILL = "<!-- standstill -->"
 
 
 def next_step(head, records, tests, behind, running):
@@ -103,7 +102,7 @@ def remind(pull, comments, failed, gus, now):
     """What to say when it's the agent's turn and nothing happens, or its tests keep failing. None if there's nothing to say."""
     mark = reminder(pull["head"]["sha"])
     said = sum(comment["user"]["login"] == decide.BOT and mark in (comment["body"] or "") for comment in comments)
-    need = issues.stuck(pull, decide.read_records(comments), now, SILENT_AFTER[min(said, 2)])
+    need = issues.stuck(pull, decide.read_records(comments), now, issues.ABANDONED_AFTER if said else REMIND_AFTER)
     if failed >= decide.ASK_GUS:
         if said:
             return None  # It's Gus's turn.
@@ -113,34 +112,10 @@ def remind(pull, comments, failed, gus, now):
     elif need and not said:
         text = f"**Nothing has happened here for a while: {need}.** If you wrote this, go on with it now. {'The failed test run' if failed else 'The comment above'} says what's open. If you're still at it, push what you have or say so here. If you can't, ask the coordinator to start a fresh thread on it."
     elif need and said == 1:
-        text = f"{COORDINATOR}#{pull['number']} is stuck.** Its agent was reminded and nothing happened: {need}. Start a fresh thread on it, or close it."
-    elif need and said == 2:
-        text = f"**@{gus}, this is stuck.** Its agent and the coordinator were asked and nothing happened: {need}. Ask Claude in the project about it."
+        text = f"**@{gus}, this is stuck.** Its agent was reminded and nothing happened: {need}. Ask Claude in the project to start a fresh thread on it, or close it."
     else:
         return None
     return f"{text}\n\n{mark}"
-
-
-def standstill(what, last, comments, gus, now):
-    """What to say when `what` is next, nobody works on anything and nothing has moved since `last`. None if there's nothing to say."""
-    mark = f"<!-- standstill {last} -->"
-    said = [at for at, comment in enumerate(comments)
-            if comment["user"]["login"] == decide.BOT and mark in comment["body"] and what in comment["body"]]
-    if not said and issues.quiet(last, now, SILENT_AFTER[0]):
-        text = f"{COORDINATOR}nobody is working on anything.** {what}\n\nIf that's on purpose, have the reason written here. Otherwise Gus is told in an hour."
-    elif len(said) == 1 and all(comment["user"]["login"] == decide.BOT for comment in comments[said[0]:]) \
-            and issues.quiet(comments[said[0]]["created_at"], now, SILENT_AFTER[2]):
-        text = f"**@{gus}, nobody is working on anything**, and the coordinator didn't react. {what}\n\nAsk Claude in the project to go on."
-    else:
-        return None
-    return f"{text}\n\n{mark}"
-
-
-def finished_drills(branches, pulls):
-    """`pulls` lists every (branch, state) there ever was."""
-    closed = {branch for branch, state in pulls if state == "closed"}
-    still_open = {branch for branch, state in pulls if state == "open"}
-    return [branch for branch in branches if branch.startswith("drill/") and branch in closed - still_open]
 
 
 def look(repository, pull):
@@ -162,16 +137,17 @@ def look(repository, pull):
 
 
 def tell_standstill(repository, pulls):
+    """Tell Gus on the first ready issue that nothing moves. An agent can work for hours before its pull request is there."""
     now = datetime.now(timezone.utc)
-    working, found, due, ready, taken = issues.overview(repository, now)
-    if working or taken or not (due or ready):
+    working, found, _, ready = issues.overview(repository)
+    moved = max(pull["updated_at"] for pull in pulls)
+    if working or not ready or not issues.quiet(max([moved, *(issue["updated_at"] for issue in found)]), now):
         return
-    what = f"First: {due}" if due else f"Ready: {', '.join(f'#{issue['number']}' for issue in ready)}."
-    last = max(each["updated_at"] for each in [*found, *pulls] if each["number"] != issues.MESSAGES)
-    comments = github.pages(f"repos/{repository}/issues/{issues.MESSAGES}/comments")
-    text = standstill(what, last, comments, repository.split("/")[0], now)
-    if text:
-        github.comment(repository, issues.MESSAGES, text)
+    number = ready[0]["number"]
+    comments = github.pages(f"repos/{repository}/issues/{number}/comments")
+    if not any(comment["user"]["login"] == decide.BOT and STANDSTILL in comment["body"] and comment["created_at"] > moved for comment in comments):
+        gus = repository.split("/")[0]
+        github.comment(repository, number, f"**@{gus}, this is ready, and nothing has moved for hours.** Ask Claude in the project to go on.\n\n{STANDSTILL}")
 
 
 def main(*only):
@@ -182,7 +158,7 @@ def main(*only):
         nonlocal failed
         try:
             pull = github.get(f"repos/{repository}/pulls/{number}")
-            if pull["state"] != "open" or number == issues.MESSAGES:
+            if pull["state"] != "open":
                 return None
             branch, (step, comments) = pull["head"]["ref"], look(repository, pull)
             print(f"#{number}: {step or 'nothing to do'}", flush=True)
@@ -198,8 +174,6 @@ def main(*only):
                 text = remind(pull, comments, failed_in_a_row(runs["workflow_runs"], repository), owner, datetime.now(timezone.utc))
                 if text:
                     github.comment(repository, number, text)
-                    if text.startswith(COORDINATOR):
-                        github.comment(repository, issues.MESSAGES, text)
             return step
         except OSError as error:
             # One odd pull request must not hold up the others.
@@ -215,10 +189,6 @@ def main(*only):
     pulls = github.pages(f"repos/{repository}/pulls?state=all")
     ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
     sent = [pull["number"] for pull in ours if pull["state"] == "open" and move(pull["number"]) == "tests"]
-    branches = [branch["name"] for branch in github.pages(f"repos/{repository}/branches")]
-    for branch in finished_drills(branches, [(pull["head"]["ref"], pull["state"]) for pull in ours]):
-        print(f"Deleting {branch}")
-        github.call("DELETE", f"repos/{repository}/git/refs/heads/{quote(branch)}")
     follow(move, sent)
     tell_standstill(repository, ours)
     return failed

@@ -17,7 +17,7 @@ Review's jobs, in order:
 4. `confirm` asks a second reviewer about what the tests alone can't settle.
 5. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for main`.
 6. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
-7. `go-on` brings a passed pull request up to date with `main`, and tries again after a crash or a usage limit.
+7. `go-on` brings a passed pull request up to date with `main`, and tries again after a crash. If the Claude plan's limit was used up, it waits until the limit resets and then tries again.
 
 **What makes `ready for main` green:** `decide.py` when the decision is **Passed**, or `release.py` after Gus's button. A rule on `main` requires that status, so nothing merges without it. With automatic merging switched on, GitHub then merges by itself.
 
@@ -25,12 +25,12 @@ Review's jobs, in order:
 
 ## The other workflows
 
-- **Keep moving** (`waiting.yml`) and **Notice silence** (`silence.yml`) restart what got stuck, and remind the agent, then the coordinator, then Gus.
+- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, reminds an agent that went silent, and tells Gus if that doesn't help.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
-- **Tidy up after a pull request** (`description.yml`) cleans up descriptions.
-- **Update Superpowers** (`update-superpowers.yml`) opens a pull request for each new release of the skills.
+- **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
+- **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
 
-`config.json` says which folders, files and limits all of this works with.
+`config.json` says which folders, files and limits all of this works with. Its `app` is the folder of the container that the browser reviewer, the validator, opens. While it's `null`, there's no page to open and no validator.
 
 ## Settings on GitHub
 

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
@@ -190,6 +191,10 @@ class Examples(Case):
         verdict = self.judge(File(APP, added=["x"]), File(EXAMPLES, added=["x"]))
         self.assert_blocked(verdict, "approved examples and app code")
 
+    def test_examples_can_bring_the_test_server_they_need(self):
+        server = File("test-servers/mail/src/server.ts", status="A", added=["x"] * 600)
+        self.assert_asks(self.judge(File(EXAMPLES, added=["x"]), server, new_checks=[*CHECKS, {"name": "servers", "run": ["x", "test-servers"]}]), "approved examples")
+
     def test_moving_the_examples_away_counts_as_changing_them(self):
         verdict = self.judge(File(APP, added=["x"]), File("app/tests/other.rs", old_path=EXAMPLES, status="R"))
         self.assert_blocked(verdict, "approved examples and app code")
@@ -315,10 +320,17 @@ class Listed(unittest.TestCase):
     def test_every_path_in_the_config_is_there(self):
         # A list that names a file which has moved protects or tests nothing, and nobody would see it.
         config = REAL
-        paths = [config["script_tests"], config["app"]["folder"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
+        paths = [config["script_tests"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
+        paths += [config["app"]["folder"]] if config["app"] else []
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
         self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])
+
+    def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
+        for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md", "backend/.sqlx/query-0a1b.json"]:
+            self.assertTrue(rules.matches(path, REAL["generated"]), path)
+        for path in ["backend/src/lib.rs", ".claude/cloud-setup.sh", "backend/.sqlx/mod.rs"]:
+            self.assertFalse(rules.matches(path, REAL["generated"]), path)
 
 
 class Moved(Case):
@@ -350,6 +362,11 @@ class Reviewers(Case):
         self.assertIn("validator", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
         self.assertNotIn("validator", self.reviewers(File(APP, added=["x"])))
         self.assertNotIn("validator", self.reviewers(File("app/src/page.html", removed=["<p>"], status="D")))
+
+    def test_the_validator_waits_until_there_is_an_app_to_open(self):
+        with mock.patch.dict(CONFIG, app=None):
+            self.assertEqual(self.reviewers(File("app/src/page.html", added=["<p>"])), ["code", "security"])
+            self.assertEqual(self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]), ["code"])
 
 
 class Load(unittest.TestCase):

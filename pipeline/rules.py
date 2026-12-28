@@ -205,7 +205,8 @@ def pick_reviewers(change, config):
     picked = ["code"]
     if any(matches(path, config["risky_paths"]) or not matches(path, quiet) for f in change.files for path in f.paths):
         picked.append("security")
-    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files):
+    shown = set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files)
+    if config["app"] and shown:  # Without an app to open it could only guess.
         picked.append("validator")
     return picked
 

@@ -1,18 +1,18 @@
 {
-  "projects": [{ "folder": "placeholder", "tests": "placeholder/tests" }],
+  "projects": [{ "folder": "backend", "tests": "backend/tests" }],
   "script_tests": "pipeline/tests",
-  "app": { "folder": "placeholder", "secret": "DEMO_KEY" },
+  "app": null,
   "browser": "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3",
-  "design": ["placeholder/DESIGN.md"],
-  "examples": ["placeholder/tests/examples.rs"],
-  "not_built_yet": "placeholder/not-built-yet.txt",
+  "design": ["docs/design.md"],
+  "examples": ["backend/tests/examples.rs"],
+  "not_built_yet": "backend/not-built-yet.txt",
   "checks": "pipeline/checks.json",
-  "tests": ["tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
-  "generated": ["*.lock", "package-lock.json", ".claude/skills/"],
+  "tests": ["/test-servers/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
+  "generated": ["*.lock", "package-lock.json", "query-*.json", "/.claude/skills/"],
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
-    "/placeholder/DESIGN.md", "docs/design.md"
+    "osv-scanner.toml", "/docs/design.md"
   ],
   "manifests": ["Cargo.toml", "package.json"],
   "plans": ["/docs/superpowers/plans/"],

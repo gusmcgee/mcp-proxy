@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -84,7 +86,7 @@ class Works(unittest.TestCase):
             fake.write_text(FAKE.replace("MODE", repr(mode)))
             fake.chmod(0o755)
             with mock.patch.object(review, "CLAUDE", fake):
-                answer = review.ask_claude("Look.", "The change.", review.FINDINGS, folder, **options)
+                answer = review.ask_claude("Look.", "The change.", review.findings("none"), folder, **options)
             self.assertEqual(os.listdir(folder), [])
         return answer
 
@@ -125,6 +127,20 @@ class LimitIsPassedOn(unittest.TestCase):
     def test_by_both_kinds_of_reviewer(self):
         for left in (self.leave(review.main, "review-code.json", "code", "repo"), self.leave(confirm.main, "confirmed.json", "repo")):
             self.assertEqual((left["status"], left["resets"]), ("limit", 200))
+
+
+class Proof(unittest.TestCase):
+    def test_only_the_validator_can_give_a_script_for_the_browser(self):
+        # Without an app to open there's no validator, and then nothing could run such a script.
+        for name, given in [("code", ["rust", "none"]), ("security", ["rust", "none"]), ("validator", ["rust", "browser", "none"])]:
+            with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.multiple(review, ask_claude=mock.DEFAULT, read_change=mock.DEFAULT, context=mock.DEFAULT) as fakes, \
+                    mock.patch.object(review.running_app, "running"):
+                fakes["context"].return_value = {"browser": "image"}, {"commit": "abc", "unbuilt": [], "open": []}, "", ""
+                fakes["ask_claude"].return_value = "done", {"findings": []}
+                review.main(name, folder)
+            schema = fakes["ask_claude"].call_args.args[2]
+            self.assertEqual(schema["properties"]["findings"]["items"]["properties"]["test"]["properties"]["kind"]["enum"], given, name)
 
 
 class Prompt(unittest.TestCase):

@@ -9,7 +9,7 @@ on:
   workflow_run:
     workflows: [Review]
     types: [completed]
-  # A spare for silence.yml. GitHub runs it late at times, and sometimes not at all.
+  # GitHub runs it late at times, and sometimes not at all.
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
     permissions:
       actions: write
       contents: write
-      issues: read
+      issues: write
       pull-requests: write
     steps:
       - uses: actions/checkout@v7

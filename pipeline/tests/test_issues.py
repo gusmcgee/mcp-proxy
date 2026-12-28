@@ -67,8 +67,8 @@ class BetweenSteps(unittest.TestCase):
 
 
 class Stuck(unittest.TestCase):
-    def find(self, state, updated="2026-01-01T00:00:00Z", branch="claude/x", commit="new"):
-        pull = {"number": 4, "updated_at": updated, "head": {"ref": branch, "sha": "new"}}
+    def find(self, state, updated="2026-01-01T00:00:00Z", commit="new"):
+        pull = {"number": 4, "updated_at": updated, "head": {"sha": "new"}}
         return issues.stuck(pull, [{"state": state, "commit": commit}] if state else [], NOW, timedelta(hours=6))
 
     def test_a_blocked_or_unjudged_change_nobody_touched_for_hours(self):
@@ -81,55 +81,32 @@ class Stuck(unittest.TestCase):
     def test_a_pass_that_never_merged(self):
         self.assertIn("never merged", self.find("pass"))
 
-    def test_not_what_moves_by_itself_was_just_touched_or_is_a_drill(self):
+    def test_not_what_moves_by_itself_or_was_just_touched(self):
         for state in ("waiting", "ask"):  # GitHub's turn, and Gus's.
             self.assertIsNone(self.find(state), state)
         for state in ("blocked", "pass"):
             self.assertIsNone(self.find(state, updated="2026-01-01T23:00:00Z"))
-            self.assertIsNone(self.find(state, branch="drill/x"))
 
 
 class Main(unittest.TestCase):
-    def say(self, pulls, found, steps=(), *words):
+    def say(self, pulls, found, steps=()):
         lists, said = {"pulls": pulls, "issues": found, "milestones": list(steps)}, io.StringIO()
         with mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
-                mock.patch.object(issues.github, "call") as self.call, \
                 mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
-            self.failed = issues.main(*words)
+            issues.main()
         return said.getvalue()
 
     def test_it_does_not_offer_the_next_step_while_the_last_one_waits_for_its_review(self):
         found = {**issue(7, step=2, closed=0), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(self.say([], [found], [step(1), step(2, 1, 0)]), r'^First: .*Review the whole step.*\n$')
 
-    def test_it_lists_what_is_ready_and_takes_nothing_by_itself(self):
+    def test_it_lists_what_is_ready(self):
         self.assertEqual(self.say([], [issue(7), issue(8)]), "Ready:\n#7, Issue 7\n#8, Issue 8\n")
-        self.call.assert_not_called()
 
-    def test_it_takes_the_issue_it_is_told_to(self):
-        self.assertEqual(self.say([], [issue(7), issue(8)], (), "--take", "8"), "Taken: #8, Issue 8\n")
-        self.assertFalse(self.failed)
-        self.call.assert_called_once_with("POST", "repos/me/app/issues/8/labels", {"labels": ["taken"]}, repeat=True)
-
-    def test_it_refuses_an_issue_that_is_not_ready(self):
-        taken = {**issue(7, labels=["taken"]), "updated_at": datetime.now(timezone.utc).isoformat()}
-        self.assertEqual(self.say([], [taken, issue(8)], (), "--take", "7"), "#7 isn't ready, so it isn't yours. Ready:\n#8, Issue 8\n")
-        self.assertTrue(self.failed)
-        self.call.assert_not_called()
-
-    def test_it_refuses_every_issue_between_two_steps(self):
-        self.say([], [{**issue(7, step=2, closed=0)}], [step(1), step(2, 1, 0)], "--take", "7")
-        self.assertTrue(self.failed)
-        self.call.assert_not_called()
-
-    def test_an_issue_whose_thread_died_is_offered_again(self):
-        self.assertIn("#7", self.say([], [{**issue(7, labels=["taken"]), "updated_at": "2020-01-01T00:00:00Z"}, issue(8)]))
-
-    def test_an_abandoned_issue_taken_again_is_not_offered_to_the_next_thread(self):
-        # GitHub changes nothing when a label is already there, so the issue would still look abandoned.
-        self.say([], [{**issue(7, labels=["taken"]), "updated_at": "2020-01-01T00:00:00Z"}], (), "--take", "7")
-        self.assertEqual([each.args[:2] for each in self.call.call_args_list],
-                         [("DELETE", "repos/me/app/issues/7/labels/taken"), ("POST", "repos/me/app/issues/7/labels")])
+    def test_an_issue_whose_pull_request_is_open_is_being_worked_on(self):
+        pull = {"number": 4, "title": "", "body": "Part of #7", "updated_at": datetime.now(timezone.utc).isoformat(),
+                "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
+        self.assertEqual(self.say([pull], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
 
     def test_a_strangers_issue_never_decides_what_agents_work_on(self):
         stranger = {**issue(5, step=None, labels=["triage"]), "user": {"login": "stranger"}, "author_association": "NONE"}
@@ -143,11 +120,6 @@ class Main(unittest.TestCase):
         fresh = {**issue(7), "updated_at": datetime.now(timezone.utc).isoformat()}
         said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
-
-    def test_the_pull_request_for_messages_is_not_work(self):
-        pull = {"number": issues.MESSAGES, "title": "Messages", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",
-                "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "me/app"}}}
-        self.assertEqual(self.say([pull], [issue(7)]), "Ready:\n#7, Issue 7\n")
 
 
 if __name__ == "__main__":

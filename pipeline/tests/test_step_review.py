@@ -74,7 +74,7 @@ class Record(unittest.TestCase):
         self.asked.assert_not_called()
 
     def test_reading_another_branch_reviews_no_step(self):
-        self.assertEqual(self.review("drill/x")["steps"], [])
+        self.assertEqual(self.review("work")["steps"], [])
 
     def test_the_findings_are_filed_before_the_step_is_closed(self):
         Path("step.json").write_text(json.dumps({"findings": [FINDING], "steps": [1]}))

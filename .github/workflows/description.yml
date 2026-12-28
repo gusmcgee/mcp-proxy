@@ -1,4 +1,4 @@
-name: Tidy up after a pull request
+name: Clean the description
 
 # Runs pipeline/description.py. CI starts when a pull request is opened or its description is edited, and this
 # starts with it. That way it is main's copy that runs, never the pull request's. The bot's own edit starts nothing.
@@ -10,16 +10,15 @@ on:
 
 permissions: {}
 
-concurrency: tidy-up
+concurrency: description
 
 jobs:
-  tidy:
+  clean:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
       pull-requests: write
     steps:
       - uses: actions/checkout@v7

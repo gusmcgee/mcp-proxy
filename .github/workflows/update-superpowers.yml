@@ -5,9 +5,6 @@ name: Update Superpowers
 # Closing the pull request without merging skips that version.
 
 on:
-  # GitHub's timers run late or not at all, so every merge looks as well. It takes seconds.
-  push:
-    branches: [main]
   schedule:
     - cron: "17 14 * * 1" # Mondays, 14:17 UTC
   workflow_dispatch:
