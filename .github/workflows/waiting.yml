@@ -5,6 +5,11 @@ name: Keep moving
 on:
   push:
     branches: [main]
+  # After every test run that ends, also a failed one: Review then skips itself, and that counts too.
+  workflow_run:
+    workflows: [Review]
+    types: [completed]
+  # For what no event shows, which is silence. GitHub runs it late at times, and sometimes not at all.
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:

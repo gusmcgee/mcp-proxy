@@ -28,12 +28,20 @@ class Clean(unittest.TestCase):
 class Main(unittest.TestCase):
     def test_it_saves_only_descriptions_that_had_the_line(self):
         pulls = [{"number": 1, "body": f"{LINE}\n{REST}"}, {"number": 2, "body": REST}, {"number": 3, "body": None}]
+        self.run_main(pulls).assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, repeat=True)
+
+    def test_an_issue_is_free_again_once_its_pull_request_is_there(self):
+        # From then on the pull request itself says that someone works on it, until it is merged.
+        call = self.run_main([{"number": 2, "body": "Part of #7."}], [{"number": 7}, {"number": 8}])
+        call.assert_called_once_with("DELETE", "repos/me/app/issues/7/labels/taken", repeat=True)
+
+    def run_main(self, pulls, taken=()):
+        lists = {"repos/me/app/pulls?state=open": pulls, "repos/me/app/issues?state=open&labels=taken": list(taken)}
         with mock.patch.dict("os.environ", REPOSITORY="me/app"), \
-                mock.patch.object(description.github, "pages", return_value=pulls) as pages, \
+                mock.patch.object(description.github, "pages", lists.__getitem__), \
                 mock.patch.object(description.github, "call") as call:
             description.main()
-        pages.assert_called_once_with("repos/me/app/pulls?state=open")
-        call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, repeat=True)
+        return call
 
 
 if __name__ == "__main__":

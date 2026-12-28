@@ -22,6 +22,5 @@
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
     "Dockerfile*", "compose*", "*.sql", "build.rs", "*.sh", ".env*"
   ],
-  "risky_words": "key|token|secret|passw|credential|cookie|session|auth|login|header|cors|redirect|print|log|trace|debug|unsafe|command|process|listen|bind|connect|request|fetch|url|env|file|path|sql|query",
   "max_lines": 500
 }

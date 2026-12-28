@@ -104,17 +104,14 @@ def quoted(finding, added, rule_text):
 
 def prove(finding, run_test, is_quoted):
     """`run_test(finding, before)` returns (outcome, output). `ask` says whether a second reviewer has to look."""
-    earlier = finding["reviewer"] == "earlier"
     result = {"outcome": None, "how": None, "output": "", "before": None}
     if finding["test"]["kind"] == "none":
-        result["how"] = "quote" if is_quoted(finding) else None
-        # A quoted line can move or stay without saying anything about the problem.
-        return {**result, "ask": earlier or result["how"] is not None}
+        return {**result, "how": "quote" if is_quoted(finding) else None, "ask": True}
     result["outcome"], result["output"] = run_test(finding, False)
     if result["outcome"] == "fails":
         result |= {"how": "test", "before": run_test(finding, True)[0]}
-    # An earlier finding was real. Only its test passing settles it, not a test that no longer fits the code.
-    return {**result, "ask": result["outcome"] == "fails" or (earlier and result["outcome"] != "passes")}
+    # Only a test that ran and passed settles a finding. A mistake in a test says nothing about the problem.
+    return {**result, "ask": result["outcome"] != "passes"}
 
 
 def main(repo, before, commit):

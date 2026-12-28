@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Review the whole codebase at the end of a build step, and file what it finds as issues to be sorted.
 
+A step's milestone is closed once its review is filed. That is the record that the review took place.
+
 Usage: step_review.py review REPO    asks Claude and writes step.json. Its job holds the token and can't write.
        step_review.py file           files the issues. Its job can write and holds no token.
-Reads REPOSITORY and RUN.
+Reads REPOSITORY, REF (what is reviewed) and RUN.
 """
 import json
 import os
@@ -13,6 +15,7 @@ from pathlib import Path
 import github
 import review
 from decide import BOT, plain
+from issues import finished
 
 LIST = {"type": "array", "items": review.TEXT}
 SCHEMA = {
@@ -50,21 +53,26 @@ def write_issue(finding, run):
 def ask(repository, repo):
     config = json.loads((review.HERE / "config.json").read_text())
     design = "\n\n".join(Path(repo, path).read_text() for path in config["design"])
+    # Taken now, because a step that ends while Claude reads isn't in what it reads. Another branch is only a trial.
+    steps = finished(github.pages(f"repos/{repository}/milestones?state=open")) if os.environ["REF"] == "main" else []
     known = reported(github.pages(f"repos/{repository}/issues?state=open"))
     prompt = write_prompt(design, Path(repo, "CLAUDE.md").read_text(), known)
     status, output = review.ask_claude((review.HERE / "reviewers/step.md").read_text(), prompt, SCHEMA, repo)
     if status != "done":
         sys.exit(f"The review didn't finish ({status}). Run it again later.")
     print(json.dumps(output, indent=2))
-    Path("step.json").write_text(json.dumps(output))
+    Path("step.json").write_text(json.dumps({**output, "steps": [step["number"] for step in steps]}))
 
 
 def main(mode, *repo):
     repository = os.environ["REPOSITORY"]
     if mode == "review":
         return ask(repository, *repo)
-    for finding in json.loads(Path("step.json").read_text())["findings"]:
+    left = json.loads(Path("step.json").read_text())
+    for finding in left["findings"]:
         print(github.call("POST", f"repos/{repository}/issues", write_issue(finding, os.environ["RUN"]))["html_url"])
+    for step in left["steps"]:
+        github.call("PATCH", f"repos/{repository}/milestones/{step}", {"state": "closed"}, repeat=True)
 
 
 if __name__ == "__main__":

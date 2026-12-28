@@ -1,5 +1,8 @@
+import contextlib
+import io
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -113,6 +116,99 @@ class FollowUp(unittest.TestCase):
 
     def test_gives_up_in_the_end(self):
         self.assertEqual(self.follow(*["running"] * 100), waiting.LOOKS)
+
+
+def run(commit, conclusion):
+    return {"head_sha": commit, "conclusion": conclusion}
+
+
+class FailedInARow(unittest.TestCase):
+    def count(self, *runs):
+        return waiting.failed_in_a_row(runs)
+
+    def test_counts_versions_back_to_the_last_success(self):
+        self.assertEqual(self.count(run("c", "failure"), run("b", "failure"), run("a", "success"), run("0", "failure")), 2)
+        self.assertEqual(self.count(run("c", "success"), run("b", "failure")), 0)
+
+    def test_one_version_counts_once_and_an_unfinished_run_not_at_all(self):
+        self.assertEqual(self.count(run("c", None), run("c", "cancelled"), run("b", "failure"), run("b", "failure"), run("a", "timed_out")), 2)
+
+    def test_a_retry_that_passed_ends_it(self):
+        self.assertEqual(self.count(run("b", "success"), run("b", "failure"), run("a", "failure")), 0)
+
+
+class Remind(unittest.TestCase):
+    """Who has to move, and when that is said."""
+
+    def remind(self, state="blocked", hours=7, said=0, failed=0, author=decide.BOT, about=HEAD):
+        now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        pull = {"head": {"sha": HEAD, "ref": "work"}, "updated_at": (now - timedelta(hours=hours)).isoformat()}
+        comments = [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}]
+        comments += [{"user": {"login": author}, "body": f"x\n\n{waiting.reminder(about)}"}] * said
+        return waiting.remind(pull, comments, failed, "gus", now)
+
+    def test_a_silent_agent_is_woken_once_and_then_gus_is_told(self):
+        first, second = self.remind(), self.remind(said=1)
+        self.assertIn("If you wrote this", first)
+        self.assertNotIn("@gus", first)
+        self.assertIn("@gus", second)
+        self.assertIsNone(self.remind(said=2))
+
+    def test_a_new_version_starts_over(self):
+        self.assertNotIn("@gus", self.remind(said=1, about="old"))
+
+    def test_nobody_is_told_while_it_moves_or_waits_for_github_or_gus(self):
+        self.assertIsNone(self.remind(hours=1))
+        for state in ("waiting", "ask"):
+            self.assertIsNone(self.remind(state))
+
+    def test_a_reminder_someone_else_wrote_does_not_count(self):
+        self.assertNotIn("@gus", self.remind(said=1, author="someone"))
+
+    def test_tests_that_keep_failing_get_a_fresh_agent_and_then_gus_without_waiting(self):
+        self.assertIsNone(self.remind(hours=0, failed=decide.FRESH_AGENT - 1))
+        fresh = self.remind(hours=0, failed=decide.FRESH_AGENT)
+        self.assertIn("fresh thread", fresh)
+        self.assertNotIn("@gus", fresh)
+        self.assertIn("@gus", self.remind(hours=0, failed=decide.ASK_GUS))
+        self.assertIsNone(self.remind(hours=0, failed=decide.ASK_GUS, said=1))
+
+
+class Main(unittest.TestCase):
+    """The whole script, against a small stand-in for GitHub."""
+
+    def run_main(self, *words, own="0", state="waiting", tests="success", review_running=None):
+        def pull(number):
+            return {"number": number, "state": "open", "updated_at": datetime.now(timezone.utc).isoformat(), "base": {"ref": "main"},
+                    "head": {"ref": f"work{number}", "sha": HEAD, "repo": {"full_name": "me/app"}}}
+        test_run = {"path": waiting.start.CI, "event": "pull_request", "head_repository": {"full_name": "me/app"}, "status": "completed",
+                    "conclusion": tests, "run_started_at": "1", "head_sha": HEAD}
+        reviews = [{"id": 5, "status": "in_progress", "display_title": f"Review work{review_running}"}] if review_running else []
+
+        def get(path):
+            path = path.removeprefix("repos/me/app/")
+            if path.startswith("pulls/"):
+                return pull(int(path.removeprefix("pulls/")))
+            if path.startswith("compare/"):
+                return {"behind_by": 0}
+            return {"workflow_runs": reviews if waiting.REVIEW in path else [test_run]}
+
+        def pages(path):
+            if "/comments" in path:
+                return [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}]
+            return [pull(1), pull(2)] if "/pulls" in path else []
+        with mock.patch.multiple(waiting.github, get=get, pages=pages, call=mock.DEFAULT, comment=mock.DEFAULT) as github, \
+                mock.patch.dict("os.environ", REPOSITORY="me/app", GITHUB_RUN_ID=own), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(waiting.main(*words))
+        return [call.args[2]["inputs"]["branch"] for call in github["call"].call_args_list], github["comment"].call_args_list
+
+    def test_it_tries_every_pull_request_again_or_only_the_one_it_was_given(self):
+        self.assertEqual(self.run_main()[0], ["work1", "work2"])
+        self.assertEqual(self.run_main("2")[0], ["work2"])
+
+    def test_the_review_that_calls_it_does_not_count_as_still_running(self):
+        self.assertEqual(self.run_main("2", review_running=2)[0], [])
+        self.assertEqual(self.run_main("2", review_running=2, own="5")[0], ["work2"])
 
 
 class CleanUp(unittest.TestCase):

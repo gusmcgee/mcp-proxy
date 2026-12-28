@@ -63,7 +63,7 @@ class Decide(unittest.TestCase):
 
     def test_an_unproven_or_unwanted_finding_is_a_remark(self):
         decision = self.decide(proofs={"proofs": [proof(False)]})
-        self.assertEqual((decision["state"], decision["remarks"][0]["note"]), ("pass", "Not proven."))
+        self.assertEqual((decision["state"], decision["remarks"][0]["note"]), ("pass", "Its test passes."))
         decision = self.decide(proofs={"proofs": [proof()]}, confirmed=answers(False))
         self.assertEqual((decision["state"], decision["remarks"][0]["note"]), ("pass", "No."))
 
@@ -285,6 +285,20 @@ class Comment(unittest.TestCase):
 
 
 class Publish(unittest.TestCase):
+    def test_waiting_for_the_limit_is_said_once_for_each_version(self):
+        # Each comment wakes the agent that watches the pull request, and this is tried again every hour.
+        waits = {"state": "waiting", "commit": "abc"}
+        self.assertFalse(decide.is_news("waiting", "abc", [waits]))
+        for state, commit, history in [("waiting", "abc", []), ("waiting", "new", [waits]), ("pass", "abc", [waits]),
+                                       ("waiting", "abc", [waits, {"state": "broken", "commit": "abc"}]),
+                                       ("broken", "abc", [{"state": "broken", "commit": "abc"}])]:
+            self.assertTrue(decide.is_news(state, commit, history), (state, commit, history))
+
+    def test_without_text_only_the_mark_is_set(self):
+        with mock.patch.object(decide.github, "call") as call, mock.patch.object(decide.github, "comment", self.fail):
+            decide.publish("me/app", 4, "abc", "main", "waiting", None, RUN)
+        call.assert_called_once()
+
     def test_a_decision_without_its_mark_leaves_no_record(self):
         # Or a passed change would wait forever for a mark that nobody sets any more.
         calls = []

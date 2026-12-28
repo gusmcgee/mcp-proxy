@@ -16,7 +16,7 @@ APP = "placeholder/src/lib.rs"
 EXAMPLES = "placeholder/tests/examples.rs"
 TESTS = "placeholder/tests/random.rs"
 LIST = "placeholder/not-built-yet.txt"
-CHECKS = [{"name": "tests", "run": ["x"]}]
+CHECKS = [{"name": "tests", "run": ["x", "placeholder"]}]
 
 
 def change(*files, **more):
@@ -27,6 +27,7 @@ def change(*files, **more):
         "issues": {7: "open, no examples"},
         "old_list": ["examples::empty_box"],
         "new_list": ["examples::empty_box"],
+        "tests": {"empty_box"},
         "old_checks": CHECKS,
         "new_checks": CHECKS,
         **more,
@@ -108,6 +109,35 @@ class Issue(Case):
         self.assert_clean(self.judge(*files, issues=issues, new_list=[], body="Closes #7"))
 
 
+    def test_closing_with_an_example_nobody_wrote_is_blocked(self):
+        verdict = self.judge(body="Closes #7", issues={7: "`examples::emty_box`"}, new_list=[])
+        self.assert_blocked(verdict, "examples::emty_box doesn't exist")
+
+    def test_other_code_named_in_an_issue_is_no_example(self):
+        self.assert_clean(self.judge(body="Closes #7", issues={7: "It uses `serde_json::Value`."}))
+
+
+class Coverage(Case):
+    def test_code_in_a_folder_no_check_runs_is_blocked(self):
+        for path in ("server/src/lib.rs", "server/tests/a.rs", "web/index.html", "server/Cargo.toml", "build.rs"):
+            with self.subTest(path):
+                self.assert_blocked(self.judge(File(path, added=["x"], status="A")), "No check covers")
+
+    def test_a_check_added_with_the_code_covers_it(self):
+        for check in ({"run": ["run_tests.py", "server"]}, {"run": ["run_tests.py", "./server/"]}, {"run": ["run_tests.py", "."]}, {"run": ["npm", "test"], "in": "server"}):
+            verdict = self.judge(File("server/src/lib.rs", added=["x"]), new_checks=[*CHECKS, {"name": "new", **check}])
+            self.assertEqual(verdict["blocked"], [])
+
+    def test_a_folder_whose_name_only_starts_the_same_is_not_covered(self):
+        self.assert_blocked(self.judge(File("placeholder2/a.rs", added=["x"])), "No check covers")
+
+    def test_what_needs_no_test_is_left_alone(self):
+        for file in (File("notes.md", added=["x"]), File("compose.yaml", added=["x"]), File("server/a.rs", removed=["x"], status="D"),
+                     File(".claude/skills/a/b.js", added=["x"])):
+            with self.subTest(file):
+                self.assertEqual(self.judge(file)["blocked"], [])
+
+
 class Examples(Case):
     def test_building_an_example_is_fine(self):
         self.assert_clean(self.judge(File(APP, added=["x"]), File(LIST, removed=["examples::empty_box"]), new_list=[]))
@@ -152,10 +182,10 @@ class Protected(Case):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 
     def test_moving_a_protected_file_away_asks(self):
-        self.assert_asks(self.judge(File("old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
+        self.assert_asks(self.judge(File("placeholder/old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
 
     def test_a_folder_of_the_app_with_the_same_name_is_free(self):
-        self.assert_clean(self.judge(File("server/pipeline/mod.rs", added=["x"])))
+        self.assert_clean(self.judge(File("placeholder/pipeline/mod.rs", added=["x"])))
 
     def test_adding_a_check_is_free(self):
         verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[{"name": "more", "run": ["y"]}, *CHECKS])
@@ -197,7 +227,7 @@ class Tests(Case):
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
-        verdict = self.judge(File("web/src/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
+        verdict = self.judge(File("placeholder/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
         self.assert_asks(verdict, "changes what a test checks")
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
@@ -236,22 +266,29 @@ class StoredData(Case):
         self.assert_clean(self.judge(File(APP, added=['"DELETE FROM sessions WHERE id = $1"'])))
 
 
+class Moved(Case):
+    def test_code_moved_to_a_file_that_is_no_code_can_be_judged(self):
+        self.judge(File("notes.md", old_path=APP, status="R", before="fn a() {}", after="fn a() {}"))
+
+
 class Reviewers(Case):
     def reviewers(self, *files, **more):
         return self.judge(*files, **more)["reviewers"]
 
     def test_code_always_runs(self):
         self.assertEqual(self.reviewers(File("README.md", added=["hello"])), ["code"])
-        self.assertEqual(self.reviewers(File(APP, added=["let words = 1;"])), ["code"])
 
-    def test_security_runs_for_risky_files_and_words(self):
-        for file in [File("placeholder/Cargo.toml", added=["x"]), File("a/Cargo.lock", added=["x"]), File("placeholder/Dockerfile"),
-                     File(APP, added=['eprintln!("{:?}", app.key);']), File(APP, removed=["check_auth(&headers)?;"])]:
+    def test_security_runs_for_all_app_code_and_risky_files(self):
+        for file in [File(APP, added=["&accounts[0]"]), File(APP, removed=["x"], status="D"), File("placeholder/src/page.svelte", added=["x"]),
+                     File("notes.md", old_path=APP, status="R"),
+                     File("placeholder/Cargo.toml", added=["x"]), File("a/Cargo.lock", added=["x"]), File("placeholder/Dockerfile")]:
             with self.subTest(file):
                 self.assertEqual(self.reviewers(file), ["code", "security"])
 
-    def test_security_ignores_words_in_docs(self):
-        self.assertEqual(self.reviewers(File("README.md", added=["the key"])), ["code"])
+    def test_security_skips_docs_tests_and_the_list_of_unbuilt_examples(self):
+        for file in [File("README.md", added=["the key"]), File(TESTS, added=["the key"]), File(LIST, added=["examples::new"])]:
+            with self.subTest(file):
+                self.assertEqual(self.reviewers(file), ["code"])
 
     def test_validator_runs_for_screens_and_newly_built_examples(self):
         self.assertIn("validator", self.reviewers(File("placeholder/src/page.html", added=["<p>"])))
@@ -338,6 +375,10 @@ class Load(unittest.TestCase):
         self.write("scripts/tests/test_a.py", "def test_a_script(self):\n    pass\ndef helper():\n    pass\n")
         config = {"projects": [{"tests": "tests"}], "script_tests": "scripts/tests"}
         self.assertEqual(rules.test_names(self.repo, self.commit(), config), {"real", "later", "a_script"})
+
+    def test_a_test_written_by_the_change_is_known(self):
+        self.write(TESTS, "#[test]\nfn brand_new() {}\n")
+        self.assertIn("brand_new", self.load().tests)
 
     def test_checks_that_are_not_json_are_none(self):
         self.write(CONFIG["checks"], "oops")
