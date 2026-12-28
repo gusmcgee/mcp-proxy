@@ -373,6 +373,18 @@ class CarryOver(unittest.TestCase):
     def test_the_same_change_keeps_its_review_and_answer(self):
         self.assertEqual(start.carry_over([self.PASS], "p", "main"), {"reviewed": True, "approved": ["A."], "open": []})
 
+    def test_an_app_that_never_starts_does_not_pass_when_reviewed_again(self):
+        history = [{"state": "blocked", "commit": str(number)} for number in range(4)]
+        the_gate = {**gate(), "history": history, "commit": "now"}
+        found = {"old-tests": {"reasons": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
+                 "proofs": {"proofs": [], "app": "boom"}, "confirmed": None}
+        first = decide.decide(the_gate, found, "run")
+        self.assertEqual(first["state"], "ask")
+        record = decide.make_record(first, "now", the_gate)
+        self.assertFalse(start.carry_over([*history, record], the_gate["patch"], the_gate["base"])["reviewed"])
+        # Once Gus said yes, it's done.
+        self.assertTrue(start.carry_over([*history, record, {**record, "state": "pass"}], the_gate["patch"], the_gate["base"])["reviewed"])
+
     def test_a_different_change_target_or_empty_change_does_not(self):
         for patch, base in [("q", "main"), ("p", "other"), ("", "main")]:
             found = start.carry_over([{**self.PASS, "patch": patch and "p"}], patch, base)

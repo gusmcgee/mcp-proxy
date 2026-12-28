@@ -213,6 +213,8 @@ def make_record(decision, commit, gate):
         # Found and not yet fixed. It stays until its test passes or a second reviewer lets it go.
         "open": kept if state in ("pass", "ask") or kept else gate["open"],
     }
+    if decision["app"]:
+        record["app"] = "broken"  # So nothing that needed it was judged.
     # Only absurdly long tests get here. The next review reads everything again.
     while record["open"] and len(write_record(record)) > 20000:
         record["open"].pop()

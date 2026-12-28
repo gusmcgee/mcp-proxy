@@ -71,7 +71,7 @@ def carry_over(history, patch, base):
     still_open = history[-1]["open"] if history else []
     return {
         # The same change on a newer main needs its tests again, but no new review, and no new question about what Gus approved.
-        "reviewed": not still_open and any(record["state"] in ("pass", "ask") for record in same),
+        "reviewed": not still_open and (bool(passed) or any(record["state"] == "ask" and "app" not in record for record in same)),
         "approved": passed[-1]["approved"] if passed else [],
         "open": still_open,
     }
