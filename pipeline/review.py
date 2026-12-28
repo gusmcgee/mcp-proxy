@@ -155,12 +155,15 @@ def write_prompt(design, house_rules, unbuilt, change, earlier):
 
 def read_change(repo, gate, config):
     """The change as text, without files nobody reads."""
-    names = rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0")
-    shown = [name for name in names if name and not rules.matches(name, config["generated"])]
-    hidden = [name for name in names if name and name not in shown]
+    names = [name for name in rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0") if name]
+    hidden = [name for name in names if rules.matches(name, config["generated"])]
+    pictures = [name for name in names if name not in hidden and rules.is_picture(repo, [gate["start"], gate["commit"]], [name])]
+    shown = [name for name in names if name not in hidden + pictures]
     text = rules.git(repo, *rules.DIFF, gate["start"], gate["commit"], "--", *shown) if shown else ""
     if hidden:
         text += "\nAlso changed, but made by a tool and not shown here:\n" + "\n".join(hidden)
+    if pictures:
+        text += "\n\nPictures. Those that are still there can be opened:\n" + "\n".join(pictures)
     return text.encode(errors="replace").decode()
 
 

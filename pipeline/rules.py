@@ -72,7 +72,7 @@ def size(change, config):
     skip = config["tests"] + config["generated"]
     lines = sum(len(f.added) + len(f.removed) for f in change.files if not matches(f.path, skip))
     if lines > config["max_lines"]:
-        yield "blocked", f"It has {lines} changed lines without tests and generated files. The limit is {config['max_lines']}, so split it."
+        yield "blocked", f"It has {lines} changed lines without tests, pictures and generated files. The limit is {config['max_lines']}, so split it."
 
 
 def issue(change, config):
@@ -246,6 +246,17 @@ DIFF = ["diff", "--text", "--no-ext-diff", "--no-textconv", "-M"]
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
+PICTURE = b"\x89PNG\r\n\x1a\n".decode(errors="surrogateescape")
+
+
+def is_picture(repo, commits, paths):
+    """Whether it's a picture by its name and by how it starts, in every version. The name alone could hide text."""
+    return all(path.endswith(".png") for path in paths) and all(
+        git(repo, "show", f"{commit}:{path}").startswith(PICTURE)
+        for commit in commits for path in paths if git(repo, "ls-tree", commit, "--", path)
+    )
+
+
 def merge_base(repo, base, head):
     return git(repo, "merge-base", base, head).strip()
 
@@ -267,7 +278,8 @@ def load(repo, base, head, config, body, issues):
         moved = status[0] in "RC"
         f = File(next(fields) if moved else first, first if moved else None, status[0])
         f.link = new_mode in ("120000", "160000")
-        f.added, f.removed = changed_lines(git(repo, *DIFF, "-U0", start, head, "--", *f.paths))
+        if f.link or not is_picture(repo, [start, head], f.paths):
+            f.added, f.removed = changed_lines(git(repo, *DIFF, "-U0", start, head, "--", *f.paths))
         if any(weakened.language(path) for path in f.paths) and not f.link:
             f.before = read(start, f.old_path or f.path)
             f.after = read(head, f.path)

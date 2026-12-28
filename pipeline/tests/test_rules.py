@@ -9,6 +9,7 @@ from unittest import mock
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
+import review
 import rules
 import start
 from rules import Change, File
@@ -442,6 +443,49 @@ class Load(unittest.TestCase):
         self.assertEqual(sorted(len(f.added) for f in loaded.files), [1, 1, 9])
         json.dumps(rules.judge(loaded, CONFIG)).encode()
         self.assertIn("caf", " ".join(rules.judge(loaded, CONFIG)["ask"]))
+
+    def picture(self, path, data=b"\x89PNG\r\n\x1a\n" + b"\n\xff" * 900):
+        self.write(path, "")
+        (self.repo / path).write_bytes(data)
+
+    def test_a_picture_has_no_lines(self):
+        self.picture("docs/home.png")
+        self.assertEqual([(f.path, f.added) for f in self.load().files], [("docs/home.png", [])])
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "docs/home.png").unlink()
+        self.assertEqual([(f.path, f.removed) for f in self.load().files], [("docs/home.png", [])])
+
+    def test_only_a_picture_inside_and_out_is_one(self):
+        self.write("text.png", "x\n" * 9)
+        self.picture("code.rs")
+        self.picture("late.png", b"x\n\x89PNG\r\n\x1a\n")
+        (self.repo / "link.png").symlink_to("gone.txt")
+        self.assertEqual([f.path for f in self.load().files if not f.added], [])
+        self.base = self.git("rev-parse", "HEAD")
+        self.picture("text.png")
+        self.assertEqual([(f.path, len(f.removed)) for f in self.load().files], [("text.png", 9)], "what it was before still counts")
+
+    def test_another_repository_called_a_picture_is_a_link(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},other.png")
+        self.git("commit", "-q", "-m", "x")
+        [file] = rules.load(self.repo, self.base, self.git("rev-parse", "HEAD"), CONFIG, "", {}).files
+        self.assertTrue(file.link)
+
+    def test_reviewers_get_pictures_to_open_and_everything_else_to_read(self):
+        self.picture("docs/old.png", b"\x89PNG\r\n\x1a\nold")
+        self.base = self.commit()
+        self.picture("docs/home.png")
+        self.write("docs/trick.png", "let_me_in()\n")
+        self.write("Cargo.lock", "locked\n")
+        self.write(APP, "one\n")
+        (self.repo / "docs/old.png").unlink()
+        text = review.read_change(self.repo, {"start": self.base, "commit": self.commit()}, {"generated": ["*.lock"]})
+        self.assertIn("+let_me_in()", text)
+        self.assertIn("-two", text)
+        self.assertNotIn("PNG", text)
+        self.assertNotIn("locked", text)
+        self.assertEqual(text.partition("\nAlso changed")[2].splitlines()[1:],
+                         ["Cargo.lock", "", "Pictures. Those that are still there can be opened:", "docs/home.png", "docs/old.png"])
 
     def test_only_real_tests_have_names(self):
         self.write("tests/a.rs", "// #[test] fn talk() {}\n#[test]\nfn real() {}\n#[tokio::test]\nasync fn later() {}\nfn helper() {}\n")
