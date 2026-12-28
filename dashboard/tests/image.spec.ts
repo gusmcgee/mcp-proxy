@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, request as send } from "node:http";
 import { text } from "node:stream/consumers";
 import { expect, test } from "@playwright/test";
+import { api, Refused } from "../src/api";
 
 const DASHBOARD = "http://localhost:4173";
 
@@ -35,6 +36,30 @@ test("the backend's answers and refusals reach the page as they are", async ({ r
       expect(response.headers()["cache-control"]).toBe("no-store");
     });
     expect(requests).toMatchObject([{ method: "GET", url: "/api/state?a=%2B&a=2" }]);
+  }
+});
+
+test("an answer comes with its type", async () => {
+  await withBackend(200, { state: "signed_out" }, async () => {
+    const { data } = await api.GET("/api/state", { baseUrl: DASHBOARD });
+    expect(data).toEqual({ state: "signed_out" });
+  });
+});
+
+test("a refusal is thrown with the backend's sentence", async () => {
+  await withBackend(403, { error: "That's not the password." }, async () => {
+    const refused = await api.POST("/api/session", { baseUrl: DASHBOARD, body: { password: "wrong" } }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Refused);
+    expect(refused).toMatchObject({ message: "That's not the password.", status: 403 });
+  });
+});
+
+test("without a backend, or without a dashboard, it says so", async () => {
+  for (const baseUrl of [DASHBOARD, "http://localhost:4175"]) {
+    const failed = await api.GET("/api/state", { baseUrl }).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(Refused);
+    expect(failed).toMatchObject({ message: "The proxy doesn't answer. Try again in a moment." });
   }
 });
 
