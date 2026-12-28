@@ -307,6 +307,35 @@ Gus approves each step's examples before it's built. Each one becomes a test wit
 | `a_login_outside_the_profile_is_refused` | An app calls a login that isn't in its profile | it's refused, and nothing reaches the test server |
 | `login_keys_stay_secret` | I make a call that uses a login's key, then search the database and the logs for that key | the call worked, and I find nothing |
 
+### Step 2
+
+All of them use made-up test servers. Servers that need a sign-in come in step 4 and ones on your own computer in step 5, so the fourth example is only for now.
+
+**The dashboard**
+
+| Test | Example |
+|---|---|
+| `the_first_visit_sets_the_password` | The first time I open it, it asks for a one-time code from the log and a new password. The code works once. |
+| `the_dashboard_needs_the_password` | Someone without the password sees nothing and can change nothing. |
+| `a_server_is_added_by_its_url` | I paste a server's URL, name it and pick a profile. Apps on that profile can use its tools. |
+| `a_server_that_cant_be_used_says_why` | If the URL is wrong, needs a sign-in or is `localhost`, it isn't added, and the page says why. |
+
+**Connecting apps**
+
+| Test | Example |
+|---|---|
+| `an_app_signs_in_through_the_browser` | I add a profile's URL to Claude Code or Codex. My browser opens, I approve, and it works, with no key to copy. |
+| `an_app_stays_signed_in` | After an hour or a restart, the app still works without signing in again. |
+| `an_app_only_gets_its_profile` | If an app tries a profile I didn't approve it for, it's refused, and nothing reaches the server. |
+| `a_removed_app_is_cut_off` | When I remove an app, its next call is refused. My other apps keep working. |
+
+**Tools that ask for approval**
+
+| Test | Example |
+|---|---|
+| `a_prompt_waits_for_my_answer` | Only the app that made the call asks me. It says which login, and it runs only after I approve. |
+| `a_declined_prompt_does_nothing` | If I decline or never answer, nothing happens on the server. |
+
 ## Stack
 
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum, sqlx and [oauth-provider](https://crates.io/crates/oauth-provider) for app sign-in. `rmcp` and `oauth-provider` are pinned exactly.
