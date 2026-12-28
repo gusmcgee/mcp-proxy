@@ -23,7 +23,7 @@ export async function fake(page: Page, start: Partial<Backend>) {
   function answer(request: string, body: any): [status: number, answer?: unknown] {
     const id = /^DELETE \/api\/apps\/(.+)/.exec(request)?.[1];
     const refused = backend.refuse[id ? "DELETE /api/apps/{id}" : (request as keyof Backend["refuse"])];
-    if (refused) return [refused[0], { error: refused[1] }];
+    if (refused) return [refused[0], { error: refused[1] } satisfies Types["Refusal"]];
     if (request === "GET /api/state") return [200, { state: backend.state } satisfies Types["State"]];
     if (request === "POST /api/password" || request === "POST /api/session") {
       backend.state = "signed_in";

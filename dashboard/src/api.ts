@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
-import type { paths } from "./api.gen";
+import type { components, paths } from "./api.gen";
 
 /** The backend said no. The message is its sentence for the person. */
 export class Refused extends Error {
@@ -20,7 +20,7 @@ api.use({
   async onResponse({ response }) {
     if (response.ok) return;
     // Without a backend, the web server answers, and not in JSON.
-    const answer = (await response.json().catch(() => null)) as { error?: string } | null;
+    const answer = (await response.json().catch(() => null)) as components["schemas"]["Refusal"] | null;
     throw answer?.error ? new Refused(answer.error, response.status) : new Error(NO_ANSWER);
   },
   onError: () => new Error(NO_ANSWER),
