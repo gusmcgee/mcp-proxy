@@ -1,0 +1,57 @@
+# The real app. To only try it out, see README.md.
+name: mcp-proxy
+
+services:
+  postgres:
+    # The same image as in backend/tests/common/mod.rs.
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?}
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks:
+      - database
+    healthcheck:
+      # While it sets itself up, it answers on its socket but not on the network yet.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+  backend:
+    build: backend
+    # Passes the signal to stop on, which the first process of a container otherwise ignores.
+    init: true
+    environment:
+      DATABASE_URL: postgres://postgres@postgres/postgres
+      PGPASSWORD: ${DATABASE_PASSWORD:?}
+      KEY_FILE: /run/secrets/key
+      LISTEN: 0.0.0.0:8000
+    secrets:
+      - key
+    ports:
+      - 127.0.0.1:${APP_PORT:-881}:8000
+    networks:
+      - database
+      - outside
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "backend", "health"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  database:
+    internal: true
+  outside:
+
+volumes:
+  postgres:
+
+secrets:
+  key:
+    # User 65532 has to be able to read it.
+    file: ${KEY_FILE:?}

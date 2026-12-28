@@ -47,7 +47,8 @@ def plant(patch, trial):
 def test(names, trial):
     """Run only the tests with these names. Return {name: "ok", "FAILED" or "ignored"} and what cargo printed."""
     done = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--no-fail-fast", "--tests", "--", "--exact", *names],
+        # One at a time, so each runs the same way without a planted bug as with one.
+        ["cargo", "test", "--workspace", "--locked", "--no-fail-fast", "--tests", "--", "--test-threads=1", "--exact", *names],
         cwd=trial / "backend",
         # Nobody debugs these builds, and without that they take less time and space.
         env={**os.environ, "CARGO_TARGET_DIR": str(trial / "target"), "CARGO_PROFILE_DEV_DEBUG": "0"},

@@ -5,6 +5,7 @@
   { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "backend" },
   { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "backend" },
   { "name": "test servers", "run": ["npm", "run", "check"], "in": "test-servers" },
+  { "name": "trying it out", "run": ["python3", "-m", "unittest", "discover", "-s", "test-servers/tests"] },
   { "name": "tests", "run": ["python3", "pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] },
   { "name": "planted bug script", "run": ["python3", "-I", "-m", "unittest", "discover", "-s", "backend/tests"] },
   { "name": "planted bugs", "run": ["python3", "backend/planted_bugs.py"] },

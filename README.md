@@ -4,7 +4,17 @@ One private place for all your MCP servers and their logins. Sign in to each ser
 
 It's a personal project by [Gus](https://github.com/gusmcgee), for one user for now. The code is public, the running app isn't meant to be.
 
-**How far is it?** See the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones). Each is one step that ends with something you can try. There's no app to run until the first one is closed.
+**How far is it?** See the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones). Each is one step that ends with something you can try.
+
+## Try it
+
+There's no dashboard yet and no way to add your own logins. One command starts the app with a test server and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+
+```
+python3 test-servers/try.py start
+```
+
+It prints the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes it. None of this touches the real app or its data.
 
 ## Where things are
 
