@@ -45,3 +45,13 @@
     @apply outline-2 outline-offset-2 outline-ring;
   }
 }
+
+/* A surface with two corners cut off, in browsers that can. Elsewhere its corners are square. */
+@utility panel {
+  @apply border border-border bg-card;
+
+  @supports (corner-shape: bevel) {
+    border-radius: 0 14px;
+    corner-shape: bevel;
+  }
+}

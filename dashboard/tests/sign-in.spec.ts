@@ -1,0 +1,143 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { fake } from "./fake";
+
+// What an app opens, cut short.
+const APPROVE = "/approve?x=1";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
+
+test.afterEach(async ({ page }) => {
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("the first visit sets the password", async ({ page }) => {
+  const backend = await fake(page, { state: "first_visit" });
+  await page.goto("/");
+  await field(page, "One-time code").fill("abc123");
+  await field(page, "New password").fill("made up password");
+  await expect(button(page, "Sign out")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("docker compose logs backend");
+
+  await button(page, "Set password").click();
+  await expect(button(page, "Sign out")).toBeVisible();
+  await expect(field(page, "One-time code")).toHaveCount(0);
+  expect(backend.requests).toContainEqual({
+    request: "POST /api/password",
+    query: "",
+    body: { code: "abc123", password: "made up password" },
+  });
+});
+
+for (const { request, state, status, sentence, fields, name } of [
+  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Look for the newest one in the log.", fields: ["One-time code", "New password"], name: "Set password" },
+  { request: "POST /api/password", state: "first_visit", status: 422, sentence: "Use at least 8 characters.", fields: ["One-time code", "New password"], name: "Set password" },
+  { request: "POST /api/session", state: "signed_out", status: 403, sentence: "That's not the password.", fields: ["Password"], name: "Sign in" },
+  { request: "POST /api/session", state: "signed_out", status: 429, sentence: "Too many tries. Wait a minute.", fields: ["Password"], name: "Sign in" },
+] as const) {
+  test(`${name} says why it was refused with ${status}, and can be tried again`, async ({ page }) => {
+    const backend = await fake(page, { state, refuse: { [request]: [status, sentence] } });
+    await page.goto("/");
+    for (const label of fields) await field(page, label).fill(`made up ${label}`);
+    await button(page, name).click();
+
+    await expect(page.getByRole("alert")).toHaveText(sentence);
+    for (const label of fields) await expect(field(page, label)).toHaveValue(`made up ${label}`);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    backend.refuse = {};
+    await button(page, name).click();
+    await expect(button(page, "Sign out")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+test("signing in shows the page that was asked for, at the same address", async ({ page, baseURL }) => {
+  const backend = await fake(page, { state: "signed_out" });
+  await page.goto(APPROVE);
+  await field(page, "Password").fill("made up password");
+  expect(page.url()).toBe(baseURL + APPROVE);
+  expect(backend.requests.map(({ request }) => request)).toEqual(["GET /api/state"]);
+
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Sign out")).toBeVisible();
+  await expect(field(page, "Password")).toHaveCount(0);
+  expect(page.url()).toBe(baseURL + APPROVE);
+});
+
+test("every other address asks for the password too", async ({ page }) => {
+  await fake(page, { state: "signed_out" });
+  await page.goto("/no/such/page");
+  await expect(field(page, "Password")).toBeFocused();
+  await expect(page.getByText("There's no page here")).toBeHidden();
+});
+
+test("the password is sent once, however often you press", async ({ page }) => {
+  const backend = await fake(page, { state: "signed_out" });
+  let answer = () => {};
+  const waiting = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("/api/session", async (route) => {
+    await waiting;
+    await route.fallback();
+  });
+  await page.goto("/");
+  await field(page, "Password").fill("made up password");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Sign in")).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await button(page, "Sign in").click({ force: true });
+  answer();
+  await expect(button(page, "Sign out")).toBeVisible();
+  expect(backend.requests.filter(({ request }) => request === "POST /api/session")).toHaveLength(1);
+});
+
+test("when the session has ended, the page waits behind the sign-in", async ({ page }) => {
+  const backend = await fake(page, {});
+  await page.goto("/no/such/page");
+  const link = page.getByRole("link", { name: "Go to the start page" });
+  await link.evaluate((element) => element.setAttribute("title", "still the same"));
+
+  backend.state = "signed_out";
+  backend.refuse = { "DELETE /api/session": [401, "Sign in first."] };
+  await button(page, "Sign out").click();
+  await expect(field(page, "Password")).toBeFocused();
+  await expect(link).toBeHidden();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await field(page, "Password").fill("made up password");
+  await button(page, "Sign in").click();
+  await expect(link).toHaveAttribute("title", "still the same");
+  await expect(link).toBeVisible();
+});
+
+test("signing out leaves nothing of the page behind", async ({ page }) => {
+  const backend = await fake(page, {});
+  await page.goto("/no/such/page");
+  await expect(page.getByText("There's no page here")).toBeVisible();
+  await button(page, "Sign out").click();
+  await expect(field(page, "Password")).toBeVisible();
+  await expect(page.getByText("There's no page here")).toHaveCount(0);
+  expect(backend.state).toBe("signed_out");
+});
+
+test("a sign-out that fails says so", async ({ page }) => {
+  await fake(page, { refuse: { "DELETE /api/session": [500, "Something went wrong."] } });
+  await page.goto("/");
+  await button(page, "Sign out").click();
+  await expect(page.getByRole("alert")).toHaveText("Something went wrong.");
+  await expect(button(page, "Sign out")).toBeVisible();
+});
+
+test("without a backend it says so, and works once there is one", async ({ page }) => {
+  await fake(page, { state: "signed_out" });
+  await page.route("/api/state", (route) => route.fulfill({ status: 502 }));
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toHaveText("The proxy doesn't answer. Try again in a moment.");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  await page.unroute("/api/state");
+  await button(page, "Try again").click();
+  await expect(field(page, "Password")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
