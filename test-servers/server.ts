@@ -24,12 +24,25 @@ const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
     ({ text }) => reply(`${account} found ${text}`));
   if (process.env.ASKS) {
     const sure = z.object({ sure: z.boolean() });
+    const ask = (message: string, requestState?: string) =>
+      inputRequired({ inputRequests: { sure: inputRequired.elicit({ message, requestedSchema: sure }) }, requestState });
+    const accepted = (answers: Parameters<typeof acceptedContent>[0]) => acceptedContent(answers, "sure", sure)?.sure;
+    const kept = (text: string) => ({ ...reply(`${account} kept ${text}`), isError: true });
     server.registerTool("delete", { description: "Delete a message, after asking", inputSchema: z.object({ text }) }, ({ text }, { mcpReq }) => {
-      if (!mcpReq.inputResponses) return inputRequired({ inputRequests: { sure: inputRequired.elicit({ message: `Delete ${text}?`, requestedSchema: sure }) } });
-      if (!acceptedContent(mcpReq.inputResponses, "sure", sure)?.sure) return { ...reply(`${account} kept ${text}`), isError: true };
+      if (!mcpReq.inputResponses) return ask(`Delete ${text}?`);
+      if (!accepted(mcpReq.inputResponses)) return kept(text);
       deleted.push(text);
       return reply(`${account} deleted ${text}`);
     });
+    server.registerTool("delete_all", { description: "Delete a folder, after asking twice", inputSchema: z.object({ text }) }, ({ text }, { mcpReq }) => {
+      if (!mcpReq.inputResponses) return ask(`Delete all of ${text}?`, "first");
+      if (!accepted(mcpReq.inputResponses)) return kept(text);
+      if (mcpReq.requestState() === "first") return ask(`Really delete all of ${text}?`, "second");
+      deleted.push(text);
+      return reply(`${account} deleted all of ${text}`);
+    });
+    server.registerTool("visit", { description: "Ask to open a page", inputSchema: z.object({ text }) }, ({ text }) =>
+      inputRequired({ inputRequests: { page: inputRequired.elicitUrl({ message: `Open ${text}?`, url: "https://example.com" }) } }));
   }
   return server;
 }));
