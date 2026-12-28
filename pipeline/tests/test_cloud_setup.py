@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SETUP = Path(__file__).resolve().parent.parent / "cloud-setup.sh"
+SETUP = Path(__file__).resolve().parents[2] / ".claude/cloud-setup.sh"
 CLAUDE = "Co-Authored-By: Claude <noreply@anthropic.com>"
 GUS = "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
 
