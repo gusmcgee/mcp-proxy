@@ -222,7 +222,7 @@ class Protected(Case):
     def test_the_pipeline_and_the_design_ask(self):
         for path in [".github/workflows/ci.yml", "pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
                      "app/DESIGN.md", "app/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
-                     ".gitattributes", "app/.claude/settings.json"]:
+                     ".gitattributes", "app/.claude/settings.json", ".gitleaks.toml", ".gitleaksignore"]:
             with self.subTest(path):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 

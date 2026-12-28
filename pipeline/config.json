@@ -12,7 +12,7 @@
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
-    "osv-scanner.toml", "/docs/design.md"
+    "osv-scanner.toml", ".gitleaks.toml", ".gitleaksignore", "/docs/design.md"
   ],
   "manifests": ["Cargo.toml", "package.json"],
   "plans": ["/docs/superpowers/plans/"],

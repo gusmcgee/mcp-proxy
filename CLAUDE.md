@@ -51,6 +51,7 @@ Whoever wrote the example tests doesn't build the code for them.
 - Plain `cargo test` must work on a clean machine that has Docker. Tests start what they need themselves, such as Postgres.
 - A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
 - When the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, put an exception in an `osv-scanner.toml` next to the lock file, and Gus decides.
+- When the check for forgotten keys finds a real one, tell Gus at once so that it gets replaced. Anyone may have copied it, and the check stays red when a later commit removes it, so restart the branch without it. For a made-up one, allow exactly that text in `.gitleaks.toml`, and Gus decides.
 
 ## Working alone
 

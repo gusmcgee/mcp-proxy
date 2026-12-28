@@ -28,6 +28,8 @@ jobs:
           # The commit itself, not GitHub's trial merge, because this is the commit that gets marked.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          # All commits, because a forgotten key stays public after a later commit removes it.
+          fetch-depth: 0
       - uses: actions/cache/restore@v6
         id: cache
         with:
