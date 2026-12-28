@@ -1,0 +1,9 @@
+# Approved examples whose code doesn't exist yet. They must fail until it does.
+# Lines only ever leave this file, except when new examples are approved.
+examples::each_login_gets_its_own_call
+examples::many_calls_at_once
+examples::a_mixup_is_noticed
+examples::logins_survive_a_restart
+examples::a_wrong_key_is_refused
+examples::a_login_outside_the_profile_is_refused
+examples::login_keys_stay_secret

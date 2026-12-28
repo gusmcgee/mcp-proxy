@@ -25,12 +25,12 @@ Review's jobs, in order:
 
 ## The other workflows
 
-- **Keep moving** (`waiting.yml`) and **Notice silence** (`silence.yml`) restart what got stuck, and remind the agent, then the coordinator, then Gus.
+- **Keep moving** (`waiting.yml`) and **Notice silence** (`silence.yml`) restart what got stuck, and remind the agent, then Gus.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
 - **Tidy up after a pull request** (`description.yml`) cleans up descriptions.
 - **Update Superpowers** (`update-superpowers.yml`) opens a pull request for each new release of the skills.
 
-`config.json` says which folders, files and limits all of this works with.
+`config.json` says which folders, files and limits all of this works with. Its `app` is the folder of the container that the browser reviewer, the validator, opens. While it's `null`, there's no page to open and no validator.
 
 ## Settings on GitHub
 

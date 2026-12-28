@@ -49,7 +49,7 @@ Whoever wrote the example tests doesn't build the code for them.
 - Every test must fail when the code it covers is wrong.
 - Plain `cargo test` must work on a clean machine that has Docker. Tests start what they need themselves, such as Postgres.
 - A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
-- `placeholder/` is a throwaway app for trying out the build pipeline. Its rules are in `placeholder/DESIGN.md`. It goes once `pipeline/config.json` points at the real app.
+- When the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, put an exception in an `osv-scanner.toml` next to the lock file, and Gus decides.
 
 ## Working alone
 

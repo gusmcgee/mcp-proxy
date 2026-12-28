@@ -34,6 +34,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/go/pkg/mod
+            ~/.cache/go-build
             */target
           key: check-all-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
           restore-keys: check-all-
@@ -45,5 +46,6 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/go/pkg/mod
+            ~/.cache/go-build
             */target
           key: ${{ steps.cache.outputs.cache-primary-key }}

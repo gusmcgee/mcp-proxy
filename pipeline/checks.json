@@ -1,7 +1,8 @@
 [
   { "name": "pipeline", "run": ["python3", "-I", "-m", "unittest", "discover", "-s", "pipeline/tests"] },
   { "name": "workflows", "run": ["go", "run", "github.com/rhysd/actionlint/cmd/actionlint@v1.7.12", "-shellcheck=", "-pyflakes="] },
-  { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "placeholder" },
-  { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "placeholder" },
-  { "name": "tests", "run": ["python3", "pipeline/run_tests.py", "placeholder", "placeholder/not-built-yet.txt"] }
+  { "name": "known security holes", "run": ["go", "run", "github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1", "scan", "source", "--recursive", "--allow-no-lockfiles", "."] },
+  { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "backend" },
+  { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "backend" },
+  { "name": "tests", "run": ["python3", "pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] }
 ]
