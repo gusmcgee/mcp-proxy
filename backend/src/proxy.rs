@@ -3,8 +3,10 @@
 //! Nothing about a login is kept between requests, so there is nothing to mix up.
 
 use crate::store::{Login, Store};
-use axum::http::request::Parts;
+use anyhow::Context;
+use axum::http::{StatusCode, request::Parts};
 use futures_util::future::join_all;
+use reqwest::redirect::{Action, Attempt, Policy};
 use rmcp::{
     ErrorData, RoleClient, RoleServer, ServerHandler,
     model::{
@@ -21,6 +23,8 @@ use rmcp::{
         streamable_http_client::{StreamableHttpClientTransportConfig, StreamableHttpError},
     },
 };
+use rustls::{client::Resumption, crypto::aws_lc_rs::default_provider};
+use rustls_platform_verifier::BuilderVerifierExt;
 use secrecy::ExposeSecret;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::timeout};
@@ -38,6 +42,7 @@ pub struct Profile(pub String);
 #[derive(Clone)]
 pub struct Proxy {
     store: Store,
+    client: reqwest::Client,
     /// Held while reading the tools of logins that nobody has listed yet.
     reading: Arc<Mutex<()>>,
 }
@@ -45,11 +50,12 @@ pub struct Proxy {
 type Connection = RunningService<RoleClient, ClientConfig>;
 
 impl Proxy {
-    pub fn new(store: Store) -> Self {
-        Self {
+    pub fn new(store: Store) -> anyhow::Result<Self> {
+        Ok(Self {
             store,
+            client: client()?,
             reading: Arc::default(),
-        }
+        })
     }
 
     /// The login that a call to `name` goes to, and what its server calls that tool.
@@ -81,7 +87,7 @@ impl Proxy {
 
     /// Asks the servers of these logins for their tools, all at the same time, and saves the names.
     async fn read(&self, logins: &[Login]) -> Result<Vec<Result<Vec<Tool>, ErrorData>>, ErrorData> {
-        let lists = join_all(logins.iter().map(list)).await;
+        let lists = join_all(logins.iter().map(|login| list(&self.client, login))).await;
         for (login, list) in logins.iter().zip(&lists) {
             if let Ok(tools) = list {
                 let names: Vec<_> = tools.iter().map(|tool| tool.name.to_string()).collect();
@@ -131,7 +137,7 @@ impl ServerHandler for Proxy {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (login, tool) = self.route(profile(&context)?, &request.name).await?;
-        let connection = connect(&login).await?;
+        let connection = connect(&self.client, &login).await?;
         let mut call = CallToolRequestParams::new(tool);
         call.arguments = request.arguments;
         match connection.call_tool_once(call).await {
@@ -157,10 +163,31 @@ fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
     }
 }
 
+/// What opens every connection. The system's certificates are all that logins share through it.
+///
+/// Reading those is slow and holds up everything else, so it happens only once.
+fn client() -> anyhow::Result<reqwest::Client> {
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()
+        .context("the system's certificates can't be used")?
+        .with_no_client_auth();
+    tls.alpn_protocols = vec!["http/1.1".into()];
+    // Otherwise a new connection could continue the encrypted session of another login.
+    tls.resumption = Resumption::disabled();
+    let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        // No connection is kept after its request, so none is ever used for another login.
+        .pool_max_idle_per_host(0)
+        .redirect(Policy::custom(follow))
+        .build()?;
+    Ok(client)
+}
+
 /// The tools that a login's server has now, under its own names.
-async fn list(login: &Login) -> Result<Vec<Tool>, ErrorData> {
+async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, ErrorData> {
     let list = async {
-        let connection = connect(login).await?;
+        let connection = connect(client, login).await?;
         connection.list_all_tools().await.map_err(|_| failed(login))
     };
     let mut tools = timeout(PATIENCE, list)
@@ -172,26 +199,43 @@ async fn list(login: &Login) -> Result<Vec<Tool>, ErrorData> {
 }
 
 /// Opens a connection for one request. It closes when it's dropped.
-async fn connect(login: &Login) -> Result<Connection, ErrorData> {
+async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
     let config = StreamableHttpClientTransportConfig::with_uri(&*login.url)
         .auth_header(login.key.expose_secret())
         .max_json_response_size(MAX_MESSAGE)
         .max_sse_event_size(MAX_MESSAGE)
         // It would send a call again.
         .reinit_on_expired_session(false);
-    let transport = StreamableHttpClientTransport::from_config(config);
+    let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         legacy_version: Some(ProtocolVersion::V_2025_11_25),
     };
-    let client = ClientConfig::new(ClientCapabilities::default(), own_name());
-    match timeout(PATIENCE, client.serve_with_lifecycle(transport, mode)).await {
+    let own = ClientConfig::new(ClientCapabilities::default(), own_name());
+    match timeout(PATIENCE, own.serve_with_lifecycle(transport, mode)).await {
         Ok(Ok(connection)) => Ok(connection),
         Ok(Err(ClientInitializeError::TransportError { error, .. })) if never_connected(&error) => {
             Err(unreachable(login))
         }
         Ok(Err(_)) => Err(failed(login)),
         Err(_) => Err(unreachable(login)),
+    }
+}
+
+/// Follows a server that moved its address, but not to another server, which would get the message.
+/// The other kinds of redirect lose the message.
+fn follow(attempt: Attempt) -> Action {
+    let keeps_message = [
+        StatusCode::TEMPORARY_REDIRECT,
+        StatusCode::PERMANENT_REDIRECT,
+    ]
+    .contains(&attempt.status());
+    let so_far = attempt.previous();
+    let same_server = so_far[0].origin() == attempt.url().origin();
+    if keeps_message && same_server && so_far.len() <= 10 {
+        attempt.follow()
+    } else {
+        attempt.stop()
     }
 }
 
@@ -233,7 +277,12 @@ fn explain(message: String) -> ErrorData {
     ErrorData::internal_error(message, None)
 }
 
+/// What an app hears when the proxy can't do its own part. That's all done before it calls a tool.
+///
+/// When more requests come than it can handle, they wait for their turn at the database. After 5 seconds they get this.
+pub const OWN_PROBLEM: &str = "The proxy itself has a problem, or too much to do. No tool was called, so it's safe to try again. Its log says more.";
+
 fn own_problem(error: anyhow::Error) -> ErrorData {
     tracing::error!("A request failed: {error:#}");
-    ErrorData::internal_error("The proxy itself has a problem. Its log says more.", None)
+    ErrorData::internal_error(OWN_PROBLEM, None)
 }
