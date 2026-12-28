@@ -7,7 +7,7 @@
   "examples": ["backend/tests/examples.rs"],
   "not_built_yet": "backend/not-built-yet.txt",
   "checks": "pipeline/checks.json",
-  "tests": ["tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
+  "tests": ["/test-servers/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
   "generated": ["*.lock", "package-lock.json", "query-*.json", "/.claude/skills/"],
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",

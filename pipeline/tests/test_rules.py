@@ -191,6 +191,10 @@ class Examples(Case):
         verdict = self.judge(File(APP, added=["x"]), File(EXAMPLES, added=["x"]))
         self.assert_blocked(verdict, "approved examples and app code")
 
+    def test_examples_can_bring_the_test_server_they_need(self):
+        server = File("test-servers/mail/src/server.ts", status="A", added=["x"] * 600)
+        self.assert_asks(self.judge(File(EXAMPLES, added=["x"]), server, new_checks=[*CHECKS, {"name": "servers", "run": ["x", "test-servers"]}]), "approved examples")
+
     def test_moving_the_examples_away_counts_as_changing_them(self):
         verdict = self.judge(File(APP, added=["x"]), File("app/tests/other.rs", old_path=EXAMPLES, status="R"))
         self.assert_blocked(verdict, "approved examples and app code")

@@ -21,7 +21,7 @@ import running_app
 
 HERE = Path(__file__).resolve().parent
 FILE = "pipeline_finding"
-BUILD_SECONDS, TEST_SECONDS = 900, 60
+BUILD_SECONDS, TEST_SECONDS = 900, 300  # The first test that needs Postgres downloads it too.
 BROWSER_OUTCOMES = {3: "fails", 0: "passes", 1: "broken"}
 
 
