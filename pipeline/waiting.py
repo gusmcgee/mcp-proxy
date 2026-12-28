@@ -129,7 +129,8 @@ def look(repository, pull):
     tests = start.newest_run(github.get, repository, head)
     reviews = github.get(f"repos/{repository}/{REVIEW}/runs?per_page=50")["workflow_runs"]
     running = bool(tests) and tests["status"] != "completed" or any(
-        run["status"] != "completed" and run["display_title"] == f"Review {branch}"
+        # "waiting" means that it's done and only Gus's button is left.
+        run["status"] not in ("completed", "waiting") and run["display_title"] == f"Review {branch}"
         # The review that calls this at its end is done with it.
         and str(run["id"]) != os.environ["GITHUB_RUN_ID"]
         for run in reviews

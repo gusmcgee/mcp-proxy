@@ -181,13 +181,13 @@ class Remind(unittest.TestCase):
 class Main(unittest.TestCase):
     """The whole script, against a small stand-in for GitHub."""
 
-    def run_main(self, *words, own="0", state="waiting", tests="success", review_running=None):
+    def run_main(self, *words, own="0", state="waiting", tests="success", review_running=None, review="in_progress", failed=()):
         def pull(number):
             return {"number": number, "state": "open", "updated_at": datetime.now(timezone.utc).isoformat(), "base": {"ref": "main"},
                     "head": {"ref": f"work{number}", "sha": HEAD, "repo": {"full_name": "me/app"}}}
         test_run = {"path": waiting.start.CI, "event": "pull_request", "head_repository": {"full_name": "me/app"}, "status": "completed",
                     "conclusion": tests, "run_started_at": "1", "head_sha": HEAD}
-        reviews = [{"id": 5, "status": "in_progress", "display_title": f"Review work{review_running}"}] if review_running else []
+        reviews = [{"id": 5, "status": review, "display_title": f"Review work{review_running}"}] if review_running else []
 
         def get(path):
             path = path.removeprefix("repos/me/app/")
@@ -195,7 +195,9 @@ class Main(unittest.TestCase):
                 return pull(int(path.removeprefix("pulls/")))
             if path.startswith("compare/"):
                 return {"behind_by": 0}
-            return {"workflow_runs": reviews if waiting.REVIEW in path else [test_run]}
+            if waiting.REVIEW in path:
+                return {"workflow_runs": reviews}
+            return {"workflow_runs": [test_run] if "head_sha=" in path else [run(commit, "failure") for commit in failed]}
 
         def pages(path):
             if "/comments" in path:
@@ -213,6 +215,16 @@ class Main(unittest.TestCase):
     def test_the_review_that_calls_it_does_not_count_as_still_running(self):
         self.assertEqual(self.run_main("2", review_running=2)[0], [])
         self.assertEqual(self.run_main("2", review_running=2, own="5")[0], ["work2"])
+
+
+    def test_failing_tests_are_reported_while_an_old_question_to_gus_is_open(self):
+        # The review that asked Gus stays open until the button is pressed.
+        started, said = self.run_main("2", state="ask", tests="failure", review_running=2, review="waiting", failed="abcde")
+        self.assertEqual((started, len(said)), ([], 1))
+        self.assertIn("@me", said[0].args[2])
+
+    def test_a_question_to_gus_starts_nothing(self):
+        self.assertEqual(self.run_main("2", state="ask", review_running=2, review="waiting"), ([], []))
 
 
 class CleanUp(unittest.TestCase):
