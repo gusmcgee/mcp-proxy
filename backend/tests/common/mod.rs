@@ -16,6 +16,7 @@
 //! The image from `dashboard/` reads LISTEN and BACKEND, the address of LISTEN_DASHBOARD.
 #![allow(dead_code)] // Each test file uses a part of this.
 
+mod api;
 mod app;
 mod browser;
 
