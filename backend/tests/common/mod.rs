@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    net::{TcpListener, UdpSocket},
+    net::{IpAddr, TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::LazyLock,
@@ -152,6 +152,16 @@ fn build(folder: &str, arguments: &[&str]) -> String {
     run(build.args(arguments).arg(folder)).trim().to_owned()
 }
 
+/// An address of this machine that isn't `localhost`.
+pub fn outside() -> IpAddr {
+    // This only asks the system which of its addresses it would use. It sends nothing.
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket
+        .connect("192.0.2.1:9")
+        .expect("this machine has no network");
+    socket.local_addr().unwrap().ip()
+}
+
 /// A port that nobody uses. The system gives these to nobody by itself, so it's still free after a restart.
 fn free_port() -> u16 {
     loop {
@@ -197,13 +207,7 @@ impl TestServer {
     }
 
     async fn start_outside(accounts: Value) -> Self {
-        // This only asks the system which of its addresses it would use. It sends nothing.
-        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
-        socket
-            .connect("192.0.2.1:9")
-            .expect("this machine has no network");
-        let address = socket.local_addr().unwrap().ip().to_string();
-        Self::start_at(&address, accounts, "ASKS=1").await
+        Self::start_at(&outside().to_string(), accounts, "ASKS=1").await
     }
 
     async fn start_at(address: &str, accounts: Value, setting: &str) -> Self {
@@ -763,7 +767,10 @@ pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     let mut program = Command::new(path);
     program
         .env("DATABASE_URL", database.url())
-        .env("KEY_FILE", folder.join("key"));
+        .env("KEY_FILE", folder.join("key"))
+        // Every test server is on this machine, where the proxy of a cloud thread can't reach it.
+        // The first is for names, the second for numbers.
+        .env("NO_PROXY", "*,0.0.0.0/0");
     let certificates = folder.join("certificates");
     if certificates.exists() {
         // Cargo can set the second one, which would add the real ones.

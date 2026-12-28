@@ -126,6 +126,8 @@ impl Error for LeadsHere {}
 pub enum Failure {
     /// Its name leads to this machine.
     Here,
+    /// Its certificate isn't valid, so nothing was sent to it.
+    Certificate,
     /// Nothing answered, or not to the end, or only to say that it's not working now.
     Unreachable,
     SignIn,
@@ -164,6 +166,7 @@ impl From<DynamicTransportError> for Failure {
         };
         match error {
             StreamableHttpError::Client(error) if leads_here(error) => Self::Here,
+            StreamableHttpError::Client(error) if distrusts(error) => Self::Certificate,
             // The second is only for 429 and from 500 on.
             StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
                 Self::Unreachable
@@ -185,8 +188,26 @@ impl From<DynamicTransportError> for Failure {
 }
 
 fn leads_here(error: &reqwest::Error) -> bool {
+    causes(error).any(|error| error.is::<LeadsHere>())
+}
+
+fn distrusts(error: &reqwest::Error) -> bool {
+    causes(error).any(|error| {
+        let error = error.downcast_ref();
+        matches!(error, Some(rustls::Error::InvalidCertificate(_)))
+    })
+}
+
+/// The error and everything that led to it.
+fn causes(error: &reqwest::Error) -> impl Iterator<Item = &(dyn Error + 'static)> {
     let first: &(dyn Error + 'static) = error;
-    successors(Some(first), |&error| error.source()).any(|error| error.is::<LeadsHere>())
+    successors(Some(first), |&error| {
+        match error.downcast_ref::<io::Error>() {
+            // Its source skips the error that it was made from.
+            Some(error) => error.get_ref().map(|error| error as _),
+            None => error.source(),
+        }
+    })
 }
 
 /// The tools that a login's server has now, under its own names.
@@ -278,18 +299,18 @@ pub fn own_name() -> Implementation {
 // What an app hears when a call doesn't work out. The library's own errors can hold the server's whole URL or parts of
 // its answer, and either can hold a key, so they aren't passed on or logged.
 
-fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
+pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
     match failure {
-        Failure::Here | Failure::Unreachable => unreachable(login),
+        Failure::Certificate => explain(format!(
+            "The certificate of the login {:?}'s server isn't valid, so nothing was sent to it.",
+            login.label
+        )),
+        Failure::Here | Failure::Unreachable => explain(format!(
+            "The server of the login {:?} can't be reached.",
+            login.label
+        )),
         Failure::SignIn | Failure::Moved | Failure::Unusable => failed(login),
     }
-}
-
-pub fn unreachable(login: &Login) -> ErrorData {
-    explain(format!(
-        "The server of the login {:?} can't be reached.",
-        login.label
-    ))
 }
 
 pub fn failed(login: &Login) -> ErrorData {
