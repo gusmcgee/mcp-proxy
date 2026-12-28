@@ -157,7 +157,7 @@ class FailedInARow(unittest.TestCase):
 class Remind(unittest.TestCase):
     """Who has to move, and when that is said."""
 
-    def remind(self, state="blocked", minutes=61, said=0, failed=0, author=decide.BOT, about=HEAD):
+    def remind(self, state="blocked", minutes=361, said=0, failed=0, author=decide.BOT, about=HEAD):
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
         pull = {"head": {"sha": HEAD, "ref": "work"}, "updated_at": (now - timedelta(minutes=minutes)).isoformat()}
         comments = [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}]
@@ -177,16 +177,17 @@ class Remind(unittest.TestCase):
         self.assertIn("test run", self.remind(failed=1))
         self.assertNotIn("comment above", self.remind(failed=1))
 
-    def test_the_agent_gets_half_an_hour_and_an_hour_more_after_the_reminder(self):
-        self.assertIsNotNone(self.remind(minutes=31))
-        self.assertIsNone(self.remind(minutes=59, said=1))
-        self.assertIsNotNone(self.remind(minutes=61, said=1))
+    def test_the_agent_gets_an_hour_and_six_more_after_the_reminder(self):
+        self.assertIsNotNone(self.remind(minutes=61))
+        # Longer than the plan's five-hour limit, because an agent that waits for it goes on by itself.
+        self.assertIsNone(self.remind(minutes=359, said=1))
+        self.assertIsNotNone(self.remind(minutes=361, said=1))
 
     def test_a_new_version_starts_over(self):
         self.assertIn("If you wrote this", self.remind(said=1, about="old"))
 
     def test_nobody_is_told_while_it_moves_or_waits_for_github_or_gus(self):
-        self.assertIsNone(self.remind(minutes=29))
+        self.assertIsNone(self.remind(minutes=59))
         for state in ("waiting", "ask"):
             self.assertIsNone(self.remind(state))
 

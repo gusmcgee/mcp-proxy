@@ -6,8 +6,8 @@ With a number it looks at that pull request only. review.yml does that at its en
 
 Every open pull request waits for exactly one of these:
 - GitHub: a passed change is updated when its target moved, and a judgment that waited or crashed is tried again.
-- Its agent: after half an hour of silence a comment wakes it, and an hour later the next one tells Gus.
-  silence.yml runs this at those moments.
+- Its agent: after an hour of silence a comment wakes it, and after hours more the next one tells Gus. This is only
+  the backup, and GitHub's timer runs it late. Agents follow their own pull requests.
 - Gus: nothing to do. GitHub told Gus when it asked.
 Gus is also told when an issue is ready and nothing has moved for hours.
 Reads REPOSITORY and GITHUB_RUN_ID.
@@ -25,7 +25,7 @@ import issues
 import start
 
 REVIEW = "actions/workflows/review.yml"
-SILENT_AFTER = [timedelta(minutes=30), timedelta(hours=1)]  # before the agent is reminded, and then before Gus is told
+REMIND_AFTER = timedelta(hours=1)
 STANDSTILL = "<!-- standstill -->"
 
 
@@ -102,7 +102,7 @@ def remind(pull, comments, failed, gus, now):
     """What to say when it's the agent's turn and nothing happens, or its tests keep failing. None if there's nothing to say."""
     mark = reminder(pull["head"]["sha"])
     said = sum(comment["user"]["login"] == decide.BOT and mark in (comment["body"] or "") for comment in comments)
-    need = issues.stuck(pull, decide.read_records(comments), now, SILENT_AFTER[min(said, 1)])
+    need = issues.stuck(pull, decide.read_records(comments), now, issues.ABANDONED_AFTER if said else REMIND_AFTER)
     if failed >= decide.ASK_GUS:
         if said:
             return None  # It's Gus's turn.
