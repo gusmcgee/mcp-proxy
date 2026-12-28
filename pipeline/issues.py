@@ -16,6 +16,9 @@ from decide import BOT, read_records
 
 ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
 TAKEN = "taken"
+# This pull request never merges. Scripts write there what the coordinator should hear, because only a pull request's
+# comments reach a thread. The thread that watches it passes them on.
+MESSAGES = 36
 
 
 def has_label(issue, name):
@@ -56,6 +59,8 @@ def between_steps(issues, steps):
     unsorted = sorted(issue["number"] for issue in issues if has_label(issue, "triage") and is_ours(issue))
     if unsorted and (current is None or not current["closed_issues"]):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a step and remove its label `triage`, or close it."
+    if current is None and steps:
+        return f'plan "{min(steps, key=lambda step: step["number"])["title"]}". It has no issues yet.'
     return None
 
 
@@ -76,38 +81,43 @@ def stuck(pull, records, now, after=ABANDONED_AFTER):
     }.get(state, "finish it")
 
 
+def overview(repository, now):
+    """The open pull requests with their records, the open issues, what comes first, what is ready and what is being worked on."""
+    pulls = [
+        (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
+        for pull in github.pages(f"repos/{repository}/pulls?state=open")
+        # A stranger's copy must not decide what agents work on.
+        if (pull["head"]["repo"] or {}).get("full_name") == repository and pull["number"] != MESSAGES
+    ]
+    found = [issue for issue in github.pages(f"repos/{repository}/issues?state=open") if "pull_request" not in issue]
+    taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}
+    taken |= {issue["number"] for issue in found if has_label(issue, TAKEN) and not quiet(issue["updated_at"], now)}
+
+    def is_blocked(number):
+        blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
+        return any(blocker["state"] == "open" for blocker in blockers)
+
+    due = between_steps(found, github.pages(f"repos/{repository}/milestones?state=open"))
+    return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken), taken
+
+
 def main(*words):
     """Returns whether it had to refuse."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--take", type=int, metavar="NUMBER")
     wanted = parser.parse_args(words).take
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
-    pulls = [
-        (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
-        for pull in github.pages(f"repos/{repository}/pulls?state=open")
-        # A stranger's copy must not decide what agents work on.
-        if (pull["head"]["repo"] or {}).get("full_name") == repository
-    ]
     now = datetime.now(timezone.utc)
+    pulls, _, due, ready, _ = overview(repository, now)
     for pull, records in pulls:
         need = stuck(pull, records, now)
         if need:
             print(f"First: pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours: {need}.")
 
-    found = [issue for issue in github.pages(f"repos/{repository}/issues?state=open") if "pull_request" not in issue]
-
-    due = between_steps(found, github.pages(f"repos/{repository}/milestones?state=open"))
     if due:
         print(f"First: {due}")
         return wanted is not None
 
-    def is_blocked(number):
-        blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
-        return any(blocker["state"] == "open" for blocker in blockers)
-
-    taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}
-    taken |= {issue["number"] for issue in found if has_label(issue, TAKEN) and not quiet(issue["updated_at"], now)}
-    ready = ready_issues(found, is_blocked, taken)
     issue = next((issue for issue in ready if issue["number"] == wanted), None)
     if issue:
         labels = f"repos/{repository}/issues/{wanted}/labels"

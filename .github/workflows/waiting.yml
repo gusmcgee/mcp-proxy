@@ -26,6 +26,7 @@ jobs:
     permissions:
       actions: write
       contents: write
+      issues: read
       pull-requests: write
     steps:
       - uses: actions/checkout@v7

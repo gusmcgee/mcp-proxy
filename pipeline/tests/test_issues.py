@@ -49,13 +49,18 @@ class BetweenSteps(unittest.TestCase):
             self.assertIn('"Step 1" is done', issues.between_steps(found, [step(2, 1, 0), step(1)]))
 
     def test_an_empty_or_later_step_is_not_a_finished_one(self):
-        self.assertIsNone(issues.between_steps([], [step(1, 0, 0)]))
+        self.assertNotIn("done", issues.between_steps([], [step(1, 0, 0)]))
         self.assertIsNone(issues.between_steps([issue(1)], [step(1, 1), step(2)]))
 
     def test_what_waits_to_be_sorted_is_sorted_before_a_step_starts(self):
         waiting = [issue(5, step=None, labels=["triage"]), issue(6, step=None, labels=["triage"])]
         for found in ([], [issue(9, step=2, closed=0)]):
             self.assertIn("#5, #6", issues.between_steps([*waiting, *found], [step(2, 1, 0)]))
+
+    def test_a_step_without_any_issue_still_needs_its_plan(self):
+        self.assertIn('"Step 2"', issues.between_steps([], [step(3, closed_issues=0), step(2, closed_issues=0)]))
+        self.assertIsNone(issues.between_steps([issue(1)], [step(1, 1), step(2, closed_issues=0)]))
+        self.assertIsNone(issues.between_steps([], []))
 
     def test_it_does_not_hold_up_a_step_that_is_under_way(self):
         self.assertIsNone(issues.between_steps([issue(5, step=None, labels=["triage"]), issue(9)], [step(1, 1)]))
@@ -138,6 +143,11 @@ class Main(unittest.TestCase):
         fresh = {**issue(7), "updated_at": datetime.now(timezone.utc).isoformat()}
         said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
+
+    def test_the_pull_request_for_messages_is_not_work(self):
+        pull = {"number": issues.MESSAGES, "title": "Messages", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",
+                "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "me/app"}}}
+        self.assertEqual(self.say([pull], [issue(7)]), "Ready:\n#7, Issue 7\n")
 
 
 if __name__ == "__main__":
