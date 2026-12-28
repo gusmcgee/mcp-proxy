@@ -84,6 +84,12 @@ class Size(Case):
         self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="Step 1's examples"), "approved examples")
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
 
+    def test_what_a_steps_examples_run_with_may_come_along(self):
+        examples = [File(EXAMPLES, added=["x"]), File("app/tests/common/mod.rs", added=["x"]), File("app/Cargo.toml", added=["x"])]
+        self.assert_asks(self.judge(*examples, body="Step 1's examples"), "approved examples")
+        self.assert_blocked(self.judge(*examples[1:], body="Helpers"), "names no issue")
+        self.assert_blocked(self.judge(File("CLAUDE.md", added=["x"]), File("app/tests/new.rs", old_path=APP, status="R"), body=""), "names no issue")
+
     def test_what_needs_no_issue_still_closes_none_that_is_not_built(self):
         body = "Closes #7"
         issues = {7: "`examples::empty_box`"}

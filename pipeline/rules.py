@@ -115,11 +115,14 @@ def coverage(change, config):
         yield "blocked", f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}` in this pull request."
 
 
+def app_code(change, config):
+    others = config["tests"] + config["protected"] + config["generated"] + config["docs"] + config["manifests"] + [config["not_built_yet"]]
+    return [f for f in change.files if not all(matches(path, others) for path in f.paths)]
+
+
 def examples(change, config):
     touched = [f for f in change.files if any(matches(path, config["examples"]) for path in f.paths)]
-    not_app = config["tests"] + config["protected"] + config["generated"] + config["docs"] + config["manifests"] + [config["not_built_yet"]]
-    app = [f for f in change.files if not matches(f.path, not_app)]
-    if touched and app:
+    if touched and app_code(change, config):
         yield "blocked", "It changes the approved examples and app code together. Put the examples in their own pull request."
     elif touched:
         yield "ask", "It changes the approved examples."
@@ -223,9 +226,8 @@ def judge(change, config):
         apply(rule)
     # Without app code it needs no issue and has no size limit if Gus is asked about it anyway. Neither does a step's
     # plan, because its issues are filed from it.
-    no_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
-    free = config["plans"] + (no_code if verdict["ask"] else [])
-    if not all(matches(path, free) for f in change.files for path in f.paths):
+    only_a_plan = all(matches(path, config["plans"]) for f in change.files for path in f.paths)
+    if not only_a_plan and (not verdict["ask"] or app_code(change, config)):
         apply(size)
         apply(issue)
     return verdict
