@@ -14,7 +14,13 @@ There's no dashboard yet and no way to add your own logins. One command starts t
 python3 test-servers/try.py start
 ```
 
-It prints the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes it. None of this touches the real app or its data.
+It prints the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
+
+`stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
+
+```
+docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-test-server && docker builder prune --all
+```
 
 ## Where things are
 
