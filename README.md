@@ -8,18 +8,24 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 
 ## Try it
 
-There's no dashboard yet and no way to add your own logins. One command starts the app with a test server and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+The dashboard's pages are still being built, and you can't add your own logins yet. One command starts the app with test servers and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
 
 ```
 python3 test-servers/try.py start
 ```
 
-It prints the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
+It prints the dashboard's address, the one-time code for its password, and the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
 
 `stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
 
 ```
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-test-server && docker builder prune --all
+docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server && docker builder prune --all
+```
+
+**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected. The real app's container is `mcp-proxy-backend-1`:
+
+```
+docker exec mcp-proxy-try-backend-1 backend reset-password
 ```
 
 ## Where things are
