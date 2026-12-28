@@ -188,22 +188,29 @@ impl TestServer {
     /// One that needs no sign-in, at an address that isn't `localhost`. It also has the tool `delete`, which asks first.
     /// Whoever sends it a key is refused, so it notices an app's access that is passed on to it.
     pub async fn open() -> Self {
-        Self::start_outside(json!({ "": "open" })).await
+        Self::start_outside(json!({ "": "open" }), "ASKS=1").await
     }
 
     /// One at an address like that which needs a key.
     pub async fn locked() -> Self {
-        Self::start_outside(json!({ key_of("work"): "work" })).await
+        Self::start_outside(json!({ key_of("work"): "work" }), "ASKS=1").await
     }
 
-    async fn start_outside(accounts: Value) -> Self {
+    /// One at an address like that with the tool `route`, which wants its parameter `region` as a header too. It has the
+    /// account `work`, and one that needs no key.
+    pub async fn routing() -> Self {
+        let accounts = json!({ "": "open", key_of("work"): "work" });
+        Self::start_outside(accounts, "ROUTES=1").await
+    }
+
+    async fn start_outside(accounts: Value, setting: &str) -> Self {
         // This only asks the system which of its addresses it would use. It sends nothing.
         let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
         socket
             .connect("192.0.2.1:9")
             .expect("this machine has no network");
         let address = socket.local_addr().unwrap().ip().to_string();
-        Self::start_at(&address, accounts, "ASKS=1").await
+        Self::start_at(&address, accounts, setting).await
     }
 
     async fn start_at(address: &str, accounts: Value, setting: &str) -> Self {

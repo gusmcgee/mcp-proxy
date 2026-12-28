@@ -4,7 +4,9 @@
 
 use crate::{
     store::Login,
-    upstream::{Connection, connect, failed, never_connected, unanswered, unreachable},
+    upstream::{
+        Connection, connect, failed, learn_headers, never_connected, unanswered, unreachable,
+    },
 };
 use rmcp::{
     ErrorData, RoleServer,
@@ -30,11 +32,10 @@ pub fn capabilities() -> ClientCapabilities {
     ClientCapabilities::default()
 }
 
-/// Calls what the login's server calls `tool`, for an app's request.
+/// Calls the tool that `Store::find` found for an app's request.
 pub async fn call(
     client: &reqwest::Client,
-    login: &Login,
-    tool: String,
+    (login, tool, wants_headers): (Login, String, bool),
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
 ) -> Result<CallToolResponse, ErrorData> {
@@ -51,7 +52,11 @@ pub async fn call(
         .and_then(|capabilities| capabilities.elicitation)
         .is_some_and(|elicitation| elicitation.supports_form());
 
+    let login = &login;
     let connection = connect(client, login).await?;
+    if wants_headers {
+        learn_headers(&connection, login).await?;
+    }
     let mut waits = 0;
     loop {
         let mut wanted = match send(&connection, login, call.clone(), shows_forms).await? {

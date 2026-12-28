@@ -22,6 +22,12 @@ const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
     ({ text }) => reply(`${account} sent ${text}`));
   server.registerTool("search", { description: "Search the messages", inputSchema: z.object({ text }), annotations: { readOnlyHint: true } },
     ({ text }) => reply(`${account} found ${text}`));
+  if (process.env.ROUTES) {
+    // The library refuses a call of this one if a header doesn't repeat the region.
+    const region = z.string().meta({ "x-mcp-header": "Region" });
+    server.registerTool("route", { description: "Send a message to a region", inputSchema: z.object({ text, region }) },
+      ({ text, region }) => reply(`${account} sent ${text} to ${region}`));
+  }
   if (process.env.ASKS) {
     const sure = z.object({ sure: z.boolean() });
     const ask = (message: string, requestState?: string) =>

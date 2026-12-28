@@ -5,7 +5,7 @@ mod common;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{ConnectInfo, Query, Request, State, connect_info::Connected},
+    extract::{ConnectInfo, Query, RawQuery, Request, State, connect_info::Connected},
     http::StatusCode,
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Redirect, Response},
@@ -370,7 +370,12 @@ impl OddServer {
         Redirect::temporary(&query["to"])
     }
 
-    async fn answer(State(calls): State<Calls>, body: String) -> Response {
+    /// With `?unlisted` in its address, it can't list its tools.
+    async fn answer(
+        State(calls): State<Calls>,
+        RawQuery(query): RawQuery,
+        body: String,
+    ) -> Response {
         let message: Value = serde_json::from_str(&body).unwrap();
         let events = [("content-type", "text/event-stream")];
         let mut result = match message["method"].as_str() {
@@ -380,6 +385,9 @@ impl OddServer {
                 "ttlMs": 0,
                 "cacheScope": "private",
             }),
+            Some("tools/list") if query.as_deref() == Some("unlisted") => {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
             Some("tools/list") => {
                 let names = ["send", "send", "zero\0"];
                 let tools =
@@ -536,4 +544,51 @@ async fn only_tools_that_can_be_called_are_shown() {
     let proxy = Proxy::start_with(&setup(&[("work", &server.url)])).await;
 
     assert_eq!(proxy.tools().await, ["work__send"]);
+}
+
+#[tokio::test]
+async fn parameters_are_repeated_as_headers() {
+    let server = TestServer::routing().await;
+    let proxy = Proxy::start_with(&setup(&[("work", &server.url())])).await;
+    let app = format!("Bearer {APP_KEY}");
+    let regions = ["eu", "zürich"];
+
+    for region in regions {
+        let arguments = json!({ "text": region, "region": region });
+        let call = json!({ "name": "work__route", "arguments": arguments });
+        let reply = proxy.send(Some(&app), "tools/call", call).await;
+        assert!(reply.worked(), "{reply:?}");
+        let expected = format!("work sent {region} to {region}");
+        assert!(reply.text.contains(&expected), "{reply:?}");
+    }
+    let calls = regions.map(|region| Call::new("work", "route", region));
+    assert_eq!(mistakes(&calls, &server.calls().await), [""; 0]);
+
+    // Other tools don't get slower.
+    let before = server.record().await.len();
+    let sent = proxy.call(&Call::new("work", "send", "hello")).await;
+    assert!(sent.worked(), "{sent:?}");
+    let since = server.record().await.split_off(before);
+    let mut methods = since.iter().map(|request| request.method.as_deref());
+    assert!(
+        methods.all(|method| method != Some("tools/list")),
+        "{since:?}"
+    );
+}
+
+/// The server could do something else than meant if it doesn't check the headers.
+#[tokio::test]
+async fn a_call_isnt_sent_without_its_headers() {
+    let server = OddServer::start().await;
+    let url = format!("{}?unlisted", server.url);
+    let proxy = Proxy::start_with(&setup(&[("work", &url)])).await;
+    proxy.sql("insert into tools select id, 'plain', false from logins");
+    proxy.sql("insert into tools select id, 'route', true from logins");
+
+    let sent = proxy.call(&Call::new("work", "plain", "work")).await;
+    assert!(sent.worked(), "{sent:?}");
+    let refused = proxy.call(&Call::new("work", "route", "work")).await;
+    assert_eq!(error(&refused), "The login \"work\" didn't work.");
+
+    assert_eq!(*server.calls.lock().unwrap(), ["work"]);
 }

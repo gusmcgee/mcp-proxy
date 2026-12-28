@@ -7,8 +7,8 @@ use url::{Host, Url};
 /// A server that answered.
 pub struct Usable {
     pub url: Url,
-    /// The names of its tools.
-    pub tools: Vec<String>,
+    /// Its tools, as `save_tools` takes them.
+    pub tools: Vec<(String, bool)>,
 }
 
 /// Asks the server at this address for its tools, without any sign-in. The error is the sentence for the person.
@@ -17,7 +17,7 @@ pub async fn usable(client: &reqwest::Client, url: &str) -> Result<Usable, Strin
     match upstream::tools(client, url.as_str(), None).await {
         Ok(tools) => Ok(Usable {
             url,
-            tools: tools.into_iter().map(|tool| tool.name.into()).collect(),
+            tools: tools.iter().map(upstream::to_save).collect(),
         }),
         Err(failure) => Err(match failure {
             Failure::Here => LOCALHOST,
