@@ -1,4 +1,6 @@
-//! Everything that is kept in Postgres: logins, their tools, and profiles.
+//! Everything that is kept in Postgres. Here are logins, their tools, and profiles.
+
+mod dashboard;
 
 use crate::settings::Settings;
 use anyhow::{Context, anyhow, ensure};
@@ -266,7 +268,7 @@ impl Store {
     }
 }
 
-/// How an app's key is stored.
-pub(crate) fn hash(app_key: &str) -> Vec<u8> {
-    Sha256::digest(app_key).to_vec()
+/// How an app's key, a one-time code or a session's cookie is stored.
+pub(crate) fn hash(secret: &str) -> Vec<u8> {
+    Sha256::digest(secret).to_vec()
 }
