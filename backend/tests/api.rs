@@ -1,0 +1,135 @@
+//! What the dashboard can ask for, and who may ask.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+use std::{collections::HashSet, process::Command};
+
+/// Every request there is, with a body that it takes.
+fn requests() -> [(&'static str, &'static str, Value); 10] {
+    let password = "made-up-key-password";
+    [
+        ("GET", "/api/state", Value::Null),
+        (
+            "POST",
+            "/api/password",
+            json!({ "code": "a", "password": password }),
+        ),
+        ("POST", "/api/session", json!({ "password": password })),
+        ("DELETE", "/api/session", Value::Null),
+        ("GET", "/api/profiles", Value::Null),
+        ("POST", "/api/profiles", json!({ "name": "a" })),
+        (
+            "POST",
+            "/api/servers",
+            json!({ "url": "http://machine.example/mcp", "name": "a", "profile": "a" }),
+        ),
+        ("DELETE", "/api/apps/{id}", Value::Null),
+        ("GET", "/api/approval", Value::Null),
+        (
+            "POST",
+            "/api/approval",
+            json!({ "query": "a=b", "approve": true }),
+        ),
+    ]
+}
+
+async fn start() -> Proxy {
+    Proxy::start_with(&json!({ "logins": [], "profiles": [] })).await
+}
+
+#[test]
+fn every_request_is_described_once() {
+    let print = || {
+        let done = Command::new(env!("CARGO_BIN_EXE_openapi"))
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        done.stdout
+    };
+    let printed = print();
+    assert_eq!(print(), printed);
+    let description: Value = serde_json::from_slice(&printed).unwrap();
+
+    let mut described = HashSet::new();
+    let mut names = HashSet::new();
+    for (path, methods) in description["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            described.insert((method.to_uppercase(), path.clone()));
+            let name = operation["operationId"].as_str().unwrap();
+            assert!(names.insert(name), "two are called {name}");
+        }
+    }
+    let expected = requests().map(|(method, path, _)| (method.into(), path.into()));
+    assert_eq!(described, HashSet::from(expected));
+}
+
+#[tokio::test]
+async fn changes_from_other_pages_are_refused() {
+    let proxy = start().await;
+    let own = proxy.dashboard();
+    let look_alike = format!("{own}.example");
+    let apps = proxy.url().replace(&format!("/p/{PROFILE}/mcp"), "");
+    let others = [
+        None,
+        Some("https://other.example"),
+        Some("null"),
+        Some(&*look_alike),
+        Some(&*apps),
+    ];
+    for (method, path, body) in requests() {
+        if method == "GET" {
+            continue;
+        }
+        let reply = proxy.api(method, path, &body).await;
+        let usual = reply.message["error"].as_str().unwrap();
+        for origin in others {
+            let reply = proxy.api_from(origin, method, path, &body).await;
+            assert_eq!(reply.status, 403, "{method} {path} from {origin:?}");
+            let error = reply.message["error"].as_str().unwrap();
+            assert_ne!(error, usual, "{method} {path} from the dashboard");
+        }
+    }
+}
+
+#[tokio::test]
+async fn apps_cant_reach_the_dashboards_part() {
+    let proxy = start().await;
+    let state = proxy
+        .url()
+        .replace(&format!("/p/{PROFILE}/mcp"), "/api/state");
+    let reply = reqwest::get(state).await.unwrap();
+    assert_eq!(reply.status(), 404);
+    let path = format!("/p/{PROFILE}/mcp");
+    for method in ["GET", "POST"] {
+        let reply = proxy.api(method, &path, &Value::Null).await;
+        assert_eq!(reply.status, 404);
+    }
+    // Both are there on their own port.
+    let reply = proxy.api("GET", "/api/state", &Value::Null).await;
+    assert!(reply.message.is_object(), "{reply:?}");
+    assert_ne!(reply.status, 404);
+    let reply = proxy.send(None, "tools/list", json!({})).await;
+    assert_eq!(reply.status, 401);
+}
+
+#[tokio::test]
+async fn only_the_first_three_work_without_signing_in() {
+    let proxy = start().await;
+    for (at, (method, path, body)) in requests().into_iter().enumerate() {
+        let reply = proxy.api(method, path, &body).await;
+        assert_eq!(reply.status == 401, at >= 3, "{method} {path}: {reply:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_body_is_explained_without_repeating_it() {
+    let proxy = start().await;
+    let wrong = json!({ "password": { "made-up-key-password": 1 } });
+    let reply = proxy.api("POST", "/api/session", &wrong).await;
+    assert_eq!(reply.status, 422);
+    assert!(reply.message["error"].is_string(), "{reply:?}");
+    assert!(!reply.text.contains(MARKERS[0]), "{reply:?}");
+}
