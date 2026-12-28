@@ -43,7 +43,7 @@ async fn check(
     next: Next,
 ) -> Response {
     if let Some(id) = request.headers().get(SESSION) {
-        return match app.store.use_session(text(id), &caller).await {
+        return match app.store.use_app_session(text(id), &caller).await {
             Ok(true) => next.run(request).await,
             Ok(false) => (StatusCode::NOT_FOUND, "There's no such session.").into_response(),
             Err(error) => unavailable(&error),
@@ -52,7 +52,7 @@ async fn check(
     let response = next.run(request).await;
     // The app doesn't know a new session's ID before it gets this answer.
     if let Some(id) = response.headers().get(SESSION) {
-        match app.store.give_session(text(id), &caller).await {
+        match app.store.give_app_session(text(id), &caller).await {
             Ok(true) => (),
             Ok(false) => return unavailable(&anyhow::anyhow!("a new session wasn't saved")),
             Err(error) => return unavailable(&error),
@@ -68,5 +68,5 @@ fn text(id: &HeaderValue) -> &str {
 
 /// Deletes what has expired.
 pub async fn tidy(app: &App) -> anyhow::Result<()> {
-    app.store.delete_expired_sessions().await
+    app.store.delete_expired_app_sessions().await
 }

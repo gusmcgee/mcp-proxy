@@ -15,7 +15,7 @@ fn expired() -> OffsetDateTime {
 
 impl Store {
     /// Says whose a new session is. Without that, nobody can use it.
-    pub async fn give_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
+    pub async fn give_app_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
         let given =
             sqlx::query("update app_sessions set caller = $2 where id = $1 and caller is null")
                 .bind(id)
@@ -26,7 +26,7 @@ impl Store {
     }
 
     /// Whether this app may use the session. If so, that counts as a use.
-    pub async fn use_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
+    pub async fn use_app_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
         let used = sqlx::query(
             "update app_sessions set last_used_at = $3
              where id = $1 and caller = $2 and last_used_at > $4",
@@ -40,7 +40,7 @@ impl Store {
         Ok(used.rows_affected() == 1)
     }
 
-    pub async fn delete_expired_sessions(&self) -> anyhow::Result<()> {
+    pub async fn delete_expired_app_sessions(&self) -> anyhow::Result<()> {
         sqlx::query("delete from app_sessions where last_used_at <= $1")
             .bind(expired())
             .execute(&self.pool)

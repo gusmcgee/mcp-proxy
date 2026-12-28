@@ -1,4 +1,5 @@
-//! The proxy. `backend` runs it, and `backend health` says whether the one that runs here is all right.
+//! The proxy. `backend` runs it, `backend health` says whether the one that runs here is all right, and
+//! `backend reset-password` prints a code that sets a new password for the dashboard.
 #![cfg_attr(
     not(test),
     warn(
@@ -20,6 +21,7 @@ use backend::{
 };
 use std::{
     env,
+    io::{self, Write},
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
     time::Duration,
@@ -33,7 +35,10 @@ async fn main() -> anyhow::Result<()> {
     match env::args().nth(1).as_deref() {
         None => serve().await,
         Some("health") => health().await,
-        Some(other) => bail!("{other:?} isn't a command. There's only `health`"),
+        Some("reset-password") => reset_password().await,
+        Some(other) => {
+            bail!("{other:?} isn't a command. There's `health` and `reset-password`")
+        }
     }
 }
 
@@ -96,6 +101,12 @@ async fn tidy(app: Arc<App>) {
             }
         }
     }
+}
+
+async fn reset_password() -> anyhow::Result<()> {
+    let store = Store::open(&Settings::read()?).await?;
+    writeln!(io::stdout(), "{}", password::reset(&store).await?)?;
+    Ok(())
 }
 
 async fn health() -> anyhow::Result<()> {
