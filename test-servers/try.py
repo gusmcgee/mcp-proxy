@@ -39,6 +39,16 @@ def compose(*arguments, **options):
     )
 
 
+def build(name, folder, *arguments):
+    """Return whether it worked. Compose has no way to build behind a proxy on this machine that every version accepts."""
+    command = ["docker", "build", "--tag", f"mcp-proxy-try-{name}", *arguments]
+    # Without a value, each is passed on only if it's set here.
+    command += ["--network", "host", "--build-arg", "HTTPS_PROXY", "--build-arg", "PROFILE"]
+    if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
+        command.append(f"--secret=id=ca,src={certificates}")
+    return subprocess.run([*command, folder], cwd=ROOT).returncode == 0
+
+
 def docker_runs():
     try:
         return subprocess.run(["docker", "info"], capture_output=True).returncode == 0
@@ -56,7 +66,8 @@ def delete():
 
 def start():
     # First, so that a build that fails leaves what runs alone.
-    if compose("--profile", "seed", "build").returncode or not delete():
+    built = build("backend", "backend") and build("seed", "backend", "--target", "seed") and build("test-server", "test-servers")
+    if not built or not delete():
         return 1
     # Nobody else can open the folder. The backend's own user number has to be able to read the file.
     FOLDER.mkdir(mode=0o700)
@@ -65,7 +76,7 @@ def start():
         "logins": [{"label": label, "url": "http://test-server:8000/mcp", "key": key} for label, key in KEYS.items()],
         "profiles": [{"id": "try", "logins": list(KEYS), "key": APP_KEY}],
     }
-    if compose("up", "--detach", "--wait").returncode:
+    if compose("up", "--no-build", "--detach", "--wait").returncode:
         return check()
     if compose("run", "--rm", "--no-TTY", "--no-deps", "seed", input=json.dumps(setup)).returncode:
         return 1

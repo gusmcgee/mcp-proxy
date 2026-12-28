@@ -19,14 +19,7 @@ services:
       start_interval: 1s
 
   backend:
-    build:
-      context: backend
-      # Behind a proxy on this machine, the build needs the machine's network, the proxy's address and its certificate.
-      network: host
-      args:
-        - HTTPS_PROXY
-      secrets:
-        - ca
+    build: backend
     # Passes the signal to stop on, which the first process of a container otherwise ignores.
     init: true
     environment:
@@ -62,5 +55,3 @@ secrets:
   key:
     # User 65532 has to be able to read it.
     file: ${KEY_FILE:?}
-  ca:
-    file: ${NODE_EXTRA_CA_CERTS:-/dev/null}

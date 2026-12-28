@@ -1,18 +1,10 @@
-# What try.py adds to the app: a test server and made-up logins.
+# What try.py adds to the app: a test server and made-up logins. It builds the images first.
 services:
   backend:
-    build:
-      args:
-        PROFILE: ${PROFILE:-release}
+    image: mcp-proxy-try-backend
 
   test-server:
-    build:
-      context: test-servers
-      network: host
-      args:
-        - HTTPS_PROXY
-      secrets:
-        - ca
+    image: mcp-proxy-try-test-server
     init: true
     environment:
       ACCOUNTS: ${ACCOUNTS:?}
@@ -28,17 +20,9 @@ services:
 
   # Runs only when it's asked to, and ends when the logins are in the database.
   seed:
+    image: mcp-proxy-try-seed
     profiles:
       - seed
-    build:
-      context: backend
-      target: seed
-      network: host
-      args:
-        HTTPS_PROXY:
-        PROFILE: ${PROFILE:-release}
-      secrets:
-        - ca
     environment:
       DATABASE_URL: postgres://postgres@postgres/postgres
       PGPASSWORD: ${DATABASE_PASSWORD:?}
