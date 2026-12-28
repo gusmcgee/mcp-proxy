@@ -1,14 +1,14 @@
 Must fail: each_login_gets_its_own_call
-diff --git a/backend/src/proxy.rs b/backend/src/proxy.rs
-index c32fac6..5568f1f 100644
---- a/backend/src/proxy.rs
-+++ b/backend/src/proxy.rs
-@@ -200,8 +200,16 @@ async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, Erro
+diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
+index 60a15f9..5c4b963 100644
+--- a/backend/src/upstream.rs
++++ b/backend/src/upstream.rs
+@@ -67,8 +67,16 @@ pub async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>,
  
  /// Opens a connection for one request. It closes when it's dropped.
- async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
-+    static KEYS: Mutex<std::collections::BTreeMap<String, String>> =
-+        Mutex::const_new(std::collections::BTreeMap::new());
+ pub async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
++    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<String, String>> =
++        tokio::sync::Mutex::const_new(std::collections::BTreeMap::new());
 +    let mut keys = KEYS.lock().await;
 +    let key = keys
 +        .entry(login.url.clone())

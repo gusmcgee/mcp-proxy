@@ -1,8 +1,9 @@
 //! The addresses that the backend answers on, and the check of an app's key in front of each profile.
 
 use crate::{
-    proxy::{MAX_MESSAGE, OWN_PROBLEM, Profile, Proxy},
-    store::Store,
+    api::App,
+    proxy::{OWN_PROBLEM, Profile, Proxy},
+    upstream::MAX_MESSAGE,
 };
 use axum::{
     Router,
@@ -20,8 +21,8 @@ use rmcp::transport::streamable_http_server::{
 };
 use std::sync::Arc;
 
-pub fn router(store: Store) -> anyhow::Result<Router> {
-    let proxy = Proxy::new(store.clone())?;
+pub fn router(app: Arc<App>) -> Router {
+    let proxy = Proxy::new(app.clone());
     let config = StreamableHttpServerConfig::default()
         // Only web pages send an origin, and none has any business here.
         .enforce_origin_validation()
@@ -30,17 +31,16 @@ pub fn router(store: Store) -> anyhow::Result<Router> {
         .with_max_request_body_bytes(MAX_MESSAGE);
     let sessions = Arc::new(NeverSessionManager::default());
     let mcp = StreamableHttpService::new(move || Ok(proxy.clone()), sessions, config);
-    let router = Router::new()
+    Router::new()
         .route_service("/p/{profile}/mcp", mcp)
-        .route_layer(from_fn_with_state(store.clone(), check_key))
+        .route_layer(from_fn_with_state(app.clone(), check_key))
         .route("/health", get(health))
-        .with_state(store);
-    Ok(router)
+        .with_state(app)
 }
 
 /// Lets a request through if it has the key of an app that may use the profile in its URL.
 async fn check_key(
-    State(store): State<Store>,
+    State(app): State<Arc<App>>,
     Path(profile): Path<String>,
     mut request: Request,
     next: Next,
@@ -50,7 +50,7 @@ async fn check_key(
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "));
     let opens = match key {
-        Some(key) => store.opens(&profile, key).await,
+        Some(key) => app.store.opens(&profile, key).await,
         None => Ok(false),
     };
     match opens {
@@ -64,8 +64,8 @@ async fn check_key(
     }
 }
 
-async fn health(State(store): State<Store>) -> Response {
-    match store.check().await {
+async fn health(State(app): State<Arc<App>>) -> Response {
+    match app.store.check().await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(error) => unavailable(&error),
     }

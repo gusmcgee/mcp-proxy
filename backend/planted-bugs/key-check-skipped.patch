@@ -1,14 +1,14 @@
 Must fail: a_wrong_key_is_refused
 diff --git a/backend/src/http.rs b/backend/src/http.rs
-index 89e23eb..3a17fa7 100644
+index 7e97788..0c73495 100644
 --- a/backend/src/http.rs
 +++ b/backend/src/http.rs
-@@ -49,7 +49,7 @@ async fn check_key(
+@@ -50,7 +50,7 @@ async fn check_key(
          .get(AUTHORIZATION)
          .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "));
      let opens = match key {
--        Some(key) => store.opens(&profile, key).await,
-+        Some(key) => store.opens(&profile, key).await.map(|_| true),
+-        Some(key) => app.store.opens(&profile, key).await,
++        Some(key) => app.store.opens(&profile, key).await.map(|_| true),
          None => Ok(false),
      };
      match opens {
