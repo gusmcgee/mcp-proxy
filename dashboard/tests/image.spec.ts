@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, request as send } from "node:http";
 import { text } from "node:stream/consumers";
 import { expect, test } from "@playwright/test";
-import { api, Refused } from "../src/api";
+import { api, queryClient, Refused } from "../src/api";
 
 const DASHBOARD = "http://localhost:4173";
 
@@ -61,6 +61,17 @@ test("without a backend, or without a dashboard, it says so", async () => {
     expect(failed).not.toBeInstanceOf(Refused);
     expect(failed).toMatchObject({ message: "The proxy doesn't answer. Try again in a moment." });
   }
+});
+
+test("a page asks again when nothing answered, but not when it was refused", async () => {
+  const tries = async (error: Error) => {
+    let count = 0;
+    const queryFn = () => (count++, Promise.reject(error));
+    await queryClient.fetchQuery({ queryKey: [error.message], queryFn, retryDelay: 1 }).catch(() => null);
+    return count;
+  };
+  expect(await tries(new Error("no answer"))).toBe(4);
+  expect(await tries(new Refused("Sign in first.", 401))).toBe(1);
 });
 
 test("a change says which page it comes from", async ({ page }) => {
