@@ -30,7 +30,15 @@ Review's jobs, in order:
 - **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
 
-`config.json` says which folders, files and limits all of this works with. Its `app` is the folder of the container that the browser reviewer, the validator, opens. While it's `null`, there's no page to open and no validator.
+`config.json` says which folders, files and limits all of this works with. While its `app` is `null`, there's no page to open and no validator.
+
+## The reviewer with a browser
+
+The validator uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password. The app can reach neither the internet nor the machine, because the validator's job holds the reviewers' token. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was.
+
+What the review runs is `main`'s copy of `running_app.py`. So a new kind of option for a service, or a new setting that the app can't start without, has to be added there first, in a pull request of its own.
+
+Each script that the validator writes as proof gets a new copy of the app, already signed in. If nobody can sign in with a browser, that blocks too, because the validator would find nothing.
 
 ## Settings on GitHub
 

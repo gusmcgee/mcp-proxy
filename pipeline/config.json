@@ -1,7 +1,7 @@
 {
   "projects": [{ "folder": "backend", "tests": "backend/tests" }],
   "script_tests": "pipeline/tests",
-  "app": null,
+  "app": ["compose.yaml", "test-servers/compose.yaml"],
   "browser": "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3",
   "design": ["docs/design.md"],
   "examples": ["backend/tests/examples.rs"],
