@@ -12,6 +12,7 @@ import re
 import secrets
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import rules
@@ -57,18 +58,23 @@ ANSWERS = {
 
 
 def read_answer(exit_code, printed, token):
-    """Return ("done", "limit", "long" or "crashed", the answer)."""
+    """Return ("done", "limit", "long" or "crashed", the answer). For a limit the answer is when it resets, if that's known."""
     try:
-        answer = json.loads(printed)
+        events = json.loads(printed)
+        answer = [event for event in events if event["type"] == "result"][-1]
         failed = exit_code != 0 or answer["is_error"]
+        limited = answer.get("api_error_status") in (429, 529)
         output = answer.get("structured_output")
         said = str(answer.get("result"))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, LookupError, TypeError, AttributeError):
         return "crashed", None
     if failed and "prompt is too long" in said.lower():
         return "long", None
     if failed:
-        return ("limit" if LIMIT.search(said) else "crashed"), None
+        if not limited and not LIMIT.search(said):
+            return "crashed", None
+        limits = [event["rate_limit_info"] for event in events if event.get("type") == "rate_limit_event"]
+        return "limit", {"resets": next((limit.get("resetsAt") for limit in limits[::-1] if limit.get("status") == "rejected"), None)}
     if not isinstance(output, dict):
         return "crashed", None
     text = json.dumps(output)
@@ -78,10 +84,32 @@ def read_answer(exit_code, printed, token):
     return "done", output
 
 
-def ask_claude(instructions, prompt, schema, folder, browser=None):
+@contextmanager
+def readable_code(folder):
+    """A file with a made-up word in it. Only a reviewer whose tools work can say the word."""
+    code, file = secrets.token_hex(8), Path(folder, f"review-check-{secrets.token_hex(4)}")
+    file.write_text(code)
+    try:
+        yield code, f"read the file `{file.name}` in the current folder"
+    finally:
+        file.unlink()
+
+
+def ask_claude(instructions, prompt, schema, folder, browser=None, code=None):
+    """`code` is the word on the check page, which the browser can open. Without a browser there's a file for it."""
+    if browser:
+        return run_claude(instructions, prompt, schema, folder, code, f"open {running_app.CHECK_PAGE} in the browser", browser)
+    with readable_code(folder) as (code, how):
+        return run_claude(instructions, prompt, schema, folder, code, how)
+
+
+def run_claude(instructions, prompt, schema, folder, code, how, browser=None):
+    instructions += f"\n\nBefore anything else, {how} and copy the word you find there into `code`. It shows that your tools work. If you can't, leave it empty."
+    schema = {**schema, "required": [*schema["required"], "code"], "properties": {**schema["properties"], "code": TEXT}}
+    print("Claude Code", subprocess.run([CLAUDE, "--version"], capture_output=True, text=True).stdout.strip())
     command = [
         CLAUDE, "-p", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-session-persistence",
-        "--model", "opus", "--output-format", "json", "--json-schema", json.dumps(schema), "--system-prompt", instructions,
+        "--model", "opus", "--output-format", "json", "--verbose", "--json-schema", json.dumps(schema), "--system-prompt", instructions,
     ]
     if browser:
         servers = {"browser": {"command": "docker", "args": ["run", "-i", "--rm", "--network", running_app.NETWORK, browser]}}
@@ -101,6 +129,10 @@ def ask_claude(instructions, prompt, schema, folder, browser=None):
     status, output = read_answer(done.returncode, done.stdout, token)
     if status != "done" and not (token and token in done.stdout + done.stderr):
         print(f"exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
+    if status == "done" and code not in str(output.pop("code", "")):
+        # It finds nothing when it can't look, and that must not count as a pass.
+        print("Its tools don't work.")
+        return "crashed", None
     return status, output
 
 
@@ -126,7 +158,7 @@ def read_change(repo, gate, config):
     return text.encode(errors="replace").decode()
 
 
-def context(repo):
+def context():
     config = json.loads((HERE / "config.json").read_text())
     gate = json.loads(Path("gate.json").read_text())
     design = "\n\n".join(Path(HERE.parent, path).read_text() for path in config["design"])
@@ -134,14 +166,14 @@ def context(repo):
 
 
 def main(name, repo):
-    config, gate, *design = context(repo)
+    config, gate, *design = context()
     instructions = (HERE / f"reviewers/{name}.md").read_text()
     log = None
     if name == "validator":
         prompt = write_prompt(*design, gate["unbuilt"], "You don't get to see the code. Use the app.", gate["open"])
         try:
-            with running_app.running(repo, config):
-                status, output = ask_claude(instructions, prompt, FINDINGS, None, config["browser"])
+            with running_app.running(repo, config) as code:
+                status, output = ask_claude(instructions, prompt, FINDINGS, None, config["browser"], code)
         except running_app.AppFailed as error:
             status, output, log = "app", None, str(error)
         except RuntimeError as error:
@@ -150,7 +182,7 @@ def main(name, repo):
     else:
         instructions += "\n" + (HERE / "reviewers/common.md").read_text()
         status, output = ask_claude(instructions, write_prompt(*design, gate["unbuilt"], read_change(repo, gate, config), gate["open"]), FINDINGS, repo)
-    result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", [])}
+    result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", []), "resets": (output or {}).get("resets")}
     print(json.dumps(result, indent=2))
     Path(f"review-{name}.json").write_text(json.dumps(result))
 

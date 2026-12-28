@@ -23,27 +23,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           # The commit itself, not GitHub's trial merge, because this is the commit that gets marked.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@v6
         id: cache
         with:
           path: |
             ~/.cargo/registry
             ~/go/pkg/mod
-            placeholder/target
-          key: check-all-${{ hashFiles('rust-toolchain.toml', 'placeholder/Cargo.lock', 'pipeline/checks.json') }}
+            */target
+          key: check-all-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
           restore-keys: check-all-
       - run: python3 pipeline/check_all.py
       # Only main fills the shared cache, so a pull request can't plant something in it.
       - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
             ~/go/pkg/mod
-            placeholder/target
+            */target
           key: ${{ steps.cache.outputs.cache-primary-key }}

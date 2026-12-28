@@ -51,7 +51,7 @@ def pages(path):
 
 
 def comment(repository, number, text):
-    """Say something on a pull request that nobody else can comment on.
+    """Say something on a pull request that strangers can't comment on.
 
     The lock keeps strangers from talking to the agents that watch it. GitHub refuses a workflow's own comment too
     while it is on, so it comes off for a moment.

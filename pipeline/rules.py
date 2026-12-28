@@ -53,7 +53,7 @@ def matches(path, patterns):
     )
 
 
-# --- The rules. Each yields ("blocked" or "ask", reason).
+# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the second reviewer, not to Gus.
 
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
 MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
@@ -78,9 +78,14 @@ def size(change, config):
 def issue(change, config):
     named = mentions(change.body)
     if not named:
-        yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it builds the issue's last example."
+        yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it finishes the issue."
     elif not any(change.issues.get(number) is not None for number in named):
         yield "blocked", f"{', '.join(f'#{number}' for number in named)} isn't an open issue."
+
+
+def closing(change, config):
+    """An issue may only be closed by what finishes it. Its commits close it too."""
+    named = mentions(change.body)
     for number, closes in mentions(change.messages).items():
         named[number] = named.get(number, False) or closes
     for number, closes in named.items():
@@ -149,15 +154,15 @@ def tests(change, config):
         was_test, is_test = (bool(path) and matches(path, config["tests"]) for path in (f.old_path or f.path, f.path))
         was_code, is_code = (bool(weakened.language(path)) for path in (f.old_path or f.path, f.path))
         if was_test and was_code and (f.status == "D" or not is_code):
-            yield "ask", f"It deletes the test file {quote(f.old_path or f.path)}."
+            yield "tests", f"It deletes the test file {quote(f.old_path or f.path)}."
         elif was_test and not was_code and f.status != "A":
-            yield "ask", f"It changes {quote(f.path)}, which tests compare against."
+            yield "tests", f"It changes {quote(f.path)}, which tests compare against."
         elif is_code or was_code:
             compared.append((f.path if is_code else f.old_path, was_test or is_test, f.before, f.after))
         if any(ALLOWED.search(line) for line in f.added) and not is_test:
             yield "ask", f"It switches off code warnings for all of {quote(f.path)}."
     for reason in weakened.compare(compared):
-        yield "ask", shorten(reason)
+        yield "tests", shorten(reason)
 
 
 ALLOWED = re.compile(r"^\s*#!\[allow\(")
@@ -200,23 +205,26 @@ def pick_reviewers(change, config):
     picked = ["code"]
     if any(matches(path, config["risky_paths"]) or not matches(path, quiet) for f in change.files for path in f.paths):
         picked.append("security")
-    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) for f in change.files):
+    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files):
         picked.append("validator")
     return picked
 
 
 def judge(change, config):
-    verdict = {"blocked": [], "ask": [], "reviewers": pick_reviewers(change, config)}
+    verdict = {"blocked": [], "ask": [], "tests": [], "reviewers": pick_reviewers(change, config)}
 
     def apply(rule):
         for kind, reason in rule(change, config):
             if reason not in verdict[kind]:
                 verdict[kind].append(reason)
 
-    for rule in (protected, coverage, examples, tests, stored_data):
+    for rule in (protected, coverage, examples, tests, stored_data, closing):
         apply(rule)
-    # When Gus has to look at all of it anyway, it needs no issue and has no size limit.
-    if not verdict["ask"] or not all(matches(f.path, config["protected"] + config["generated"]) for f in change.files):
+    # Without app code it needs no issue and has no size limit if Gus is asked about it anyway. Neither does a step's
+    # plan, because its issues are filed from it.
+    no_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
+    free = config["plans"] + (no_code if verdict["ask"] else [])
+    if not all(matches(path, free) for f in change.files for path in f.paths):
         apply(size)
         apply(issue)
     return verdict
@@ -311,3 +319,17 @@ def patch_id(repo, base, head):
     diff = subprocess.run(["git", "-C", repo, *DIFF, start, head], capture_output=True, check=True).stdout
     done = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, capture_output=True, check=True)
     return done.stdout.decode().split(" ")[0]
+
+
+def only_updated(repo, judged, head, base):
+    """Whether `head` is the judged commit with its target merged in, and nobody edited anything on the way.
+
+    Lines that moved closer together change the patch id, so that alone would call it a new version.
+    """
+    parents = git(repo, "rev-list", "--parents", "-n", "1", head).split()[1:]
+    if len(parents) != 2 or parents[0] != judged:
+        return False
+    if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", parents[1], base]).returncode:
+        return False
+    merged = subprocess.run(["git", "-C", repo, "merge-tree", "--write-tree", *parents], capture_output=True, text=True)
+    return merged.returncode == 0 and merged.stdout.strip() == git(repo, "rev-parse", f"{head}^{{tree}}").strip()

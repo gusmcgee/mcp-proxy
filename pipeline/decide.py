@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -28,6 +29,17 @@ HEADINGS = {
 STATUS = {"pass": "success", "blocked": "failure", "ask": "pending", "waiting": "pending", "broken": "pending"}
 FRESH_AGENT, ASK_GUS = 3, 5
 TRIES = 5  # when the judgment itself keeps crashing
+LONGEST_SLEEP = 5 * 3600  # GitHub stops a job after six hours. Only a weekly limit takes longer, and then it's tried again.
+
+
+def pause(state, resets, now, crashes=0):
+    """How many seconds to wait before trying again. `resets` says when the plan's limit does, if that's known."""
+    if state == "waiting":
+        return 3000 if resets is None else min(max(resets - int(now), 0) + 60, LONGEST_SLEEP)
+    if state != "broken" or crashes + 1 >= TRIES:  # The last crash isn't tried again, so its agent hears about it soon.
+        return 0
+    # Five minutes, then three times as long each time, because an outage of Claude or GitHub can last for hours.
+    return 300 * 3 ** crashes
 
 
 def mark(reason):
@@ -45,10 +57,7 @@ def read_records(comments):
     for comment in comments:
         match = RECORD.search(comment["body"] or "")
         if match and comment["user"]["login"] == BOT:
-            try:
-                records.append(json.loads(zlib.decompress(base64.b64decode(match[1]))))
-            except (ValueError, zlib.error):
-                pass  # From before records were compressed, when there were no reviewers yet.
+            records.append(json.loads(zlib.decompress(base64.b64decode(match[1]))))
     return records
 
 
@@ -95,7 +104,7 @@ def decide(gate, found, run):
     if found["old-tests"] is None:
         return broken("The run of the old tests")
 
-    ask = [reason for reason in verdict["ask"] + found["old-tests"]["ask"] if mark(reason) not in gate["approved"]]
+    ask = [reason for reason in verdict["ask"] if mark(reason) not in gate["approved"]]
     if not verdict["reviewers"]:
         return result("ask" if ask else "pass", ask)
 
@@ -103,11 +112,12 @@ def decide(gate, found, run):
     for name, review in reviews.items():
         if review is None or review["status"] == "crashed":
             return broken(f"The {name} reviewer")
+    too_long = result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
     statuses = {review["status"] for review in reviews.values()}
     if "limit" in statuses:
-        return result("waiting")
+        return result("waiting", resets=max((review.get("resets") or 0 for review in reviews.values()), default=0) or None)
     if "long" in statuses:
-        return result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
+        return too_long
     if found["proofs"] is None:
         return broken("The proof step")
     proofs = found["proofs"]["proofs"]
@@ -117,7 +127,9 @@ def decide(gate, found, run):
         if confirmed is None or confirmed["status"] == "crashed":
             return broken("The second reviewer")
         if confirmed["status"] == "limit":
-            return result("waiting")
+            return result("waiting", resets=confirmed.get("resets"))
+        if confirmed["status"] == "long":
+            return too_long
         answers = {answer["number"]: answer for answer in confirmed["answers"]}
 
     reasons, findings, remarks = [], [], []
@@ -125,6 +137,8 @@ def decide(gate, found, run):
         finding = proof["finding"]
         if proof["ask"] and answers[number]["wanted"]:
             findings.append({**finding, "output": proof["output"]})
+            if finding["reviewer"] == "script":  # It listed every edited test. The reviewer says which one matters.
+                findings[-1]["why"] = answers[number]["why"]
         elif proof["ask"]:
             remarks.append({**finding, "note": answers[number]["why"]})
         elif proof["missing"]:
@@ -138,8 +152,9 @@ def decide(gate, found, run):
         known = [finding["title"] for finding in findings]
         findings += [finding for finding in gate["open"] if finding["title"] not in known]
         return result("blocked", reasons, findings=findings, remarks=remarks, app=app, later=ask)
-    if findings and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
-        stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings]
+    # Something found just now is the author's turn, however many other problems were fixed before.
+    stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings if finding["reviewer"] == "earlier"]
+    if stuck and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
         return result("ask", ask + stuck, findings=findings, remarks=remarks)
     if findings:
         return result("blocked", reasons, findings=findings, remarks=remarks, later=ask)
@@ -203,6 +218,10 @@ def make_record(decision, commit, gate):
     return record
 
 
+def count_crashes(history, commit):
+    return sum((record["state"], record["commit"]) == ("broken", commit) for record in history)
+
+
 def comment(decision, commit, gate, run, history=()):
     """`history` is for when there is no gate to read it from."""
     state, findings = decision["state"], decision["findings"]
@@ -213,7 +232,10 @@ def comment(decision, commit, gate, run, history=()):
             shown.append(f"- And {len(decision['reasons']) - 10} more.")
         lines.append("\n".join(shown))
     if state == "ask":
-        lines.append(f"Gus: if that's fine, open [this run]({run}), press **Review deployments** and approve.")
+        with_it = " **with the problem below still in it**" if findings else ""
+        lines.append(f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges{with_it}, and nothing is deployed: that's only GitHub's name for the button.")
+        lines.append("**No, or a question:** say so in the project chat.")
+        lines.append("If you wrote this, don't push to it, update it or edit it until Gus answers. That would ask Gus again. It's brought up to date by itself afterwards.")
     if decision["app"]:
         lines.append("### The app doesn't start\n\nIf this looks like a network problem, run the Review workflow again for this branch.")
         lines.append(fenced(decision["app"][-3000:]))
@@ -229,10 +251,9 @@ def comment(decision, commit, gate, run, history=()):
         if number >= FRESH_AGENT:
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
-            lines.append(f"Blocked round {number}. Push a fix to start over.")
-    crashes = [record for record in (gate["history"] if gate else history) if (record["state"], record["commit"]) == ("broken", commit)]
-    if state == "broken" and len(crashes) + 1 >= TRIES:
-        lines.append(f"This happened {TRIES} times, so it isn't tried again. Tell the coordinator that the pipeline itself needs fixing.")
+            lines.append(f"Blocked round {number}. Push a fix, and it's judged again.")
+    if state == "broken" and count_crashes(gate["history"] if gate else history, commit) + 1 >= TRIES:
+        lines.append(f"This happened {TRIES} times, so it isn't tried again. Claude or GitHub may be down, or the pipeline is broken. Tell the coordinator.")
     elif state in ("waiting", "broken"):
         lines.append("Nothing to do. It's tried again automatically.")
     if decision["remarks"]:
@@ -282,6 +303,7 @@ def main():
     if gate:
         github.output("base", gate["base"])
     github.output("state", decision["state"])
+    github.output("pause", pause(decision["state"], decision.get("resets"), time.time(), count_crashes(history, commit)))
 
 
 if __name__ == "__main__":

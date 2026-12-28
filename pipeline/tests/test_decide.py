@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import os
 import sys
 import tempfile
@@ -36,7 +39,7 @@ def gate(blocked=(), ask=(), reviewers=("code",), **more):
 class Decide(unittest.TestCase):
     def decide(self, the_gate=None, **found):
         everything = {
-            "old-tests": {"ask": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
+            "old-tests": {"reasons": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
             "proofs": {"proofs": []}, "confirmed": None, **{name.replace("_", "-"): value for name, value in found.items()},
         }
         return decide.decide(the_gate or gate(), everything, RUN)
@@ -45,8 +48,14 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide()["state"], "pass")
 
     def test_something_to_ask_asks(self):
-        decision = self.decide(gate(ask=["It changes CLAUDE.md."]), old_tests={"ask": ["Old tests fail."]})
-        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md.", "Old tests fail."]))
+        decision = self.decide(gate(ask=["It changes CLAUDE.md."]))
+        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md."]))
+
+    def test_a_weaker_test_goes_back_to_the_builder_with_the_reviewers_reason(self):
+        found = {"proofs": [proof(kind="none", reviewer="script")]}
+        self.assertEqual(self.decide(proofs=found, confirmed=answers(False))["state"], "pass")
+        decision = self.decide(proofs=found, confirmed=answers(True))
+        self.assertEqual((decision["state"], decision["findings"][0]["why"]), ("blocked", "No."))
 
     def test_what_gus_approved_is_not_asked_again_but_new_things_are(self):
         the_gate = gate(ask=["A.", "B."], approved=[decide.mark("A.")])
@@ -94,19 +103,36 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide(proofs={"proofs": [], "app": "boom"})["app"], "boom")
 
     def test_a_change_too_long_to_read_blocks(self):
-        decision = self.decide(review_code={"status": "long"})
-        self.assertEqual(decision["state"], "blocked")
-        self.assertIn("split", decision["reasons"][0].lower())
+        for long in [{"review_code": {"status": "long"}}, {"proofs": {"proofs": [proof()]}, "confirmed": {"status": "long", "answers": []}}]:
+            with self.subTest(long):
+                decision = self.decide(**long)
+                self.assertEqual(decision["state"], "blocked")
+                self.assertIn("split", decision["reasons"][0].lower())
 
     def test_the_fifth_round_is_a_question_gus_can_answer(self):
         history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
-        found = {"proofs": {"proofs": [proof()]}, "confirmed": answers(True)}
+        found = {"proofs": {"proofs": [proof(reviewer="earlier")]}, "confirmed": answers(True)}
         self.assertEqual(self.decide(gate(history=history[1:]), **found)["state"], "blocked")
         decision = self.decide(gate(history=history, ask=["It changes CLAUDE.md."]), **found)
         self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 1))
         self.assertEqual(len(decision["reasons"]), 2)
         # A broken rule is the author's to fix, however often.
         self.assertEqual(decide.decide(gate(blocked=["Too big."], history=history), {}, RUN)["state"], "blocked")
+
+    def test_a_problem_found_just_now_is_not_called_one_that_is_still_there(self):
+        history = [{"state": "blocked", "commit": str(n)} for n in range(6)]
+        both = {"proofs": [proof(title="Old", reviewer="earlier"), proof(title="New")]}
+        self.assertEqual(self.decide(gate(history=history), proofs={"proofs": [proof()]}, confirmed=answers(True))["state"], "blocked")
+        decision = self.decide(gate(history=history), proofs=both, confirmed=answers(True, True))
+        self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 2))
+        self.assertEqual(["Old" in reason for reason in decision["reasons"]], [True])
+
+    def test_an_app_that_never_starts_is_never_a_question_to_gus(self):
+        # What needed it wasn't judged, and other findings may be missing, so there is nothing Gus could say yes to.
+        the_gate = gate(ask=["A."], history=[{"state": "blocked", "commit": str(n)} for n in range(6)])
+        decision = self.decide(the_gate, proofs={"proofs": [], "app": "boom"})
+        self.assertEqual((decision["state"], decision["app"]), ("blocked", "boom"))
+        self.assertIn("fresh thread", decide.comment(decision, "now", the_gate, RUN))
 
     def test_a_step_that_left_nothing_behind_or_crashed_never_passes(self):
         crashed = {"status": "crashed"}
@@ -118,9 +144,32 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.decide(None, {}, RUN)["state"], "broken")
 
     def test_a_used_up_plan_waits(self):
-        limit = {"status": "limit"}
+        limit = {"status": "limit", "resets": 200}
         self.assertEqual(self.decide(review_code=limit)["state"], "waiting")
         self.assertEqual(self.decide(proofs={"proofs": [proof()]}, confirmed=limit)["state"], "waiting")
+
+    def test_a_used_up_plan_is_waited_out_until_it_resets(self):
+        self.assertEqual(self.decide(review_code={"status": "limit", "resets": 200})["resets"], 200)
+        self.assertEqual(self.decide(proofs={"proofs": [proof()]}, confirmed={"status": "limit", "resets": 200})["resets"], 200)
+
+    def test_the_job_that_sleeps_is_told_how_long(self):
+        told = {}
+        jobs = {name: {"result": "success"} for name in ("old-tests", "review")}
+        left = {"gate": gate(), "old-tests": {"reasons": []}, "review-code": {"status": "limit", "resets": 1}}
+        with mock.patch.multiple(decide, read_result=lambda name, commit: left.get(name), is_current=lambda *_: True, publish=mock.DEFAULT), \
+                mock.patch.object(decide.github, "output", told.__setitem__), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict("os.environ", REPOSITORY="me/app", PULL="4", COMMIT="now", RUN=RUN, JOBS=json.dumps(jobs)):
+            decide.main()
+        self.assertEqual((told["state"], told["pause"]), ("waiting", 60))
+
+    def test_how_long_to_sleep(self):
+        self.assertEqual(decide.pause("waiting", 1000 + 7200, now=1000), 7200 + 60)
+        self.assertEqual(decide.pause("waiting", None, now=1000), 3000, "it doesn't say when")
+        self.assertEqual(decide.pause("waiting", 900, now=1000), 60, "it has just been reset")
+        self.assertEqual(decide.pause("waiting", 1000 + 7 * 86400, now=1000), decide.LONGEST_SLEEP, "a weekly limit")
+        self.assertEqual([decide.pause("broken", None, 1000, crashes) for crashes in range(4)], [300, 900, 2700, 8100], "an outage lasts hours")
+        self.assertEqual(decide.pause("broken", None, 1000, decide.TRIES - 1), 0, "the last crash isn't tried again")
+        self.assertEqual(decide.pause("pass", None, now=1000), 0)
 
     def test_a_reviewed_change_needs_no_second_review(self):
         self.assertEqual(self.decide(gate(reviewers=[]), review_code=None, proofs=None)["state"], "pass")
@@ -197,7 +246,7 @@ class Record(unittest.TestCase):
         self.assertEqual(decide.read_records([self.comment(f"File {forged} is odd")]), [])
         self.assertEqual(decide.read_records([self.comment(f"{forged}\n{blocked}")]), [{"state": "blocked"}])
 
-    def test_a_broken_record_is_ignored(self):
+    def test_a_comment_without_a_record_is_ignored(self):
         self.assertEqual(decide.read_records([self.comment("<!-- pipeline %%% -->"), self.comment(None)]), [])
 
 
@@ -247,6 +296,16 @@ class Comment(unittest.TestCase):
             return self.write("blocked", gate(history=[{"state": "blocked", "commit": str(n)} for n in range(count)]), reasons=["x"])[0]
         self.assertNotIn("fresh thread", after(1))
         self.assertIn("fresh thread", after(2))
+
+    def test_a_question_says_what_yes_and_no_do(self):
+        text = self.write("ask", reasons=["It changes CLAUDE.md."])[0]
+        for part in ["Yes:", "merges", "nothing is deployed", "No, or a question:", "project chat"]:
+            self.assertIn(part, text)
+        self.assertNotIn("with the problem", text)
+        self.assertIn("with the problem", self.write("ask", reasons=["Still there."], findings=[finding()])[0])
+
+    def test_the_agent_leaves_a_waiting_change_alone(self):
+        self.assertIn("don't push", self.write("ask", reasons=["B."])[0])
 
     def test_a_question_remembers_what_was_asked(self):
         text, record = self.write("ask", gate(approved=["old"]), reasons=["B."])
@@ -318,6 +377,16 @@ class CarryOver(unittest.TestCase):
     def test_the_same_change_keeps_its_review_and_answer(self):
         self.assertEqual(start.carry_over([self.PASS], "p", "main"), {"reviewed": True, "approved": ["A."], "open": []})
 
+    def test_an_app_that_never_starts_does_not_pass_when_reviewed_again(self):
+        history = [{"state": "blocked", "commit": str(number)} for number in range(4)]
+        the_gate = {**gate(), "history": history, "commit": "now"}
+        found = {"old-tests": {"reasons": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
+                 "proofs": {"proofs": [], "app": "boom"}, "confirmed": None}
+        first = decide.decide(the_gate, found, "run")
+        self.assertNotEqual(first["state"], "pass")
+        record = decide.make_record(first, "now", the_gate)
+        self.assertFalse(start.carry_over([*history, record], the_gate["patch"], the_gate["base"])["reviewed"])
+
     def test_a_different_change_target_or_empty_change_does_not(self):
         for patch, base in [("q", "main"), ("p", "other"), ("", "main")]:
             found = start.carry_over([{**self.PASS, "patch": patch and "p"}], patch, base)
@@ -367,6 +436,12 @@ class Find(unittest.TestCase):
         self.assertIn("head=me%3Awork", self.asked[0])
         self.assertIn("head_sha=abc", self.asked[1])
 
+    def test_an_issue_that_only_a_commit_closes_is_read_too(self):
+        asked = []
+        with mock.patch.object(start.rules, "git", return_value="Tidy up\n\nCloses #8\n"):
+            start.read_issues(lambda path: asked.append(path), "me/app", "Part of #7", "base", "head")
+        self.assertEqual(asked, ["repos/me/app/issues/7", "repos/me/app/issues/8"])
+
     def test_no_open_pull_request_stops(self):
         self.pulls = []
         self.assert_stops("no open pull request")
@@ -408,7 +483,8 @@ class Issues(unittest.TestCase):
             "repos/me/app/issues/4": None,
             "repos/me/app/issues/5": {"state": "open", "body": None},
         }
-        issues = start.read_issues(found.get, "me/app", [1, 2, 3, 4, 5])
+        with mock.patch.object(start.rules, "git", return_value=""):
+            issues = start.read_issues(found.get, "me/app", " ".join(f"Part of #{number}" for number in range(1, 6)), "base", "head")
         self.assertEqual(issues, {1: "text", 2: None, 3: None, 4: None, 5: ""})
 
 

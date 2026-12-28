@@ -12,9 +12,10 @@
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
-    "/placeholder/DESIGN.md"
+    "/placeholder/DESIGN.md", "docs/design.md"
   ],
   "manifests": ["Cargo.toml", "package.json"],
+  "plans": ["/docs/superpowers/plans/"],
   "docs": ["*.md", "LICENSE*", ".gitignore"],
   "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
   "migrations": ["migrations/"],

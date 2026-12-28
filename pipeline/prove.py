@@ -114,6 +114,14 @@ def prove(finding, run_test, is_quoted):
     return {**result, "ask": result["outcome"] != "passes"}
 
 
+def edited_tests(edits, old_tests):
+    """One question about every test that a script saw change, because it can't tell a weaker one from a renamed one."""
+    if not edits and not old_tests:
+        return []
+    return [{"title": "A test checks less than before", "why": "\n".join(["A script noticed:", *edits, *old_tests]), "file": "", "line_text": "",
+             "rule": "", "test": {"kind": "none", "name": "", "code": ""}, "reviewer": "script"}]
+
+
 def main(repo, before, commit):
     config = json.loads((HERE / "config.json").read_text())
     gate = json.loads(Path("gate.json").read_text())
@@ -124,9 +132,10 @@ def main(repo, before, commit):
 
     findings = [{**finding, "reviewer": "earlier"} for finding in gate["open"]]
     for name in gate["verdict"]["reviewers"]:
-        file = Path(f"review-{name}.json")
-        if file.exists():
-            findings += [{**finding, "reviewer": name} for finding in json.loads(file.read_text())["findings"]]
+        findings += [{**finding, "reviewer": name} for finding in json.loads(Path(f"review-{name}.json").read_text())["findings"]]
+
+    old_tests = Path("old-tests.json")  # Missing if that job failed, and then nothing passes anyway.
+    findings += edited_tests(gate["verdict"]["tests"], json.loads(old_tests.read_text())["reasons"] if old_tests.exists() else [])
 
     def run_test(finding, old):
         if finding["test"]["kind"] == "rust":

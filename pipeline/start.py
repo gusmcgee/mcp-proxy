@@ -51,9 +51,11 @@ def check_tests(get, repository, commit):
         raise Stop("its tests haven't passed on the newest commit")
 
 
-def read_issues(get, repository, numbers):
+def read_issues(get, repository, body, base, head):
+    """The issues that the description names, and those that only a commit does, because merging closes them too."""
+    messages = rules.git(ROOT, "log", "--format=%B", f"{base}..{head}")
     issues = {}
-    for number in numbers:
+    for number in rules.mentions(f"{body or ''}\n{messages}"):
         issue = get(f"repos/{repository}/issues/{number}")
         is_open = issue and issue["state"] == "open" and "pull_request" not in issue
         issues[number] = (issue["body"] or "") if is_open else None
@@ -62,17 +64,25 @@ def read_issues(get, repository, numbers):
 
 def carry_over(history, patch, base):
     """What earlier decisions on this pull request still mean for this version."""
-    # A first step that broke left a record that knows nothing about the change.
+    # The record of a broken first step or of a conflict knows nothing about the change.
     history = [record for record in history if "open" in record]
     same = [record for record in history if patch and record["patch"] == patch and record["base"] == base]
     passed = [record for record in same if record["state"] == "pass"]
     still_open = history[-1]["open"] if history else []
     return {
-        # The same change on a newer main needs its tests again, but no new review and no new question.
+        # The same change on a newer main needs its tests again, but no new review, and no new question about what Gus approved.
         "reviewed": not still_open and any(record["state"] in ("pass", "ask") for record in same),
         "approved": passed[-1]["approved"] if passed else [],
         "open": still_open,
     }
+
+
+def find_patch(repo, history, target, base, head):
+    """What identifies this change. A version judged for `target` and then only brought up to date is still the same change."""
+    for record in reversed(history):
+        if "patch" in record and record["base"] == target and rules.only_updated(repo, record["commit"], head, base):
+            return record["patch"]
+    return rules.patch_id(repo, base, head)
 
 
 def main():
@@ -93,21 +103,21 @@ def main():
     rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{pull['base']['ref']}:refs/pipeline/base")
     base = rules.git(ROOT, "rev-parse", "refs/pipeline/base").strip()
     config = json.loads((ROOT / "pipeline/config.json").read_text())
-    issues = read_issues(github.get, repository, rules.mentions(pull["body"]))
+    issues = read_issues(github.get, repository, pull["body"], base, head)
     change = rules.load(ROOT, base, head, config, pull["body"], issues)
     verdict = rules.judge(change, config)
     history = read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
+    patch = find_patch(ROOT, history, pull["base"]["ref"], base, head)
     gate = {
-        "pull": number,
-        "branch": branch,
         "commit": head,
         "base": pull["base"]["ref"],
         "start": rules.merge_base(ROOT, base, head),
-        "patch": rules.patch_id(ROOT, base, head),
+        "patch": patch,
+        "description": pull["body"],
         "verdict": verdict,
         "history": history,
         "unbuilt": change.new_list,
-        **carry_over(history, rules.patch_id(ROOT, base, head), pull["base"]["ref"]),
+        **carry_over(history, patch, pull["base"]["ref"]),
     }
     if gate["reviewed"] or verdict["blocked"]:
         verdict["reviewers"] = []
