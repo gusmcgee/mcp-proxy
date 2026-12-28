@@ -91,25 +91,13 @@ def browser_test(config, finding):
     return BROWSER_OUTCOMES[done.returncode], done.stdout
 
 
-def quoted(finding, added, rule_text):
-    """Whether the finding quotes a line the change added and a rule that is written down."""
-    def even(text):
-        return " ".join(text.split())
-
-    # Reviewers read a diff, so they sometimes copy its mark along.
-    line, rule = even(finding["line_text"].strip().removeprefix("+")), even(finding["rule"])
-    lines = [even(each) for each in added.get(finding["file"], [])]
-    return bool(line) and line in lines and len(rule) >= 15 and rule in even(rule_text)
-
-
-def prove(finding, run_test, is_quoted):
+def prove(finding, run_test):
     """`run_test(finding, before)` returns (outcome, output). `ask` says whether a second reviewer has to look."""
-    result = {"outcome": None, "how": None, "output": "", "before": None}
-    if finding["test"]["kind"] == "none":
-        return {**result, "how": "quote" if is_quoted(finding) else None, "ask": True}
-    result["outcome"], result["output"] = run_test(finding, False)
+    result = {"outcome": None, "output": "", "before": None}
+    if finding["test"]["kind"] != "none":
+        result["outcome"], result["output"] = run_test(finding, False)
     if result["outcome"] == "fails":
-        result |= {"how": "test", "before": run_test(finding, True)[0]}
+        result["before"] = run_test(finding, True)[0]
     # Only a test that ran and passed settles a finding. A mistake in a test says nothing about the problem.
     return {**result, "ask": result["outcome"] != "passes"}
 
@@ -125,10 +113,6 @@ def edited_tests(edits, old_tests):
 def main(repo, before, commit):
     config = json.loads((HERE / "config.json").read_text())
     gate = json.loads(Path("gate.json").read_text())
-    start = gate["start"]
-    added = {f.path: f.added for f in rules.load(repo, start, commit, config, "", {}).files}
-    # The rules as they stand on main. A change can't write the rule it is judged by.
-    rule_text = "\n".join(Path(HERE.parent, path).read_text() for path in [*config["design"], "CLAUDE.md"])
 
     findings = [{**finding, "reviewer": "earlier"} for finding in gate["open"]]
     for name in gate["verdict"]["reviewers"]:
@@ -149,7 +133,7 @@ def main(repo, before, commit):
     try:
         with running_app.running(repo, config) if needs_app else nullcontext():
             for finding in findings:
-                proof = {"finding": finding, **prove(finding, run_test, lambda each: quoted(each, added, rule_text))}
+                proof = {"finding": finding, **prove(finding, run_test)}
                 proof["output"] = proof["output"][-3000:]
                 # It's fixed, but nothing would notice if it came back.
                 proof["missing"] = finding["reviewer"] == "earlier" and proof["outcome"] == "passes" \

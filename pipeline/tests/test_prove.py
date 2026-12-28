@@ -73,59 +73,33 @@ class RustProof(unittest.TestCase):
         self.assertEqual([file.name for file in (self.repo / "app/tests").iterdir()], ["mine.rs"])
 
 
-class QuoteProof(unittest.TestCase):
-    RULES = "1. The page has one button.\n2. The key never appears\n   in the log."
-    ADDED = {"app/src/lib.rs": ['    eprintln!("{key}");']}
-
-    def quoted(self, line='eprintln!("{key}");', rule="The key never appears in the log.", file="app/src/lib.rs"):
-        return prove.quoted(finding("none", line_text=line, rule=rule, file=file), self.ADDED, self.RULES)
-
-    def test_a_real_line_and_a_real_rule_count(self):
-        self.assertTrue(self.quoted())
-
-    def test_a_line_copied_with_the_mark_of_the_diff_counts(self):
-        self.assertTrue(self.quoted(line='+    eprintln!("{key}");'))
-
-    def test_anything_else_does_not(self):
-        for change in [{"line": "other();"}, {"line": ""}, {"rule": "Buttons are blue and round."}, {"rule": ""}, {"rule": "The key"},
-                       {"file": "app/src/other.rs"}]:
-            with self.subTest(change):
-                self.assertFalse(self.quoted(**change))
-
-
 class Prove(unittest.TestCase):
     """Which way of proving is used, with the runs themselves replaced."""
 
-    def prove(self, item, outcomes=(), quote=False):
+    def prove(self, item, outcomes=()):
         outcomes = iter(outcomes)
-        return prove.prove(item, lambda *_: (next(outcomes), "output"), lambda *_: quote)
+        return prove.prove(item, lambda *_: (next(outcomes), "output"))
 
     def test_a_failing_test_proves_and_says_how_it_was_before(self):
         proof = self.prove(finding(), ["fails", "passes"])
-        self.assertEqual(proof, {"outcome": "fails", "how": "test", "output": "output", "before": "passes", "ask": True})
+        self.assertEqual(proof, {"outcome": "fails", "output": "output", "before": "passes", "ask": True})
 
     def test_only_a_passing_test_settles_a_finding(self):
         self.assertFalse(self.prove(finding(), ["passes"])["ask"])
 
     def test_a_finding_whose_test_never_ran_goes_to_the_second_reviewer(self):
         proof = self.prove(finding(), ["broken"])
-        self.assertEqual(proof, {"outcome": "broken", "how": None, "output": "output", "before": None, "ask": True})
+        self.assertEqual(proof, {"outcome": "broken", "output": "output", "before": None, "ask": True})
 
-    def test_a_quote_counts_only_without_a_test(self):
-        self.assertEqual(self.prove(finding("none"), quote=True)["how"], "quote")
-        self.assertFalse(self.prove(finding("rust"), ["passes"], quote=True)["ask"])
-
-    def test_a_wrong_quote_goes_to_the_second_reviewer_and_is_not_called_a_proof(self):
-        proof = self.prove(finding("none"), quote=False)
-        self.assertEqual((proof["how"], proof["ask"]), (None, True))
+    def test_a_finding_without_a_test_goes_to_the_second_reviewer(self):
+        self.assertEqual(self.prove(finding("none")), {"outcome": None, "output": "", "before": None, "ask": True})
 
     def test_an_earlier_finding_is_settled_only_by_its_test_passing(self):
         earlier = {"reviewer": "earlier"}
         self.assertFalse(self.prove(finding(**earlier), ["passes"])["ask"])
         for outcome in ("fails", "broken"):
             self.assertTrue(self.prove(finding(**earlier), [outcome, "passes"])["ask"], outcome)
-        for quote in (True, False):
-            self.assertTrue(self.prove(finding("none", **earlier), quote=quote)["ask"])
+        self.assertTrue(self.prove(finding("none", **earlier))["ask"])
 
 
 class EditedTests(unittest.TestCase):
@@ -133,8 +107,7 @@ class EditedTests(unittest.TestCase):
         [found] = prove.edited_tests(["It removes a test: `a`"], ["Tests from before this change fail on it: b"])
         self.assertIn("removes a test", found["why"])
         self.assertIn("fail on it: b", found["why"])
-        proof = prove.prove(found, self.fail, lambda each: prove.quoted(each, {}, "rules"))
-        self.assertEqual((found["reviewer"], proof["ask"], proof["how"]), ("script", True, None))
+        self.assertEqual((found["reviewer"], prove.prove(found, self.fail)["ask"]), ("script", True))
 
     def test_no_edited_test_is_no_question(self):
         self.assertEqual(prove.edited_tests([], []), [])
