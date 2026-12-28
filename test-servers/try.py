@@ -8,6 +8,7 @@ Usage: try.py start    Start everything from nothing.
 """
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -18,8 +19,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 START = "python3 test-servers/try.py start"
 FOLDER = Path(tempfile.gettempdir()) / "mcp-proxy-try"
-PARTS = ("postgres", "backend", "test-server")
+PARTS = ("postgres", "backend", "dashboard", "test-server", "open-server")
 APP_PORT = 8811
+DASHBOARD_PORT = 8810
 ADDRESS = f"http://localhost:{APP_PORT}"
 # These open nothing but the test server. They stay the same, so an app that was added once still works after another start.
 APP_KEY = "made-up-key-app"
@@ -27,6 +29,9 @@ KEYS = {account: f"made-up-key-{account}" for account in ("work", "home")}
 SETTINGS = {
     "APP_PORT": str(APP_PORT),
     "PUBLIC_ADDRESS": ADDRESS,
+    # Nothing stands in front of it here, so the port that it's published on is the one that browsers use.
+    "DASHBOARD_PORT": str(DASHBOARD_PORT),
+    "DASHBOARD_HOST_PORT": str(DASHBOARD_PORT),
     "KEY_FILE": str(FOLDER / "key"),
     # Compose wants one for every command, but only `start` uses it.
     "DATABASE_PASSWORD": secrets.token_hex(16),
@@ -69,7 +74,8 @@ def delete():
 
 def start():
     # First, so that a build that fails leaves what runs alone.
-    built = build("backend", "backend") and build("seed", "backend", "--target", "seed") and build("test-server", "test-servers")
+    built = build("backend", "backend") and build("seed", "backend", "--target", "seed")
+    built = built and build("dashboard", "dashboard") and build("test-server", "test-servers")
     if not built or not delete():
         return 1
     # Nobody else can open the folder. The backend's own user number has to be able to read the file.
@@ -83,8 +89,15 @@ def start():
         return check()
     if compose("run", "--rm", "--no-TTY", "--no-deps", "seed", input=json.dumps(setup)).returncode:
         return 1
+    log = compose("logs", "--no-log-prefix", "backend", stdout=subprocess.PIPE).stdout
+    code = re.findall(r"The one-time code for the dashboard is (\w+)", log)[-1]
     print(f"""
-Everything is running. This adds it to Claude Code:
+Everything is running. The dashboard: http://localhost:{DASHBOARD_PORT}
+
+To set its password, use this one-time code: {code}
+A test server to add there: http://open-server:8000/mcp
+
+There's also a profile with two made-up accounts. This adds it to Claude Code:
 
   claude mcp add --transport http mcp-proxy-try {ADDRESS}/p/try/mcp --header "Authorization: Bearer {APP_KEY}"
 
