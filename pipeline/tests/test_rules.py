@@ -12,12 +12,18 @@ import rules
 import start
 from rules import Change, File
 
-CONFIG = json.loads((ROOT / "config.json").read_text())
-APP = "placeholder/src/lib.rs"
-EXAMPLES = "placeholder/tests/examples.rs"
-TESTS = "placeholder/tests/random.rs"
-LIST = "placeholder/not-built-yet.txt"
-CHECKS = [{"name": "tests", "run": ["x", "placeholder"]}]
+REAL = json.loads((ROOT / "config.json").read_text())
+# The real lists, with an app that doesn't exist. So these tests stay as they are when the real one changes.
+CONFIG = {
+    **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": {"folder": "app", "secret": "KEY"},
+    "design": ["app/DESIGN.md"], "examples": ["app/tests/examples.rs"], "not_built_yet": "app/not-built-yet.txt",
+    "protected": [*REAL["protected"], "/app/DESIGN.md"],
+}
+APP = "app/src/lib.rs"
+EXAMPLES = "app/tests/examples.rs"
+TESTS = "app/tests/random.rs"
+LIST = "app/not-built-yet.txt"
+CHECKS = [{"name": "tests", "run": ["x", "app"]}]
 
 
 def change(*files, **more):
@@ -68,7 +74,7 @@ class Size(Case):
         self.assert_blocked(verdict, "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
-        verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("placeholder/Cargo.lock", added=["x"] * 900))
+        verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("app/Cargo.lock", added=["x"] * 900))
         self.assertEqual(verdict["blocked"], [])
 
 
@@ -139,7 +145,7 @@ class Coverage(Case):
             self.assertEqual(verdict["blocked"], [])
 
     def test_a_folder_whose_name_only_starts_the_same_is_not_covered(self):
-        self.assert_blocked(self.judge(File("placeholder2/a.rs", added=["x"])), "No check covers")
+        self.assert_blocked(self.judge(File("app2/a.rs", added=["x"])), "No check covers")
 
     def test_what_needs_no_test_is_left_alone(self):
         for file in (File("notes.md", added=["x"]), File("compose.yaml", added=["x"]), File("server/a.rs", removed=["x"], status="D"),
@@ -161,7 +167,7 @@ class Examples(Case):
         self.assert_blocked(verdict, "approved examples and app code")
 
     def test_moving_the_examples_away_counts_as_changing_them(self):
-        verdict = self.judge(File(APP, added=["x"]), File("placeholder/tests/other.rs", old_path=EXAMPLES, status="R"))
+        verdict = self.judge(File(APP, added=["x"]), File("app/tests/other.rs", old_path=EXAMPLES, status="R"))
         self.assert_blocked(verdict, "approved examples and app code")
 
     def test_an_existing_test_may_not_go_back_on_the_list(self):
@@ -176,7 +182,7 @@ class Examples(Case):
     def test_a_new_example_may_be_listed(self):
         verdict = self.judge(
             File(EXAMPLES, before="fn one_word() {}", after="fn one_word() {}\nfn long_text() {}"),
-            File("placeholder/Cargo.toml", added=["x"]),
+            File("app/Cargo.toml", added=["x"]),
             File(LIST, added=["examples::long_text"]),
             new_list=["examples::empty_box", "examples::long_text"],
         )
@@ -186,16 +192,16 @@ class Examples(Case):
 class Protected(Case):
     def test_the_pipeline_and_the_design_ask(self):
         for path in [".github/workflows/ci.yml", "pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
-                     "placeholder/DESIGN.md", "placeholder/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
-                     ".gitattributes", "placeholder/.claude/settings.json"]:
+                     "app/DESIGN.md", "app/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
+                     ".gitattributes", "app/.claude/settings.json"]:
             with self.subTest(path):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 
     def test_moving_a_protected_file_away_asks(self):
-        self.assert_asks(self.judge(File("placeholder/old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
+        self.assert_asks(self.judge(File("app/old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
 
     def test_a_folder_of_the_app_with_the_same_name_is_free(self):
-        self.assert_clean(self.judge(File("placeholder/pipeline/mod.rs", added=["x"])))
+        self.assert_clean(self.judge(File("app/pipeline/mod.rs", added=["x"])))
 
     def test_adding_a_check_is_free(self):
         verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[{"name": "more", "run": ["y"]}, *CHECKS])
@@ -207,7 +213,7 @@ class Protected(Case):
                 self.assert_asks(self.judge(File(CONFIG["checks"], added=["x"]), new_checks=new), "existing check")
 
     def test_a_link_to_another_file_is_blocked(self):
-        self.assert_blocked(self.judge(File("placeholder/notes", added=["/etc"], link=True)), "is a link")
+        self.assert_blocked(self.judge(File("app/notes", added=["/etc"], link=True)), "is a link")
 
 
 class Tests(Case):
@@ -221,7 +227,7 @@ class Tests(Case):
         self.assert_asks(verdict, "deletes the test file")
 
     def test_moving_it_is_fine(self):
-        self.assert_clean(self.judge(File("placeholder/tests/any.rs", old_path=TESTS, status="R", before=self.TEST, after=self.TEST)))
+        self.assert_clean(self.judge(File("app/tests/any.rs", old_path=TESTS, status="R", before=self.TEST, after=self.TEST)))
 
     def test_loosening_a_test_asks(self):
         verdict = self.judge(File(TESTS, before=self.TEST, after=self.TEST.replace("3", "4")))
@@ -237,7 +243,7 @@ class Tests(Case):
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
-        verdict = self.judge(File("placeholder/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
+        verdict = self.judge(File("app/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
         self.assert_asks(verdict, "changes what a test checks")
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
@@ -279,7 +285,7 @@ class StoredData(Case):
 class Listed(unittest.TestCase):
     def test_every_path_in_the_config_is_there(self):
         # A list that names a file which has moved protects or tests nothing, and nobody would see it.
-        config = CONFIG
+        config = REAL
         paths = [config["script_tests"], config["app"]["folder"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
@@ -299,9 +305,9 @@ class Reviewers(Case):
         self.assertEqual(self.reviewers(File("README.md", added=["hello"])), ["code"])
 
     def test_security_runs_for_all_app_code_and_risky_files(self):
-        for file in [File(APP, added=["&accounts[0]"]), File(APP, removed=["x"], status="D"), File("placeholder/src/page.svelte", added=["x"]),
+        for file in [File(APP, added=["&accounts[0]"]), File(APP, removed=["x"], status="D"), File("app/src/page.svelte", added=["x"]),
                      File("notes.md", old_path=APP, status="R"),
-                     File("placeholder/Cargo.toml", added=["x"]), File("a/Cargo.lock", added=["x"]), File("placeholder/Dockerfile")]:
+                     File("app/Cargo.toml", added=["x"]), File("a/Cargo.lock", added=["x"]), File("app/Dockerfile")]:
             with self.subTest(file):
                 self.assertEqual(self.reviewers(file), ["code", "security"])
 
@@ -311,7 +317,7 @@ class Reviewers(Case):
                 self.assertEqual(self.reviewers(file), ["code"])
 
     def test_validator_runs_for_screens_and_newly_built_examples(self):
-        self.assertIn("validator", self.reviewers(File("placeholder/src/page.html", added=["<p>"])))
+        self.assertIn("validator", self.reviewers(File("app/src/page.html", added=["<p>"])))
         self.assertIn("validator", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
         self.assertNotIn("validator", self.reviewers(File(APP, added=["x"])))
 
@@ -362,11 +368,11 @@ class Load(unittest.TestCase):
         self.assertEqual(loaded.new_checks, CHECKS)
 
     def test_reads_moves_links_and_odd_names(self):
-        self.git("mv", APP, "placeholder/src/moved.rs")
+        self.git("mv", APP, "app/src/moved.rs")
         (self.repo / "link").symlink_to("/etc/hosts")
         self.write('odd "näme"\t.txt', "x\n")
         files = {file.path: file for file in self.load().files}
-        self.assertEqual(files["placeholder/src/moved.rs"].old_path, APP)
+        self.assertEqual(files["app/src/moved.rs"].old_path, APP)
         self.assertTrue(files["link"].link)
         self.assertEqual(files['odd "näme"\t.txt'].added, ["x"])
 
