@@ -476,7 +476,7 @@ impl Connected<IncomingStream<'_, Tls>> for Connection {
 
 #[tokio::test]
 async fn logins_share_no_connection_and_no_session() {
-    let made = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+    let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
     let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
     let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()
@@ -489,7 +489,7 @@ async fn logins_share_no_connection_and_no_session() {
         acceptor: Arc::new(config).into(),
     };
     let url = format!(
-        "https://localhost:{}/mcp",
+        "https://127.0.0.1:{}/mcp",
         server.local_addr().unwrap().port()
     );
     let seen: Arc<Mutex<HashSet<(Connection, String)>>> = Arc::default();
