@@ -24,6 +24,8 @@
   --font-sans: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
   --font-display: "Chakra Petch", var(--font-sans);
   --font-mono: "JetBrains Mono", Menlo, Consolas, monospace;
+  /* The // in an address stays two signs. */
+  --font-mono--font-feature-settings: "calt" 0;
 }
 
 @layer base {
@@ -43,5 +45,15 @@
 
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+/* A surface with two corners cut off, in browsers that can. Elsewhere its corners are square. */
+@utility panel {
+  @apply border border-border bg-card;
+
+  @supports (corner-shape: bevel) {
+    border-radius: 0 14px;
+    corner-shape: bevel;
   }
 }

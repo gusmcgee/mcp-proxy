@@ -1,11 +1,20 @@
+import { useQuery } from "@tanstack/react-query";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import { Activity, useState } from "react";
+import { Problem } from "../components/problem";
+import { Button } from "../components/ui/button";
+import { SignIn, SignOut, stateQuery } from "../sign-in";
 
 export const Route = createRootRoute({ component: Layout, notFoundComponent: NotFound });
 
 function Layout() {
+  const { data: state, failureReason, refetch } = useQuery(stateQuery);
+  const signedIn = state === "signed_in";
+  const [opened, setOpened] = useState(false);
+  if (signedIn && !opened) setOpened(true);
   return (
     <>
-      <header className="flex items-center border-b border-border bg-card px-5 py-2.5">
+      <header className="flex items-center justify-between gap-3 border-b border-border bg-card px-5 py-2.5">
         <h1 className="text-lg leading-7">
           <Link to="/" className="inline-flex items-center gap-2">
             <svg viewBox="0 0 26 26" className="size-6" aria-hidden="true">
@@ -15,9 +24,22 @@ function Layout() {
             mcp-proxy
           </Link>
         </h1>
+        {signedIn && <SignOut />}
       </header>
       <main className="p-5">
-        <Outlet />
+        {!state && failureReason && (
+          <div className="grid justify-items-start gap-3">
+            <Problem error={failureReason} />
+            <Button onClick={() => void refetch()}>Try again</Button>
+          </div>
+        )}
+        {state && !signedIn && <SignIn firstVisit={state === "first_visit"} />}
+        {/* When a session ends, the page stays as it is behind the sign-in, with what was typed in its forms. */}
+        {opened && (
+          <Activity mode={signedIn ? "visible" : "hidden"}>
+            <Outlet />
+          </Activity>
+        )}
       </main>
     </>
   );
