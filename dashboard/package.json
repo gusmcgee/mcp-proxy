@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "npm ci --no-fund --no-audit && tsr generate && git diff --exit-code src/routeTree.gen.ts && tsc && oxlint --deny-warnings && vite build && ([ -n \"$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\" ] || playwright install --only-shell chromium) && playwright test"
+    "check": "npm ci --no-fund --no-audit && ./types.sh --check && tsr generate && git diff --exit-code src/routeTree.gen.ts && tsc && oxlint --deny-warnings && vite build && ([ -n \"$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\" ] || playwright install --only-shell chromium) && playwright test"
   },
   "dependencies": {
     "@fontsource/barlow-semi-condensed": "6.0.1",
@@ -22,6 +22,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
+    "openapi-typescript": "7.13.0",
     "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "tailwindcss": "4.3.5",
