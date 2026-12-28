@@ -15,7 +15,7 @@ from pathlib import Path
 import github
 import review
 from decide import plain
-from issues import finished, is_ours
+from issues import finished, is_ours, read_issues
 
 LIST = {"type": "array", "items": review.TEXT}
 SCHEMA = {
@@ -33,7 +33,7 @@ SCHEMA = {
 
 def reported(issues):
     """Titles of open issues, but none that a stranger wrote, because a title could give orders."""
-    return [issue["title"] for issue in issues if "pull_request" not in issue and is_ours(issue)]
+    return [issue["title"] for issue in issues if issue["state"] == "open" and is_ours(issue)]
 
 
 def write_prompt(design, house_rules, known):
@@ -43,7 +43,7 @@ def write_prompt(design, house_rules, known):
 
 def write_issue(finding, run):
     places = "\n".join(f"- {plain(place)}" for place in finding["places"])
-    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a step]({run}). It waits to be sorted: give it a milestone and remove the label, or close it."
+    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a step]({run}). It waits to be sorted. The rules for that are in CLAUDE.md."
     return {"title": plain(finding["title"])[:200], "body": body, "labels": ["triage"]}
 
 
@@ -51,13 +51,13 @@ def ask(repository, repo):
     config = json.loads((review.HERE / "config.json").read_text())
     design = "\n\n".join(Path(repo, path).read_text() for path in config["design"])
     # Taken now, because a step that ends while Claude reads isn't in what it reads. Another branch is only a trial.
-    steps = finished(github.pages(f"repos/{repository}/milestones?state=open")) if os.environ["REF"] == "main" else []
+    issues = read_issues(repository)
+    steps = finished(github.pages(f"repos/{repository}/milestones?state=open"), issues) if os.environ["REF"] == "main" else []
     if os.environ["REF"] == "main" and not steps:
         print("No step waits for its review.")
         Path("step.json").write_text(json.dumps({"findings": [], "steps": []}))
         return
-    known = reported(github.pages(f"repos/{repository}/issues?state=open"))
-    prompt = write_prompt(design, Path(repo, "CLAUDE.md").read_text(), known)
+    prompt = write_prompt(design, Path(repo, "CLAUDE.md").read_text(), reported(issues))
     whole, security = ((review.HERE / f"reviewers/{name}.md").read_text() for name in ("step", "security"))
     findings = []
     for instructions in (whole, f"{whole}\n\nAnother reviewer looks for all of that. You look only for this:\n\n{security}"):

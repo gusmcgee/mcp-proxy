@@ -233,8 +233,7 @@ class Main(unittest.TestCase):
                 return [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}, *comments]
             if "/pulls" in path:
                 return [pull(number) for number in (1, 2) if number in pulls or "state=all" in path]
-            step = {"number": 1, "closed_issues": 1}
-            return [{"number": number, "labels": [], "milestone": step,
+            return [{"number": number, "state": "open", "labels": [], "milestone": {"number": 1},
                      "updated_at": updated(number)} for number in found] if "/issues?" in path else []
         with mock.patch.multiple(waiting.github, get=get, pages=pages, call=mock.DEFAULT, comment=mock.DEFAULT) as github, \
                 mock.patch.dict("os.environ", REPOSITORY="me/app", GITHUB_RUN_ID=own), contextlib.redirect_stdout(io.StringIO()):
