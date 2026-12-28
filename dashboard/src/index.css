@@ -1,0 +1,47 @@
+@import "@fontsource/barlow-semi-condensed/400.css";
+@import "@fontsource/barlow-semi-condensed/500.css";
+@import "@fontsource/barlow-semi-condensed/600.css";
+@import "@fontsource/chakra-petch/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/600.css";
+@import "tailwindcss";
+
+/* The look of docs/mockup/. Colors have the names that shadcn/ui's components use, and `live` and `problem` are ours. */
+@theme {
+  --color-*: initial;
+  --color-background: light-dark(#dfe5e8, #080b0d);
+  --color-foreground: light-dark(#0d161b, #e9f2f4);
+  --color-card: light-dark(#f8fafb, #10161a);
+  --color-muted: light-dark(#e9eef0, #172026);
+  --color-muted-foreground: light-dark(#46565f, #9db0ba);
+  --color-border: light-dark(#b9c5cb, #27333b);
+  --color-primary: light-dark(#0d161b, #e9f2f4);
+  --color-primary-foreground: light-dark(#f8fafb, #10161a);
+  --color-ring: var(--color-live);
+  --color-live: light-dark(#00745d, #5ff0d0);
+  --color-problem: light-dark(#805600, #ffb03a);
+
+  --font-sans: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
+  --font-display: "Chakra Petch", var(--font-sans);
+  --font-mono: "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    @apply bg-background text-sm text-foreground;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-semibold;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}

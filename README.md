@@ -27,6 +27,7 @@ docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-test-serv
 | Read | For |
 |---|---|
 | [docs/design.md](docs/design.md) | What the app does, why, how it's tested, and the order it's built in |
+| `docs/mockup/` | Pictures of the look that the dashboard starts from |
 | [CLAUDE.md](CLAUDE.md) | The rules for whoever writes the code, person or agent |
 | [Issues](https://github.com/gusmcgee/mcp-proxy/issues) | What is being worked on and what comes next |
 | `docs/superpowers/plans/` | How one step was planned. A plan isn't updated afterwards |

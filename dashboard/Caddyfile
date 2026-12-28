@@ -1,0 +1,43 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	storage_clean_interval off
+	# An approval link has a secret in its address, and browsers repeat the address in headers.
+	log {
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+# Only a port. With a host in it, every other name would get an empty page.
+{$LISTEN::8080} {
+	handle /api/* {
+		reverse_proxy {$BACKEND:backend:8001}
+	}
+
+	handle {
+		root /srv
+		encode
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+		}
+
+		# The name of a built file changes with its content. The page itself has to be asked for again, or it would name
+		# files that an update has removed.
+		handle /assets/* {
+			@exists file
+			header @exists Cache-Control "max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
