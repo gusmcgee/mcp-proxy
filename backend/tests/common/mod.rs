@@ -14,14 +14,16 @@
 //!
 //! As long as there's no password, it logs "The one-time code for the dashboard is CODE" at each start.
 //! The image from `dashboard/` reads LISTEN and BACKEND, the address of LISTEN_DASHBOARD.
-#![allow(dead_code)] // Each test file uses a part of this.
+#![allow(dead_code, unused_imports)] // Each test file uses a part of this.
 
 mod api;
 mod app;
 mod browser;
+mod session;
 
 pub use app::*;
 pub use browser::*;
+pub use session::*;
 
 use reqwest::StatusCode;
 use serde::Deserialize;
