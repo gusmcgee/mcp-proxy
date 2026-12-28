@@ -4,7 +4,7 @@
 
 **Goal:** Claude Code can use two accounts on one server through the proxy, and every call goes through the login it names.
 
-**Architecture:** One Rust crate, `backend`, with a library and two programs: `backend`, the proxy, and `seed`, which fills an empty database for tests and is never part of the app. Each request is checked against its profile's key, looks up its login in Postgres, and opens its own connection to that login's server. Nothing about a login is kept in memory between requests, so there is nothing to mix up.
+**Architecture:** One Rust crate, `backend`, with a library and two programs: `backend`, the proxy, and `seed`, which fills an empty database for tests and is never part of the app. Each request is checked against its profile's key, looks up which login its tool belongs to in Postgres, and opens its own connection to that login's server. Nothing about a login is kept in memory between requests, so there is nothing to mix up.
 
 **Tech Stack:** Rust 1.100.1, axum 0.8, rmcp 3.17.0, sqlx 0.9 with Postgres 18, chacha20poly1305, Docker Compose, Python for the scripts.
 
@@ -14,9 +14,10 @@
 
 - The seven tests in `backend/tests/examples.rs` say when this works. Don't edit that file. What they expect from the programs is at the top of `backend/tests/common/mod.rs`.
 - `rmcp = "=3.17.0"`. Nothing is written for a particular service.
-- No dashboard, app sign-in, tool switches, activity log, saved tool lists, prompts, progress messages, cancellations or time limits for calls. They come in later steps.
+- No dashboard, app sign-in, tool switches, activity log, prompts, progress messages, cancellations or time limits for calls. They come in later steps. The names of the tools are stored, because calls are routed by them, but `tools/list` always asks the servers.
 - `localhost` server addresses still work in this step, because the tests need them. Refusing them comes with adding a server by URL, in step 2.
-- Labels: lowercase letters and digits, joined by single `_` or `-`, at most 16 characters. So a label never ends in `_`. Otherwise `a_` with the tool `x` and `a` with the tool `_x` would both be `a___x`.
+- Labels: lowercase letters, digits, `_` and `-`, at most 16 characters, and never `__`.
+- Calls are routed by the stored names, compared whole. Nothing splits a name. `a_` with the tool `x` and `a` with the tool `_x` are both `a___x`, so a name that two logins of a profile share is left out of the list, and a call to it is refused.
 - A key never appears in a log, an error, an answer or a `Debug` print, and is encrypted before it reaches Postgres. App keys are stored only as SHA-256 hashes.
 - `src/lib.rs`, `src/main.rs` and `src/bin/seed.rs` start with this line. In `Cargo.toml` it would apply to the tests too.
 
@@ -30,7 +31,7 @@
 
 1. **One server is down.** Its tools are missing from the list, the other login's are there, and a call to it says which login can't be reached. Task 2.
 2. **Postgres restarts while the backend keeps running.** Meanwhile an app gets 503, not 401, because an app takes 401 as "sign in again". Afterwards calls work without a restart. Task 2.
-3. **A tool whose own name has `__` in it or starts with `_`.** It's routed to the right login with its name unchanged. Task 2.
+3. **A tool whose own name has `__` in it or starts with `_`.** It's routed to the right login with its name unchanged, or refused if two logins share the full name. Task 1.
 4. **A large message,** such as one with an attachment. rmcp refuses anything over 4 MB unless told otherwise. Task 2.
 5. **Someone tries the app out on the machine that already runs it.** Trying it, and above all stopping it, never touches the real database. Task 3.
 
@@ -64,14 +65,15 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
 
   // store.rs
   #[derive(Clone)] pub struct Store { /* pool, cipher */ }
-  pub struct Login { pub id: i64, pub label: String, pub url: String, pub key: SecretString }
+  pub struct Login { pub id: i64, pub label: String, pub url: String, pub key: SecretString, pub tools_read: bool }
   impl Store {
       pub async fn open(settings: &Settings) -> anyhow::Result<Self>;   // connects and runs the migrations
       pub async fn add_login(&self, label: &str, url: &str, key: &SecretString) -> anyhow::Result<i64>;
       pub async fn add_profile(&self, id: &str, labels: &[String], app_key: &SecretString) -> anyhow::Result<()>;
       pub async fn opens(&self, profile: &str, app_key: &str) -> anyhow::Result<bool>;
       pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>>;   // by label
-      pub async fn login(&self, profile: &str, label: &str) -> anyhow::Result<Option<Login>>;
+      pub async fn save_tools(&self, login: i64, names: &[String]) -> anyhow::Result<()>;   // replaces the login's old ones
+      pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Option<(Login, String)>>;   // the login, and the tool's own name
   }
   ```
 
@@ -81,23 +83,32 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
 
 - [ ] **Step 2: Write the failing tests** in `backend/tests/store.rs`, each with its own `empty_database()`:
 
-  - `a_login_comes_back_with_its_key`: add `work` and `home` with different keys to one profile, and `other` only to a second one. `logins("a")` returns `home` and `work` with their own keys, `login("a", "work")` returns its key, and `login("a", "other")` and `login("missing", "work")` return `None`.
-  - `a_key_moved_to_another_login_is_refused`: with plain SQL, copy `key_encrypted` from `work` to `home`. `login("a", "home")` is an error, and `format!("{error:?}")` doesn't contain either key.
+  - `a_login_comes_back_with_its_key`: add `work` and `home` with different keys to one profile, and `other` only to a second one. `logins("a")` returns `home` and `work` with their own keys and `tools_read` false. After `save_tools` for `work` it's true for `work` only.
+  - `a_tool_is_only_found_in_its_own_profile`: three logins with random valid labels, two in profile `a` and one in `b`, each with random tool names made of `a`, `_`, `__`, `-` and `.`. For each tool, `find` in its own profile returns its login, that login's key and the tool's own name, and in the other profile and in an unknown one `None`. Use labels and tools for which no two full names are the same.
+  - `a_name_that_two_logins_share_is_not_found`: `a_` with the tool `x` and `a` with the tool `_x`. `find` returns `None` for `a___x` in a profile with both, and the right one in a profile with only one of them.
+  - `saving_tools_replaces_the_old_ones`: after `["x", "y"]` and then `["y", "z"]`, `find` knows `y` and `z` but not `x`.
+  - `a_key_moved_to_another_login_is_refused`: with plain SQL, copy `key_encrypted` from `work` to `home`. `logins("a")` is an error, and `format!("{error:?}")` doesn't contain either key.
   - `only_a_profiles_own_key_opens_it`: `opens` is true for each profile's own key, and false for the other profile's key, for `""` and for an unknown profile.
-  - `bad_labels_are_refused`: `add_login` is an error for `""`, `"Work"`, `"a_"`, `"_a"`, `"a__b"`, `"a b"`, `"é"` and 17 letters, and fine for `"a"`, `"a_b-c1"` and 16 letters. Adding `work` twice is an error.
+  - `bad_labels_are_refused`: `add_login` is an error for `""`, `"Work"`, `"a__b"`, `"a b"`, `"é"` and 17 letters, and fine for `"a"`, `"_a_"`, `"a_b-c1"` and 16 letters. Adding `work` twice is an error.
   - `a_profile_with_an_unknown_login_is_refused`: `add_profile("a", &["nobody"], …)` is an error, and `opens("a", …)` is false afterwards.
   - `a_wrong_key_file_is_explained`: running `seed` with a 31-byte KEY_FILE ends with an error that contains `KEY_FILE` and `32 bytes`. Without the file, the error names its path.
 
 - [ ] **Step 3: See them fail.** Run `cargo test --test store` in `backend`. Expected: it doesn't compile, because `backend::store` doesn't exist.
 
-- [ ] **Step 4: Write the migration.** Four tables:
+- [ ] **Step 4: Write the migration.** Five tables:
 
   ```sql
   create table logins (
     id bigint generated always as identity primary key,
-    label text not null unique check (label ~ '^[a-z0-9]+([_-][a-z0-9]+)*$' and length(label) <= 16),
+    label text not null unique check (label ~ '^[a-z0-9_-]{1,16}$' and position('__' in label) = 0),
     url text not null,
-    key_encrypted bytea not null
+    key_encrypted bytea not null,
+    tools_read boolean not null default false
+  );
+  create table tools (
+    login_id bigint not null references logins on delete cascade,
+    name text not null,
+    primary key (login_id, name)
   );
   create table profiles (id text primary key);
   create table profile_logins (
@@ -111,9 +122,13 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
   );
   ```
 
-- [ ] **Step 5: Write `Settings`, `Store` and `seed`.** `key_encrypted` is a random 24-byte nonce followed by the XChaCha20-Poly1305 ciphertext, with the login's `id` as big-endian bytes for associated data. That is what makes a moved key fail. `add_login` needs the `id` for that, so it inserts the row with an empty `key_encrypted` and fills it in within the same transaction. `add_profile` is one transaction. `seed` reads the JSON that `tests/common/mod.rs` describes and adds the logins, then the profiles.
+- [ ] **Step 5: Write `Settings`, `Store` and `seed`.** `key_encrypted` is a random 24-byte nonce followed by the XChaCha20-Poly1305 ciphertext, with the login's `id` as big-endian bytes for associated data. That is what makes a moved key fail. `add_login` needs the `id` for that, so it inserts the row with an empty `key_encrypted` and fills it in within the same transaction. `add_profile` is one transaction.
 
-- [ ] **Step 6: See them pass.** Run `cargo test --test store`. Expected: 6 passed. Then `python3 pipeline/check_all.py`: all seven examples still count as not built.
+  `find` joins `tools`, `logins` and `profile_logins`, compares `label || '__' || name` with the whole name it got, and returns `None` unless exactly one row matches. `save_tools` writes nothing if `tools_read` is true and the stored names are already the same. Otherwise it locks the login's row and replaces them in one transaction.
+
+  `seed` reads the JSON that `tests/common/mod.rs` describes and adds the logins, then the profiles.
+
+- [ ] **Step 6: See them pass.** Run `cargo test --test store`. Expected: 9 passed. Then `python3 pipeline/check_all.py`: all seven examples still count as not built.
 
 - [ ] **Step 7: Commit, and open the pull request** with `Part of #n`.
 
@@ -124,7 +139,7 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
 **Files:**
 - Modify: `backend/Cargo.toml`, `backend/Cargo.lock`, `backend/src/lib.rs`, `backend/src/settings.rs`, `backend/tests/common/mod.rs`, `backend/not-built-yet.txt`
 - Create: `backend/src/main.rs`, `backend/src/http.rs`, `backend/src/proxy.rs`
-- Test: `backend/tests/proxy.rs`, and unit tests in `backend/src/proxy.rs`
+- Test: `backend/tests/proxy.rs`
 
 **Interfaces:**
 - Consumes: `Settings` and `Store` from Task 1.
@@ -133,22 +148,18 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
   ```rust
   // http.rs
   pub fn router(store: Store) -> axum::Router;
-  // proxy.rs
-  fn split(name: &str) -> Option<(&str, &str)>;   // "work__send" -> ("work", "send"), at the first "__"
   ```
 
-- [ ] **Step 1: Let the tests describe their own setup.** In `tests/common/mod.rs`, move everything in `Proxy::start` after the JSON is made into `pub async fn start_with(setup: &Value) -> Proxy`, and add `pub fn stop_database(&self)` and `pub async fn start_database(&self)`. A restarted container gets a new port, so publish it on a port that the test picks.
+- [ ] **Step 1: Let the tests describe their own setup.** In `tests/common/mod.rs`, move everything in `Proxy::start` after the JSON is made into `pub async fn start_with(setup: &Value) -> Proxy`, and add `pub fn stop_database(&self)` and `pub async fn start_database(&self)`. A restarted container gets a new port, so publish it on a port that the test picks. Add `pub fn sql(&self, statement: &str)` too, with `docker exec` and `psql`.
 
 - [ ] **Step 2: Write the failing tests.** In `backend/tests/proxy.rs`:
 
-  - `a_dead_server_only_loses_its_own_tools`: `work` on a test server, `home` on another that is then dropped. `tools()` is `["work__search", "work__send"]`, and a call to `home__send` fails with a message that contains `home` and `can't be reached`.
+  - `a_dead_server_only_loses_its_own_tools`: `work` and `home` on two test servers. `tools()` shows all four tools. Then drop the server of `home`: `tools()` is `["work__search", "work__send"]`, a call to `work__send` works, and one to `home__send` fails with a message that contains `home` and `can't be reached`. A second proxy whose `home` was never reachable gives the same results.
   - `the_database_can_restart`: a call works. After `stop_database()` a call gets status 503 within 10 seconds. After `start_database()` a call works again within 10 seconds, with the same backend process.
   - `a_large_message_arrives_unchanged`: a text of 10,000,000 bytes that includes `é` and `"`. The reply and the record both hold exactly that text.
-  - `the_servers_own_errors_pass_through`: `work__nope` returns the server's `-32602` and its message. `work__send` without arguments returns a result with `isError: true`. The record shows each call once.
+  - `the_servers_own_errors_pass_through`: list the tools, then add the tool `gone` to `work` with SQL, as if the server had dropped it since. `work__gone` returns the server's `-32602` and its message. `work__send` without arguments returns a result with `isError: true`. The record shows each call once. `work__nope`, which isn't stored, gets the proxy's own `-32602` and isn't in the record.
   - `web_pages_are_refused`: a call with the right key and the header `Origin: https://example.com` gets 403, and so does one with `Host: example.com`. Neither reaches the record.
   - `an_app_sees_whose_proxy_it_is`: `server/discover` names the server `mcp-proxy`, and it offers tools and nothing else.
-
-  In `backend/src/proxy.rs`: `a_tools_own_name_is_kept`, with random valid labels and random tool names made of `a`, `_`, `__`, `-` and `.`: `split(&format!("{label}__{tool}")) == Some((label, tool))`.
 
 - [ ] **Step 3: See them fail.** Run `cargo test --test proxy` in `backend`. Expected: each fails with "the program `backend` doesn't exist yet".
 
@@ -156,8 +167,9 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
 
 - [ ] **Step 5: Write `proxy.rs`,** an rmcp `ServerHandler` that finds the profile's ID in the request's `http::request::Parts`.
 
-  - `list_tools` asks every login's server at the same time, renames each tool to `label__tool`, and leaves out a server that fails or takes over 10 seconds.
-  - `call_tool` splits the name, finds the login with `Store::login`, and sends the call once. A name without a login of this profile is "invalid params", and no server is asked.
+  - `list_tools` asks every login's server at the same time, saves the names with `save_tools`, renames each tool to `label__tool`, and leaves out a server that fails or takes over 10 seconds. The stored names of such a server stay. A full name that comes up twice is left out, with a warning in the log.
+  - `call_tool` finds the login and the tool's own name with `Store::find`, and sends the call once. If there's none, it reads and saves the lists of this profile's logins whose `tools_read` is false, and looks once more. That's for an app that calls before anyone has listed anything. A lock lets one request at a time do this, and it looks again once it has the lock, so hundreds of first calls read each list once.
+  - A name that still isn't found is "invalid params". Once every login of the profile has been read, no server is asked about it. If a login's list couldn't be read, the message names that login with the wording below.
   - Each request opens its own connection with that login's key and closes it. Reusing connections can come once it's shown to be too slow. It's also the first thing that could mix up logins.
   - Connect with `ClientLifecycleMode::Auto` and prefer `2026-07-28`. Send calls with `call_tool_once`, which doesn't follow a prompt by itself.
   - Our own messages name the login's label, never its URL: `The server of the login "home" can't be reached.` if there's no connection, and `The login "home" didn't work.` for anything else that isn't an answer from the server.
@@ -231,7 +243,7 @@ Tasks 3, 4 and 5 can be built side by side. 3 and 4 both add a line to `pipeline
   | `key-kept-per-server.patch` | A login's key is remembered by its server's URL | `each_login_gets_its_own_call` |
   | `current-login-shared.patch` | "The current login" is in one shared place, with a pause before it's used | `many_calls_at_once` |
   | `key-check-skipped.patch` | Any key opens any profile | `a_wrong_key_is_refused` |
-  | `profile-ignored.patch` | A login is found by its label alone | `a_login_outside_the_profile_is_refused` |
+  | `profile-ignored.patch` | `find` looks through every profile's logins | `a_tool_is_only_found_in_its_own_profile` |
 
 - [ ] **Step 2: Write `planted_bugs.py`.** For each patch: copy `backend/` and `test-servers/` to `backend/target/planted-bugs/`, apply the patch there, and run only the named test with a `CARGO_TARGET_DIR` in that folder. It fails if a patch doesn't apply, if the code with it doesn't compile, or if the test passes.
 
