@@ -1,0 +1,49 @@
+# What try.py adds to the app: a test server and made-up logins.
+services:
+  backend:
+    build:
+      args:
+        PROFILE: ${PROFILE:-release}
+
+  test-server:
+    build:
+      context: test-servers
+      network: host
+      args:
+        - HTTPS_PROXY
+      secrets:
+        - ca
+    init: true
+    environment:
+      ACCOUNTS: ${ACCOUNTS:?}
+    ports:
+      - 127.0.0.1:8812:8000
+    networks:
+      - outside
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/record').catch(() => process.exit(1))"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+  # Runs only when it's asked to, and ends when the logins are in the database.
+  seed:
+    profiles:
+      - seed
+    build:
+      context: backend
+      target: seed
+      network: host
+      args:
+        HTTPS_PROXY:
+        PROFILE: ${PROFILE:-release}
+      secrets:
+        - ca
+    environment:
+      DATABASE_URL: postgres://postgres@postgres/postgres
+      PGPASSWORD: ${DATABASE_PASSWORD:?}
+      KEY_FILE: /run/secrets/key
+    secrets:
+      - key
+    networks:
+      - database
