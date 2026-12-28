@@ -16,7 +16,7 @@ from rules import Change, File
 REAL = json.loads((ROOT / "config.json").read_text())
 # The real lists, with an app that doesn't exist. So these tests stay as they are when the real one changes.
 CONFIG = {
-    **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": {"folder": "app", "secret": "KEY"},
+    **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": ["compose.yaml"],
     "design": ["app/DESIGN.md"], "examples": ["app/tests/examples.rs"], "not_built_yet": "app/not-built-yet.txt",
     "protected": [*REAL["protected"], "/app/DESIGN.md"],
 }
@@ -321,7 +321,7 @@ class Listed(unittest.TestCase):
         # A list that names a file which has moved protects or tests nothing, and nobody would see it.
         config = REAL
         paths = [config["script_tests"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
-        paths += [config["app"]["folder"]] if config["app"] else []
+        paths += config["app"] or []
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
         self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])

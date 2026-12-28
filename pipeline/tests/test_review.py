@@ -150,6 +150,11 @@ class Prompt(unittest.TestCase):
         self.assertEqual(prompt.count(f"</change {frame}>"), 1)
         self.assertTrue(prompt.rstrip().endswith(f"</change {frame}>"))
 
+    def test_the_validator_is_told_how_to_get_in(self):
+        told = (review.HERE / "reviewers/validator.md").read_text()
+        for needed in (review.running_app.ADDRESS, review.running_app.PASSWORD, *review.running_app.SERVERS):
+            self.assertIn(f"`{needed}`", told)
+
     def test_earlier_findings_are_listed(self):
         prompt = review.write_prompt("design", "house rules", [], "+x", [{"title": "The key shows up", "why": "Because."}])
         self.assertIn("The key shows up", prompt)
