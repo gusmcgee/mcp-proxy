@@ -83,6 +83,14 @@ class Size(Case):
         self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="Step 1's examples"), "approved examples")
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
 
+    def test_what_needs_no_issue_still_closes_none_that_is_not_built(self):
+        body = "Closes #7"
+        issues = {7: "`examples::empty_box`"}
+        plan = File("docs/superpowers/plans/step-1.md", status="A", added=["x"])
+        for files in ([plan], [File("app/DESIGN.md", added=["x"])]):
+            self.assert_blocked(self.judge(*files, body=body, issues=issues), "examples::empty_box isn't built yet")
+            self.assert_blocked(self.judge(*files, body="", messages=body, issues=issues), "examples::empty_box isn't built yet")
+
     def test_documents_that_come_with_what_gus_reads_need_no_issue_but_code_does(self):
         files = [File("app/DESIGN.md", added=["x"] * 900), File("README.md", added=["x"])]
         self.assert_asks(self.judge(*files, body="The design"), "app/DESIGN.md")

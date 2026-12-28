@@ -144,18 +144,15 @@ def decide(gate, found, run):
             reasons.append(f"The problem that `{finding['test']['name']}` shows is gone. Add that test to the project, so it can't come back.")
         elif finding["reviewer"] != "earlier":
             remarks.append({**finding, "note": "Its test passes."})
-    tried_enough = round_number(gate["history"], gate["commit"]) >= ASK_GUS
     app = found["proofs"].get("app") or next((review["log"] for review in reviews.values() if review["status"] == "app"), None)
     if app:
         # Whatever needed the running app wasn't checked, so what was open stays open.
         known = [finding["title"] for finding in findings]
         findings += [finding for finding in gate["open"] if finding["title"] not in known]
-        if tried_enough:
-            return result("ask", [*ask, f"The app doesn't start, after {ASK_GUS} tries."], findings=findings, remarks=remarks, app=app)
         return result("blocked", reasons, findings=findings, remarks=remarks, app=app, later=ask)
     # Something found just now is the author's turn, however many other problems were fixed before.
     stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings if finding["reviewer"] == "earlier"]
-    if stuck and tried_enough:
+    if stuck and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
         return result("ask", ask + stuck, findings=findings, remarks=remarks)
     if findings:
         return result("blocked", reasons, findings=findings, remarks=remarks, later=ask)
@@ -213,8 +210,6 @@ def make_record(decision, commit, gate):
         # Found and not yet fixed. It stays until its test passes or a second reviewer lets it go.
         "open": kept if state in ("pass", "ask") or kept else gate["open"],
     }
-    if decision["app"]:
-        record["app"] = "broken"  # So nothing that needed it was judged.
     # Only absurdly long tests get here. The next review reads everything again.
     while record["open"] and len(write_record(record)) > 20000:
         record["open"].pop()
@@ -235,7 +230,7 @@ def comment(decision, commit, gate, run, history=()):
             shown.append(f"- And {len(decision['reasons']) - 10} more.")
         lines.append("\n".join(shown))
     if state == "ask":
-        with_it = " **with the problem below still in it**" if findings or decision["app"] else ""
+        with_it = " **with the problem below still in it**" if findings else ""
         lines.append(f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges{with_it}, and nothing is deployed: that's only GitHub's name for the button.")
         lines.append("**No, or a question:** say so in the project chat.")
         lines.append("If you wrote this, don't push to it, update it or edit it until Gus answers. That would ask Gus again. It's brought up to date by itself afterwards.")

@@ -81,6 +81,11 @@ def issue(change, config):
         yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it finishes the issue."
     elif not any(change.issues.get(number) is not None for number in named):
         yield "blocked", f"{', '.join(f'#{number}' for number in named)} isn't an open issue."
+
+
+def closing(change, config):
+    """An issue may only be closed by what finishes it. Its commits close it too."""
+    named = mentions(change.body)
     for number, closes in mentions(change.messages).items():
         named[number] = named.get(number, False) or closes
     for number, closes in named.items():
@@ -213,7 +218,7 @@ def judge(change, config):
             if reason not in verdict[kind]:
                 verdict[kind].append(reason)
 
-    for rule in (protected, coverage, examples, tests, stored_data):
+    for rule in (protected, coverage, examples, tests, stored_data, closing):
         apply(rule)
     # Without app code it needs no issue and has no size limit if Gus is asked about it anyway. Neither does a step's
     # plan, because its issues are filed from it.

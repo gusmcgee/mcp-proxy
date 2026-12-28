@@ -127,13 +127,12 @@ class Decide(unittest.TestCase):
         self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 2))
         self.assertEqual(["Old" in reason for reason in decision["reasons"]], [True])
 
-    def test_an_app_that_never_starts_reaches_gus_in_the_end(self):
-        history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
-        app = {"proofs": [], "app": "boom"}
-        self.assertEqual(self.decide(gate(history=history[1:]), proofs=app)["state"], "blocked")
-        decision = self.decide(gate(history=history), proofs=app)
-        self.assertEqual((decision["state"], decision["app"]), ("ask", "boom"))
-        self.assertIn("doesn't start", decision["reasons"][0])
+    def test_an_app_that_never_starts_is_never_a_question_to_gus(self):
+        # What needed it wasn't judged, and other findings may be missing, so there is nothing Gus could say yes to.
+        the_gate = gate(ask=["A."], history=[{"state": "blocked", "commit": str(n)} for n in range(6)])
+        decision = self.decide(the_gate, proofs={"proofs": [], "app": "boom"})
+        self.assertEqual((decision["state"], decision["app"]), ("blocked", "boom"))
+        self.assertIn("fresh thread", decide.comment(decision, "now", the_gate, RUN))
 
     def test_a_step_that_left_nothing_behind_or_crashed_never_passes(self):
         crashed = {"status": "crashed"}
@@ -173,6 +172,11 @@ class Decide(unittest.TestCase):
 
     def test_a_reviewed_change_needs_no_second_review(self):
         self.assertEqual(self.decide(gate(reviewers=[]), review_code=None, proofs=None)["state"], "pass")
+
+    def test_half_written_results_never_pass(self):
+        for the_gate in [{**gate(), "verdict": {}}, {"open": []}]:
+            with self.assertRaises(KeyError):
+                self.decide(the_gate)
 
 
 class Rounds(unittest.TestCase):
@@ -298,7 +302,6 @@ class Comment(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotIn("with the problem", text)
         self.assertIn("with the problem", self.write("ask", reasons=["Still there."], findings=[finding()])[0])
-        self.assertIn("with the problem", self.write("ask", reasons=["Doesn't start."], app="boom")[0])
 
     def test_the_agent_leaves_a_waiting_change_alone(self):
         self.assertIn("don't push", self.write("ask", reasons=["B."])[0])
@@ -379,11 +382,9 @@ class CarryOver(unittest.TestCase):
         found = {"old-tests": {"reasons": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
                  "proofs": {"proofs": [], "app": "boom"}, "confirmed": None}
         first = decide.decide(the_gate, found, "run")
-        self.assertEqual(first["state"], "ask")
+        self.assertNotEqual(first["state"], "pass")
         record = decide.make_record(first, "now", the_gate)
         self.assertFalse(start.carry_over([*history, record], the_gate["patch"], the_gate["base"])["reviewed"])
-        # Once Gus said yes, it's done.
-        self.assertTrue(start.carry_over([*history, record, {**record, "state": "pass"}], the_gate["patch"], the_gate["base"])["reviewed"])
 
     def test_a_different_change_target_or_empty_change_does_not(self):
         for patch, base in [("q", "main"), ("p", "other"), ("", "main")]:
