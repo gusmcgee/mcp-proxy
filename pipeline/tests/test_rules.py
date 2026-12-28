@@ -73,6 +73,11 @@ class Size(Case):
         self.assert_blocked(verdict, "901 changed lines")
         self.assert_blocked(verdict, "names no issue")
 
+    def test_a_steps_examples_need_no_issue_because_gus_reads_them_all(self):
+        examples = [File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"), File(LIST, added=["examples::new"])]
+        self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="Step 1's examples"), "approved examples")
+        self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
+
     def test_tests_and_lockfiles_do_not_count(self):
         verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("app/Cargo.lock", added=["x"] * 900))
         self.assertEqual(verdict["blocked"], [])
@@ -320,6 +325,7 @@ class Reviewers(Case):
         self.assertIn("validator", self.reviewers(File("app/src/page.html", added=["<p>"])))
         self.assertIn("validator", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
         self.assertNotIn("validator", self.reviewers(File(APP, added=["x"])))
+        self.assertNotIn("validator", self.reviewers(File("app/src/page.html", removed=["<p>"], status="D")))
 
 
 class Load(unittest.TestCase):

@@ -200,7 +200,7 @@ def pick_reviewers(change, config):
     picked = ["code"]
     if any(matches(path, config["risky_paths"]) or not matches(path, quiet) for f in change.files for path in f.paths):
         picked.append("security")
-    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) for f in change.files):
+    if set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files):
         picked.append("validator")
     return picked
 
@@ -217,7 +217,8 @@ def judge(change, config):
         apply(rule)
     # When Gus has to look at all of it anyway, it needs no issue and has no size limit. Neither does a step's plan,
     # because its issues are filed from it.
-    free = config["plans"] + (config["protected"] + config["generated"] if verdict["ask"] else [])
+    seen_by_gus = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]]
+    free = config["plans"] + (seen_by_gus if verdict["ask"] else [])
     if not all(matches(path, free) for f in change.files for path in f.paths):
         apply(size)
         apply(issue)
