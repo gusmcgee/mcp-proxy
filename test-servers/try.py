@@ -20,11 +20,13 @@ START = "python3 test-servers/try.py start"
 FOLDER = Path(tempfile.gettempdir()) / "mcp-proxy-try"
 PARTS = ("postgres", "backend", "test-server")
 APP_PORT = 8811
+ADDRESS = f"http://localhost:{APP_PORT}"
 # These open nothing but the test server. They stay the same, so an app that was added once still works after another start.
 APP_KEY = "made-up-key-app"
 KEYS = {account: f"made-up-key-{account}" for account in ("work", "home")}
 SETTINGS = {
     "APP_PORT": str(APP_PORT),
+    "PUBLIC_ADDRESS": ADDRESS,
     "KEY_FILE": str(FOLDER / "key"),
     # Compose wants one for every command, but only `start` uses it.
     "DATABASE_PASSWORD": secrets.token_hex(16),
@@ -84,7 +86,7 @@ def start():
     print(f"""
 Everything is running. This adds it to Claude Code:
 
-  claude mcp add --transport http mcp-proxy-try http://127.0.0.1:{APP_PORT}/p/try/mcp --header "Authorization: Bearer {APP_KEY}"
+  claude mcp add --transport http mcp-proxy-try {ADDRESS}/p/try/mcp --header "Authorization: Bearer {APP_KEY}"
 
 Then ask Claude Code to send one message from work and one from home.
 Which account each of them really used: http://127.0.0.1:8812/record
