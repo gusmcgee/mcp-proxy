@@ -14,7 +14,7 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 | [CLAUDE.md](CLAUDE.md) | The rules for whoever writes the code, person or agent |
 | [Issues](https://github.com/gusmcgee/mcp-proxy/issues) | What is being worked on and what comes next |
 | `docs/superpowers/plans/` | How one step was planned. A plan isn't updated afterwards |
-| `pipeline/` | The scripts and reviewer instructions behind every pull request |
+| [pipeline/README.md](pipeline/README.md) | What checks and merges a pull request, and the GitHub settings behind it |
 | `placeholder/` | A throwaway app the pipeline was tried on |
 
 ## How work flows

@@ -1,0 +1,44 @@
+# The pipeline
+
+What happens to a pull request between opening and merging. Whoever changes the pipeline updates this page in the same pull request.
+
+## From pull request to merge
+
+| | Starts when | Does |
+|---|---|---|
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
+| **Review** (`review.yml`) | CI passed on a pull request. If CI failed, Review skips itself. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. |
+
+Review's jobs, in order:
+
+1. `rules` runs `start.py`: which rules apply, what Gus has to be asked, and which reviewers are needed.
+2. `old-tests` runs the tests from before the change on the new code. `review` runs the Claude reviewers, whose instructions are in `reviewers/`.
+3. `proof` runs the tests that the reviewers wrote to show a problem.
+4. `confirm` asks a second reviewer about what the tests alone can't settle.
+5. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for main`.
+6. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
+7. `go-on` brings a passed pull request up to date with `main`, and tries again after a crash or a usage limit.
+
+**What makes `ready for main` green:** `decide.py` when the decision is **Passed**, or `release.py` after Gus's button. A rule on `main` requires that status, so nothing merges without it. With automatic merging switched on, GitHub then merges by itself.
+
+**Where to see a run:** the comment on the pull request says the result, and the `ready for main` line in its list of checks links to the run. Until there is a decision, look under [Actions](https://github.com/gusmcgee/mcp-proxy/actions), because Review isn't listed on the pull request.
+
+## The other workflows
+
+- **Keep moving** (`waiting.yml`) and **Notice silence** (`silence.yml`) restart what got stuck, and remind the agent, then the coordinator, then Gus.
+- **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
+- **Tidy up after a pull request** (`description.yml`) cleans up descriptions.
+- **Update Superpowers** (`update-superpowers.yml`) opens a pull request for each new release of the skills.
+
+`config.json` says which folders, files and limits all of this works with.
+
+## Settings on GitHub
+
+These aren't in the code. Whoever changes one updates this list.
+
+- **Rule on `main`,** "Only passed pull requests": changes only through a pull request that is up to date and has the status `ready for main` from GitHub Actions. No force pushes and no deleting. Nobody can bypass it.
+- **Merging:** automatic merging is allowed, squash is the only way to merge, and merged branches are deleted.
+- **Environment `gus-approves`:** the button. Only Gus can press it.
+- **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until Gus makes a new one with `claude setup-token` and saves it there.
+- **Variable `CLAUDE_CODE_VERSION`,** normally not set: pins the reviewers to one version of Claude Code when the newest stable one is broken.
+- **Pull requests and issues** are limited to collaborators.

@@ -25,7 +25,7 @@ This repository is public. Nothing in it, its issues or its pull requests names 
 - `docs/design.md` is the only description of the app. Don't write a separate spec: where a skill asks for a design document, change this one.
 - A change in what the app does goes into the design first, in its own pull request, which waits for Gus. Code comes after it merges, because reviewers judge code by the design on `main`.
 - Progress never goes into a document. Issues and milestones show it.
-- When you change how the app is started or how work flows, update `README.md` in the same pull request.
+- When a change makes something in `README.md` or `pipeline/README.md` untrue, correct it in the same pull request.
 
 ## Who decides
 
