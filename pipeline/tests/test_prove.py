@@ -148,11 +148,22 @@ class BrowserProof(unittest.TestCase):
     def test_only_the_scripts_own_ending_is_a_result(self):
         for code, outcome in [(3, "fails"), (0, "passes"), (1, "broken")]:
             self.assertEqual(self.run_test(return_value=mock.Mock(returncode=code, stdout="")), outcome)
-        with self.assertRaises(prove.NoResult):
-            self.run_test(return_value=mock.Mock(returncode=125, stdout="docker: no such image"))
+        # 2: it couldn't sign in, so it never got to the script.
+        for code in (2, 125):
+            with self.assertRaises(prove.NoResult):
+                self.run_test(return_value=mock.Mock(returncode=code, stdout="docker: no such image"))
 
     def test_a_script_that_never_ends_is_broken(self):
         self.assertEqual(self.run_test(side_effect=subprocess.TimeoutExpired("docker", 1)), "broken")
+
+    def test_every_script_gets_a_fresh_app(self):
+        # What one script leaves behind, such as a profile or five wrong passwords, must not decide about the next.
+        with mock.patch.object(prove.running_app, "running") as running, mock.patch.object(prove, "browser_test", return_value=("fails", "")) as tried:
+            for _ in range(2):
+                self.assertEqual(prove.run_test("repo", "before", {"browser": "image"}, finding("browser"), False), ("fails", ""))
+            self.assertEqual((running.call_count, tried.call_count), (2, 2))
+            self.assertEqual(prove.run_test("repo", "before", {"browser": "image"}, finding("browser"), True), ("unknown", ""))
+            self.assertEqual(running.call_count, 2)
 
 
 if __name__ == "__main__":

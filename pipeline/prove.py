@@ -12,7 +12,7 @@ import re
 import signal
 import subprocess
 import sys
-from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 import github
@@ -79,16 +79,23 @@ def read_outcome(ended, output):
 
 def browser_test(config, finding):
     try:
-        done = subprocess.run(
-            ["docker", "run", "-i", "--rm", "--network", running_app.NETWORK, "-v", f"{HERE}/browser_check.js:/app/check.js:ro",
-             "--entrypoint", "node", config["browser"], "/app/check.js"],
-            input=finding["test"]["code"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
-        )
+        done = running_app.try_script(config["browser"], finding["test"]["code"])
     except subprocess.TimeoutExpired:
         return "broken", "It took too long."
     if done.returncode not in BROWSER_OUTCOMES:
         raise NoResult(done.stdout)
     return BROWSER_OUTCOMES[done.returncode], done.stdout
+
+
+def run_test(repo, before, config, finding, old):
+    if finding["test"]["kind"] == "rust":
+        return rust_test(before if old else repo, config, finding)
+    if old:
+        # Starting the old app as well would take minutes, and tells the second reviewer little.
+        return "unknown", ""
+    # One each, because a script changes the app that it runs in.
+    with running_app.running(repo, config):
+        return browser_test(config, finding)
 
 
 def quoted(finding, added, rule_text):
@@ -137,24 +144,16 @@ def main(repo, before, commit):
     old_tests = Path("old-tests.json")  # Missing if that job failed, and then nothing passes anyway.
     findings += edited_tests(gate["verdict"]["tests"], json.loads(old_tests.read_text())["reasons"] if old_tests.exists() else [])
 
-    def run_test(finding, old):
-        if finding["test"]["kind"] == "rust":
-            return rust_test(before if old else repo, config, finding)
-        # Starting the old app as well would take minutes, and tells the second reviewer little.
-        return ("unknown", "") if old else browser_test(config, finding)
-
-    needs_app = any(finding["test"]["kind"] == "browser" for finding in findings)
     names = rules.test_names(repo, commit, config)
     app_log, proofs = None, []
     try:
-        with running_app.running(repo, config) if needs_app else nullcontext():
-            for finding in findings:
-                proof = {"finding": finding, **prove(finding, run_test, lambda each: quoted(each, added, rule_text))}
-                proof["output"] = proof["output"][-3000:]
-                # It's fixed, but nothing would notice if it came back.
-                proof["missing"] = finding["reviewer"] == "earlier" and proof["outcome"] == "passes" \
-                    and finding["test"]["kind"] == "rust" and finding["test"]["name"] not in names
-                proofs.append(proof)
+        for finding in findings:
+            proof = {"finding": finding, **prove(finding, partial(run_test, repo, before, config), lambda each: quoted(each, added, rule_text))}
+            proof["output"] = proof["output"][-3000:]
+            # It's fixed, but nothing would notice if it came back.
+            proof["missing"] = finding["reviewer"] == "earlier" and proof["outcome"] == "passes" \
+                and finding["test"]["kind"] == "rust" and finding["test"]["name"] not in names
+            proofs.append(proof)
     except running_app.AppFailed as error:
         app_log = str(error)
     print(json.dumps(proofs, indent=2), app_log or "")

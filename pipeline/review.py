@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 CLAUDE = HERE / "reviewers/node_modules/.bin/claude"
 LIMIT = re.compile(r"hit your .*\blimit|usage credits|spend limit|\b429\b|\b529\b|overloaded|temporarily limiting", re.I)
 BROWSER_TOOLS = ["navigate", "navigate_back", "snapshot", "click", "type", "press_key", "fill_form", "select_option",
-                 "hover", "wait_for", "handle_dialog", "console_messages", "network_requests", "resize"]
+                 "hover", "wait_for", "handle_dialog", "console_messages", "network_requests", "resize", "take_screenshot"]
 
 TEXT = {"type": "string"}
 
