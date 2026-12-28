@@ -25,7 +25,7 @@ Review's jobs, in order:
 
 ## The other workflows
 
-- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, reminds an agent that went silent, and tells Gus if that doesn't help.
+- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, says when the tests failed or a merge left a conflict, reminds an agent that went silent, and tells Gus if that doesn't help.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
 - **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
