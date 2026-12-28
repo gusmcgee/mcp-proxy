@@ -32,6 +32,7 @@ This repository is public. Nothing in it, its issues or its pull requests names 
 - Agents decide what needs judgment: the code, the architecture, what to work on. Don't write a script or a fixed rule that makes such a decision.
 - Scripts and settings do the chores, so nobody has to remember them. If an instruction here could be a setting or a few lines of script, make it one.
 - If a script makes such a decision or stops something that is right, file an issue about the script. Don't work around it.
+- No duct tape. If something works only by a trick, by misusing a feature or by keeping something in an odd state, do it the plain way or leave it out.
 
 ## Planning a step
 
@@ -42,7 +43,6 @@ When the current milestone has no issues yet, its description says what to find 
 3. When both have merged, file all of the step's issues together: one per result Gus would notice, with the names of its examples and the step's milestone, without the label `triage`. Link what blocks what.
 
 Whoever wrote the example tests doesn't build the code for them.
-- No duct tape. If something works only by a trick, by misusing a feature or by keeping something in an odd state, do it the plain way or leave it out.
 
 ## Checks
 
