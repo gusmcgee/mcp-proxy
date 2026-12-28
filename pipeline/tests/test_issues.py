@@ -115,9 +115,12 @@ class Stuck(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def say(self, pulls, found, steps=()):
+    def say(self, pulls, found, steps=(), tests=("success",)):
         lists, said = {"pulls": pulls, "issues": found, "milestones": list(steps)}, io.StringIO()
-        with mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
+        runs = [{"conclusion": conclusion, "html_url": f"run {number}"} for number, conclusion in enumerate(tests)]
+        answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs}}
+        with mock.patch.object(issues.github, "get", answers.get), \
+                mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
             issues.main()
         return said.getvalue()
@@ -125,6 +128,12 @@ class Main(unittest.TestCase):
     def test_it_does_not_offer_the_next_step_while_the_last_one_waits_for_its_review(self):
         found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(self.say([], [closed(1), found], [step(1), step(2)]), r'^First: .*Review the whole step.*\n$')
+
+    def test_failing_tests_on_main_come_first(self):
+        for tests, run in ((["failure", "success"], "run 0"), (["cancelled", "timed_out"], "run 1")):
+            self.assertRegex(self.say([], [issue(7)], tests=tests), rf"^First: .*main.*{run}.*\nReady:\n#7")
+        for tests in ([], ["success", "failure"], ["cancelled", "success", "failure"]):
+            self.assertEqual(self.say([], [issue(7)], tests=tests), "Ready:\n#7, Issue 7\n", tests)
 
     def test_it_lists_what_is_ready(self):
         self.assertEqual(self.say([], [issue(7), issue(8), closed(6)]), "Ready:\n#7, Issue 7\n#8, Issue 8\n")

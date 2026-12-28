@@ -6,7 +6,7 @@ What happens to a pull request between opening and merging. Whoever changes the 
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`, and if it fails there, `issues.py` says so. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
 | **Review** (`review.yml`) | CI passed on a pull request. If CI failed, Review skips itself. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. |
 
 Review's jobs, in order:
