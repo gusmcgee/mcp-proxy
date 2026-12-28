@@ -5,7 +5,7 @@
 use crate::{
     store::Login,
     upstream::{
-        Connection, connect, failed, learn_headers, never_connected, unanswered, unreachable,
+        Connection, connect, explain_failure, failed, learn_headers, never_connected, unanswered,
     },
 };
 use rmcp::{
@@ -127,7 +127,7 @@ async fn send(
         }
         Err(ServiceError::McpError(error)) => Err(error),
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
-            Err(unreachable(login))
+            Err(explain_failure(login, &error.into()))
         }
         Err(error) if error.auth_challenge().is_some() => Err(failed(login)),
         Ok(_) | Err(_) => Err(unanswered(login)),

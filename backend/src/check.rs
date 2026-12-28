@@ -21,6 +21,7 @@ pub async fn usable(client: &reqwest::Client, url: &str) -> Result<Usable, Strin
         }),
         Err(failure) => Err(match failure {
             Failure::Here => LOCALHOST,
+            Failure::Certificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
             Failure::Unreachable => "This server can't be reached. Check the address, and that the server is running.",
             Failure::SignIn => SIGN_IN,
             Failure::Moved => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
