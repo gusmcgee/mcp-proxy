@@ -16,7 +16,6 @@ use futures_util::{future::join_all, stream};
 use serde_json::{Value, json};
 use std::{
     io,
-    net::{IpAddr, UdpSocket},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::SeqCst},
@@ -24,14 +23,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
-
-/// An address of this machine that isn't `localhost`.
-fn outside() -> IpAddr {
-    // This only asks the system which of its addresses it would use. It sends nothing.
-    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
-    socket.connect("192.0.2.1:9").unwrap();
-    socket.local_addr().unwrap().ip()
-}
 
 /// Listens at every address of this machine and closes each connection at once.
 struct Trap {

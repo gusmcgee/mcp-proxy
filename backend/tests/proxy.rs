@@ -7,18 +7,22 @@ use axum::{
     body::Body,
     extract::{ConnectInfo, Query, Request, State, connect_info::Connected},
     http::StatusCode,
-    middleware::{Next, from_fn_with_state},
+    middleware::{Next, from_fn_with_state, map_request},
     response::{IntoResponse, Redirect, Response},
     routing::post,
     serve::{IncomingStream, Listener},
 };
 use common::*;
+use rcgen::{
+    BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, KeyPair, date_time_ymd,
+};
 use rustls::{
     HandshakeKind, ServerConfig, crypto::aws_lc_rs::default_provider, pki_types::PrivateKeyDer,
 };
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    future::ready,
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -442,10 +446,32 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     assert_eq!(*server.calls.lock().unwrap(), texts.collect::<Vec<_>>());
 }
 
-/// The connections to an `https` server.
+/// The connections to an `https` server. Those that fail before the first request are skipped.
 struct Tls {
     listener: TcpListener,
-    acceptor: TlsAcceptor,
+    /// Holds the certificate for the next connection.
+    acceptor: Arc<Mutex<TlsAcceptor>>,
+}
+
+impl Tls {
+    async fn listen(address: &str, acceptor: TlsAcceptor) -> Self {
+        Self {
+            listener: TcpListener::bind((address, 0)).await.unwrap(),
+            acceptor: Arc::new(Mutex::new(acceptor)),
+        }
+    }
+}
+
+/// Lets a server show this certificate.
+fn showing(certificate: &Certificate, key: &KeyPair) -> TlsAcceptor {
+    let key = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+    let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.der().clone()], key)
+        .unwrap();
+    Arc::new(config).into()
 }
 
 /// Where a connection came from, which is different for each one, and whether it continued an earlier one's session.
@@ -460,8 +486,13 @@ impl Listener for Tls {
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, SocketAddr) {
-        let (stream, address) = self.listener.accept().await.unwrap();
-        (self.acceptor.accept(stream).await.unwrap(), address)
+        loop {
+            let (stream, address) = self.listener.accept().await.unwrap();
+            let acceptor = self.acceptor.lock().unwrap().clone();
+            if let Ok(stream) = acceptor.accept(stream).await {
+                return (stream, address);
+            }
+        }
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -482,17 +513,7 @@ impl Connected<IncomingStream<'_, Tls>> for Connection {
 #[tokio::test]
 async fn logins_share_no_connection_and_no_session() {
     let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
-    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
-    let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![made.cert.der().clone()], key)
-        .unwrap();
-    let server = Tls {
-        listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
-        acceptor: Arc::new(config).into(),
-    };
+    let server = Tls::listen("127.0.0.1", showing(&made.cert, &made.signing_key)).await;
     let url = format!(
         "https://127.0.0.1:{}/mcp",
         server.local_addr().unwrap().port()
@@ -528,6 +549,109 @@ async fn logins_share_no_connection_and_no_session() {
         !seen.iter().any(|(connection, _)| connection.continued),
         "{seen:?}"
     );
+}
+
+/// A certificate authority that nobody knows by itself.
+struct Authority {
+    issuer: Issuer<'static, KeyPair>,
+    /// Its own certificate, as text.
+    certificate: String,
+}
+
+impl Authority {
+    fn new() -> Self {
+        let mut parameters = CertificateParams::default();
+        parameters.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let key = KeyPair::generate().unwrap();
+        let certificate = parameters.self_signed(&key).unwrap().pem();
+        let issuer = Issuer::new(parameters, key);
+        Self {
+            issuer,
+            certificate,
+        }
+    }
+
+    /// Lets a server show a certificate for this host, which ends in this year.
+    fn sign(&self, host: &str, year: i32) -> TlsAcceptor {
+        let mut parameters = CertificateParams::new([host.to_owned()]).unwrap();
+        parameters.not_after = date_time_ymd(year, 1, 1);
+        let key = KeyPair::generate().unwrap();
+        showing(&parameters.signed_by(&key, &self.issuer).unwrap(), &key)
+    }
+}
+
+/// It's always the same server, so nothing but its certificate can make the difference.
+#[tokio::test]
+async fn an_invalid_certificate_gets_nothing() {
+    // The dashboard refuses a localhost address.
+    let host = outside().to_string();
+    let authority = Authority::new();
+    let valid = authority.sign(&host, 4000);
+    let server = Tls::listen("0.0.0.0", valid.clone()).await;
+    let shown = Arc::clone(&server.acceptor);
+    let url = format!("https://{host}:{}/mcp", server.local_addr().unwrap().port());
+    // What reached the server, and the certificate that it shows from then on.
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let next: Arc<Mutex<Option<TlsAcceptor>>> = Arc::default();
+    let note = {
+        let (seen, next, shown) = (seen.clone(), next.clone(), shown.clone());
+        move |request: Request| {
+            let method = request.headers()["mcp-method"].to_str().unwrap();
+            seen.lock().unwrap().push(method.to_owned());
+            if let Some(next) = next.lock().unwrap().take() {
+                *shown.lock().unwrap() = next;
+            }
+            ready(request)
+        }
+    };
+    let router = OddServer::router(&Arc::default()).layer(map_request(note));
+    tokio::spawn(async { axum::serve(server, router).await });
+    let proxy =
+        Proxy::start_trusting(&setup(&[("work", &url)]), Some(&authority.certificate)).await;
+    let me = proxy.signed_in().await;
+    let call = Call::new("work", "send", "work");
+    let add = async |name: &str| {
+        let server = json!({ "url": url, "name": name, "profile": PROFILE });
+        me.api("POST", "/api/servers", &server).await
+    };
+    let works = async |name: &str| {
+        *shown.lock().unwrap() = valid.clone();
+        let reply = proxy.call(&call).await;
+        assert!(reply.worked(), "{reply:?}");
+        let added = add(name).await;
+        assert_eq!(added.status, 201, "{added:?}");
+        let reply = proxy.call(&Call::new(name, "send", "work")).await;
+        assert!(reply.worked(), "{reply:?}");
+    };
+    let expected =
+        "The certificate of the login \"work\"'s server isn't valid, so nothing was sent to it.";
+
+    let own = rcgen::generate_simple_self_signed([host.clone()]).unwrap();
+
+    works("before").await;
+    seen.lock().unwrap().clear();
+    for (what, certificate) in [
+        ("its own authority", showing(&own.cert, &own.signing_key)),
+        ("another host", authority.sign("machine.example", 4000)),
+        ("expired", authority.sign(&host, 2020)),
+    ] {
+        *shown.lock().unwrap() = certificate;
+        let reply = proxy.call(&call).await;
+        assert_eq!(error(&reply), expected, "{what}");
+        let refused = add("refused").await;
+        assert_eq!(refused.status, 422, "{what}: {refused:?}");
+        let reason = refused.message["error"].as_str().unwrap();
+        assert!(reason.contains("certificate"), "{what}: {reason}");
+        assert_eq!(*seen.lock().unwrap(), [""; 0], "{what}");
+    }
+    works("after").await;
+
+    // It can also go bad after the first request of a call, which only asks what the server is.
+    seen.lock().unwrap().clear();
+    *next.lock().unwrap() = Some(authority.sign(&host, 2020));
+    let reply = proxy.call(&call).await;
+    assert_eq!(error(&reply), expected);
+    assert_eq!(*seen.lock().unwrap(), ["server/discover"]);
 }
 
 #[tokio::test]
