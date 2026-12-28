@@ -1,10 +1,11 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, Refused } from "../api";
 import type { components } from "../api.gen";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
+import { useSend } from "../send";
 
 export const Route = createFileRoute("/approve")({ component: Approve });
 
@@ -19,20 +20,15 @@ function Approve() {
     // An answer uses the request up. Asking about it again would turn "Approved" into an error.
     staleTime: Infinity,
   });
-  const answer = useMutation({
-    mutationFn: async (approve: boolean) => (await api.POST("/api/approval", { body: { query, approve } })).data!,
-    onSuccess: ({ go }) => location.assign(go),
-    onError: () => setSent(false),
+  const [approved, setApproved] = useState<boolean>();
+  const { send, isPending, error } = useSend(async (approve: boolean) => {
+    const { data } = await api.POST("/api/approval", { body: { query, approve } });
+    setApproved(approve);
+    location.assign(data!.go);
   });
-  // `answer.isPending` comes too late to stop a double click from sending twice.
-  const [sent, setSent] = useState(false);
-  const send = (approve: boolean) => {
-    setSent(true);
-    answer.mutate(approve);
-  };
 
   // `failureReason` is there while it's still trying, too.
-  const problem = asked.failureReason ?? answer.error;
+  const problem = asked.failureReason ?? error;
   const invalid = problem instanceof Refused && problem.status === 422;
   if (!asked.data && !problem) return null;
   return (
@@ -40,18 +36,18 @@ function Approve() {
       {asked.data && !invalid && <Asked {...asked.data} />}
       <Problem error={problem} />
       {invalid && <p>Start again in the app.</p>}
-      {asked.data && !invalid && !answer.isSuccess && (
+      {asked.data && !invalid && approved === undefined && (
         <div className="flex gap-2">
-          <Button disabled={sent} onClick={() => send(true)}>
+          <Button disabled={isPending} onClick={() => send(true)}>
             Approve
           </Button>
-          <Button variant="outline" disabled={sent} onClick={() => send(false)}>
+          <Button variant="outline" disabled={isPending} onClick={() => send(false)}>
             Decline
           </Button>
         </div>
       )}
       {/* The page stays if the app's address opens a program. */}
-      {answer.isSuccess && <output className="block">{answer.variables ? "Approved. Go back to the app." : "Declined. The app gets no access."}</output>}
+      {approved !== undefined && <output className="block">{approved ? "Approved. Go back to the app." : "Declined. The app gets no access."}</output>}
     </section>
   );
 }
