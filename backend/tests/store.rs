@@ -208,6 +208,26 @@ async fn a_key_moved_to_another_login_is_refused() {
     }
 }
 
+/// Addresses used to be stored as they are.
+#[tokio::test]
+async fn an_older_address_is_encrypted_too() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    let whole = format!("http://example.com/mcp?key={}", key_of("work"));
+    database.sql(&format!(
+        "update logins set url = '{whole}', url_encrypted = null"
+    ));
+
+    let store = open(&database).await;
+    assert_eq!(store.logins("a").await.unwrap()[0].url, whole);
+    let shown = &store.profile("a").await.unwrap().unwrap().servers;
+    assert_eq!(shown, &[("work".into(), "http://example.com".into())]);
+    let stored = database.stored();
+    assert!(!stored.contains(MARKERS[0]), "{stored}");
+}
+
 #[tokio::test]
 async fn only_a_profiles_own_key_opens_it() {
     let database = empty_database().await;

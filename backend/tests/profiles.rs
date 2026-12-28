@@ -33,13 +33,15 @@ async fn a_profile_comes_back_with_its_servers() {
     }
     assert_ne!(garden.id, attic.id);
 
-    let url = "http://machine.example/mcp";
+    let url = "http://machine.example:81/mcp?part=1";
+    let shown = "http://machine.example:81";
     for (name, profile) in [("b", &garden), ("a", &garden), ("c", &attic)] {
         let added = store.add_server(&profile.id, name, url).await.unwrap();
         assert!(added.is_some());
     }
     for login in store.logins(&garden.id).await.unwrap() {
         assert!(login.key.is_none() && !login.tools_read);
+        assert_eq!(login.url, url);
     }
     // One that `seed` made. It has no name, so it shows its ID.
     let labels = ["a".to_owned()];
@@ -57,7 +59,9 @@ async fn a_profile_comes_back_with_its_servers() {
         let alone = store.profile(&id).await.unwrap().unwrap();
         for profile in [found, alone] {
             assert_eq!((&*profile.id, &*profile.name), (&*id, name));
-            let servers = names.iter().map(|name| (name.to_string(), url.to_owned()));
+            let servers = names
+                .iter()
+                .map(|name| (name.to_string(), shown.to_owned()));
             assert_eq!(profile.servers, servers.collect::<Vec<_>>());
         }
     }
@@ -81,11 +85,41 @@ async fn a_taken_name_changes_nothing() {
 
     let all = store.profiles().await.unwrap();
     let servers: Vec<_> = all.into_iter().map(|it| (it.name, it.servers)).collect();
-    let kept = ("notes".to_owned(), "http://one.example/mcp".to_owned());
+    let kept = ("notes".to_owned(), "http://one.example".to_owned());
     assert_eq!(
         servers,
         [("Attic".into(), vec![]), ("Garden".into(), vec![kept])]
     );
+}
+
+/// Some servers take their key in the address, and nothing tells which part of it that is.
+#[tokio::test]
+async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
+    let server = TestServer::open().await;
+    let proxy = start_with_profile().await;
+    let me = proxy.signed_in().await;
+    let addresses = [
+        format!("{}?api_key={}", server.url(), key_of("query")),
+        format!("{}/{}", server.url(), key_of("path")),
+    ];
+    for (address, name) in addresses.iter().zip(["query", "path"]) {
+        let added = add_server(&me, address, name, PROFILE).await;
+        assert_eq!(added.status, 201, "{added:?}");
+        assert_eq!(added.text, "");
+        let reply = proxy.call(&Call::new(name, "send", name)).await;
+        assert!(reply.worked(), "{reply:?}");
+    }
+
+    let shown = me.api("GET", "/api/profiles", &Value::Null).await;
+    let origin = server.url().replace("/mcp", "");
+    let expected = json!([{ "name": "path", "url": origin }, { "name": "query", "url": origin }]);
+    assert_eq!(shown.message[0]["servers"], expected, "{shown:?}");
+    let (stored, logs) = (proxy.stored(), proxy.logs());
+    for marker in MARKERS {
+        for (place, text) in [("page", &shown.text), ("database", &stored), ("log", &logs)] {
+            assert!(!text.contains(marker), "{marker} is in the {place}");
+        }
+    }
 }
 
 async fn start_with_profile() -> Proxy {
@@ -121,7 +155,8 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let added = add_server(&me, &server.url(), "notes", PROFILE).await;
     assert_eq!(added.status, 201, "{added:?}");
     let shown = me.api("GET", "/api/profiles", &Value::Null).await;
-    let notes = json!({ "name": "notes", "url": server.url() });
+    let origin = server.url().replace("/mcp", "");
+    let notes = json!({ "name": "notes", "url": origin });
     let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "servers": [notes], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 

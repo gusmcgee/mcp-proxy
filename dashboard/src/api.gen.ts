@@ -183,6 +183,7 @@ export interface components {
         };
         Server: {
             name: string;
+            /** @description Only up to the port. The rest can hold a key. */
             url: string;
         };
         SignIn: {

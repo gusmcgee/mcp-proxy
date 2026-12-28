@@ -13,8 +13,9 @@ use chacha20poly1305::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{PgConnection, PgPool, postgres::PgPoolOptions};
 use std::{collections::BTreeSet, time::Duration};
+use url::Url;
 
 pub use profiles::Profile;
 
@@ -28,6 +29,7 @@ pub struct Store {
 pub struct Login {
     pub id: i64,
     pub label: String,
+    /// The whole address. It can hold a key, so it isn't shown or logged.
     pub url: String,
     /// None if its server needs no sign-in.
     pub key: Option<SecretString>,
@@ -35,8 +37,8 @@ pub struct Login {
     pub tools_read: bool,
 }
 
-/// A login as Postgres holds it: id, label, url, key_encrypted and tools_read.
-type Row = (i64, String, String, Stored, bool);
+/// A login as Postgres holds it: id, label, url_encrypted, key_encrypted and tools_read.
+type Row = (i64, String, Vec<u8>, Stored, bool);
 
 /// An encrypted key, if there is one.
 type Stored = Option<Vec<u8>>;
@@ -55,7 +57,26 @@ impl Store {
             .await
             .context("the database can't be brought up to date")?;
         let cipher = XChaCha20Poly1305::new(settings.key.expose_secret().into());
-        Ok(Self { pool, cipher })
+        let store = Self { pool, cipher };
+        store.encrypt_old_urls().await?;
+        Ok(store)
+    }
+
+    /// Encrypts the addresses that were stored before `url_encrypted` was there.
+    async fn encrypt_old_urls(&self) -> anyhow::Result<()> {
+        let old: Vec<(i64, String)> =
+            sqlx::query_as("select id, url from logins where url_encrypted is null")
+                .fetch_all(&self.pool)
+                .await?;
+        for (id, url) in old {
+            sqlx::query("update logins set url = $2, url_encrypted = $3 where id = $1")
+                .bind(id)
+                .bind(origin(&url))
+                .bind(self.encrypt(id, &url)?)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Fails if the database doesn't answer.
@@ -76,21 +97,42 @@ impl Store {
         key: &SecretString,
     ) -> anyhow::Result<i64> {
         let mut transaction = self.pool.begin().await?;
-        // The key is encrypted for this one id, so the row has to exist first.
-        let id = sqlx::query_scalar(
-            "insert into logins (label, url, key_encrypted) values ($1, $2, '') returning id",
-        )
-        .bind(label)
-        .bind(url)
-        .fetch_one(&mut *transaction)
-        .await?;
-        sqlx::query("update logins set key_encrypted = $2 where id = $1")
-            .bind(id)
-            .bind(self.encrypt(id, key)?)
-            .execute(&mut *transaction)
-            .await?;
+        let id = self
+            .save_login(&mut transaction, label, url, Some(key))
+            .await?
+            .context("the name is taken")?;
         transaction.commit().await?;
         Ok(id)
+    }
+
+    /// Returns None if the label is taken.
+    async fn save_login(
+        &self,
+        connection: &mut PgConnection,
+        label: &str,
+        url: &str,
+        key: Option<&SecretString>,
+    ) -> anyhow::Result<Option<i64>> {
+        // Both are encrypted for this one id, so the row has to exist first.
+        let id = sqlx::query_scalar(
+            "insert into logins (label, url) values ($1, $2)
+             on conflict (label) do nothing returning id",
+        )
+        .bind(label)
+        .bind(origin(url))
+        .fetch_optional(&mut *connection)
+        .await?;
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let key = key.map(|key| self.encrypt(id, key.expose_secret()));
+        sqlx::query("update logins set url_encrypted = $2, key_encrypted = $3 where id = $1")
+            .bind(id)
+            .bind(self.encrypt(id, url)?)
+            .bind(key.transpose()?)
+            .execute(connection)
+            .await?;
+        Ok(Some(id))
     }
 
     /// Adds a profile with these logins, and the key that its app uses.
@@ -143,7 +185,7 @@ impl Store {
     /// The logins of a profile, by label.
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<Row> = sqlx::query_as(
-            "select id, label, url, key_encrypted, tools_read
+            "select id, label, url_encrypted, key_encrypted, tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
@@ -199,8 +241,8 @@ impl Store {
         if name.contains('\0') {
             return Ok(None);
         }
-        let mut rows: Vec<(i64, String, String, Stored, bool, String)> = sqlx::query_as(
-            "select id, label, url, key_encrypted, tools_read, name
+        let mut rows: Vec<(i64, String, Vec<u8>, Stored, bool, String)> = sqlx::query_as(
+            "select id, label, url_encrypted, key_encrypted, tools_read, name
              from logins
              join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
@@ -234,23 +276,23 @@ impl Store {
     }
 
     fn login(&self, (id, label, url, key, tools_read): Row) -> anyhow::Result<Login> {
-        let key = key
-            .map(|key| self.decrypt(id, &key))
-            .transpose()
-            .with_context(|| format!("the key of the login {label:?} can't be used"))?;
+        let open = |stored: Vec<u8>| {
+            self.decrypt(id, &stored)
+                .with_context(|| format!("the key of the login {label:?} can't be used"))
+        };
         Ok(Login {
             id,
+            url: open(url)?.expose_secret().to_owned(),
+            key: key.map(open).transpose()?,
             label,
-            url,
-            key,
             tools_read,
         })
     }
 
-    fn encrypt(&self, login: i64, key: &SecretString) -> anyhow::Result<Vec<u8>> {
+    fn encrypt(&self, login: i64, secret: &str) -> anyhow::Result<Vec<u8>> {
         let nonce = XNonce::generate();
         let payload = Payload {
-            msg: key.expose_secret().as_bytes(),
+            msg: secret.as_bytes(),
             aad: &login.to_be_bytes(),
         };
         let encrypted = self
@@ -276,6 +318,11 @@ impl Store {
         let key = String::from_utf8(key).map_err(|_| anyhow!("it isn't text"))?;
         Ok(key.into())
     }
+}
+
+/// The part of an address that is shown. What comes after the port can hold a key, and so can a user name.
+fn origin(url: &str) -> String {
+    Url::parse(url).map_or_else(|_| String::new(), |url| url.origin().ascii_serialization())
 }
 
 /// How an app's key, a one-time code or a session's cookie is stored.

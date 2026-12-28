@@ -27,6 +27,7 @@ pub struct Profile {
 #[derive(Serialize, ToSchema)]
 pub struct Server {
     name: String,
+    /// Only up to the port. The rest can hold a key.
     url: String,
 }
 

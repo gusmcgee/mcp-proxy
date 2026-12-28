@@ -6,7 +6,7 @@ use anyhow::Context;
 pub struct Profile {
     pub id: String,
     pub name: String,
-    /// The name and URL of each.
+    /// The name of each, and its URL without the path and what follows, which can hold a key.
     pub servers: Vec<(String, String)>,
 }
 
@@ -76,14 +76,7 @@ impl Store {
         url: &str,
     ) -> anyhow::Result<Option<i64>> {
         let mut transaction = self.pool.begin().await?;
-        let login: Option<i64> = sqlx::query_scalar(
-            "insert into logins (label, url) values ($1, $2)
-             on conflict (label) do nothing returning id",
-        )
-        .bind(name)
-        .bind(url)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let login = self.save_login(&mut transaction, name, url, None).await?;
         let Some(login) = login else {
             return Ok(None);
         };
