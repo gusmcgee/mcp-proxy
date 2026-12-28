@@ -19,7 +19,13 @@ It prints the command that adds the app to Claude Code. If something doesn't wor
 `stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
 
 ```
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-test-server && docker builder prune --all
+docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server && docker builder prune --all
+```
+
+**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected. The real app's container is `mcp-proxy-backend-1`:
+
+```
+docker exec mcp-proxy-try-backend-1 backend reset-password
 ```
 
 ## Where things are

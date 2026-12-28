@@ -38,6 +38,7 @@ services:
       - 127.0.0.1:${APP_PORT:-881}:8000
     networks:
       - database
+      - inside
       - outside
     depends_on:
       postgres:
@@ -48,9 +49,29 @@ services:
       start_period: 60s
       start_interval: 1s
 
+  # What a person's browser reaches. It serves the pages and forwards their requests to port 8001 of the backend.
+  dashboard:
+    build: dashboard
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    ports:
+      - 127.0.0.1:${DASHBOARD_HOST_PORT:-880}:8080
+    networks:
+      - inside
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
 networks:
   database:
     internal: true
+  # Between the dashboard and the backend.
+  inside:
   outside:
 
 volumes:
