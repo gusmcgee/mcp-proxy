@@ -90,11 +90,11 @@ impl Proxy {
         code.unwrap().split_whitespace().next().unwrap().to_owned()
     }
 
-    /// Makes the backend believe that this much more time has passed.
-    pub fn wait(&self, seconds: u64) {
+    /// Makes the backend believe that this much more time has passed, or less with a negative number.
+    pub fn wait(&self, seconds: i64) {
         let clock = self.folder.join("clock");
         let already = fs::read_to_string(&clock).unwrap_or("0".into());
-        let seconds = already.parse::<u64>().unwrap() + seconds;
+        let seconds = already.parse::<i64>().unwrap() + seconds;
         fs::write(clock, seconds.to_string()).unwrap();
     }
 }

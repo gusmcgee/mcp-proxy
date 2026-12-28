@@ -6,7 +6,7 @@ use common::*;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
 
-const DAY: u64 = 24 * 60 * 60;
+const DAY: i64 = 24 * 60 * 60;
 
 async fn start() -> Proxy {
     Proxy::start_with(&json!({ "logins": [], "profiles": [] })).await
@@ -134,6 +134,8 @@ async fn only_the_password_opens_it() {
 async fn guessing_is_slowed_down() {
     let proxy = start().await;
     let me = proxy.signed_in().await;
+    // The minute starts with the first wrong one, not with the backend.
+    proxy.wait(100);
     // Signing in with the right one doesn't count.
     for _ in 0..6 {
         proxy.sign_in(PASSWORD).await.unwrap();
@@ -153,6 +155,14 @@ async fn guessing_is_slowed_down() {
     proxy.wait(50);
     assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 429);
     proxy.wait(10);
+    assert!(proxy.sign_in(PASSWORD).await.is_ok());
+
+    // A computer's clock can be wrong when it starts, and set back later. Nobody has to wait for the wrong time.
+    for _ in 0..5 {
+        assert_eq!(refusal(proxy.sign_in("wrong").await).0, 403);
+    }
+    assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 429);
+    proxy.wait(-DAY);
     assert!(proxy.sign_in(PASSWORD).await.is_ok());
 }
 
@@ -276,6 +286,31 @@ async fn a_forgotten_password_can_be_set_again() {
     assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 403);
     assert!(proxy.sign_in(new).await.is_ok());
     assert_eq!(proxy.tools().await, Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_signs_in_past_a_reset() {
+    let proxy = start().await;
+    proxy.signed_in().await;
+    // Passwords are checked one after another, so the reset comes while some of these wait.
+    let attempts = futures_util::future::join_all((0..20).map(|_| proxy.sign_in(PASSWORD)));
+    let reset = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::task::block_in_place(|| proxy.reset_password())
+    };
+    let (attempts, _) = tokio::join!(attempts, reset);
+
+    let mut refused = 0;
+    for attempt in attempts {
+        match attempt {
+            Ok(session) => assert!(!session.works().await),
+            attempt => {
+                assert_eq!(refusal(attempt).0, 403);
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused > 0, "the reset came too late to prove anything");
 }
 
 #[tokio::test]
