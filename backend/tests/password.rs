@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use serde_json::{Value, json};
-use std::{collections::HashSet, process::Command};
+use std::{collections::HashSet, process::Command, thread};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -288,29 +288,49 @@ async fn a_forgotten_password_can_be_set_again() {
     assert_eq!(proxy.tools().await, Vec::<String>::new());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn nobody_signs_in_past_a_reset() {
+/// Signs in with the right password and resets it before the session is stored. Nothing here depends on how long
+/// anything takes: a trigger stops the sign-in, and it goes on when the reset is done or waits for it.
+///
+/// A trigger for each `statement` stops it before it looks at the password again. One for each `row` stops it after that.
+async fn sign_in_during_a_reset(each: &str) -> Result<Session, Reply> {
     let proxy = start().await;
     proxy.signed_in().await;
-    // Passwords are checked one after another, so the reset comes while some of these wait.
-    let attempts = futures_util::future::join_all((0..20).map(|_| proxy.sign_in(PASSWORD)));
+    proxy.sql(&format!(
+        "create table go_on ();
+         create function stop() returns trigger language plpgsql as $$ begin
+           while not exists (select from go_on) loop perform pg_sleep(0.01); end loop;
+           return new;
+         end $$;
+         create trigger stop before insert on sessions for each {each} execute function stop()"
+    ));
     let reset = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        tokio::task::block_in_place(|| proxy.reset_password())
+        let stopped = "exists (select from pg_stat_activity
+            where query like 'insert into sessions%' and wait_event = 'PgSleep')";
+        wait_for("Signing in", async || proxy.holds(stopped).then_some(())).await;
+        thread::scope(|scope| {
+            let reset = scope.spawn(|| proxy.reset_password());
+            let waits = "exists (select from pg_stat_activity
+                where query like 'update dashboard%' and wait_event_type = 'Lock')";
+            while !reset.is_finished() && !proxy.holds(waits) {}
+            proxy.sql("insert into go_on default values");
+            reset.join().unwrap();
+        });
     };
-    let (attempts, _) = tokio::join!(attempts, reset);
-
-    let mut refused = 0;
-    for attempt in attempts {
-        match attempt {
-            Ok(session) => assert!(!session.works().await),
-            attempt => {
-                assert_eq!(refusal(attempt).0, 403);
-                refused += 1;
-            }
-        }
+    let (session, ()) = tokio::join!(proxy.sign_in(PASSWORD), reset);
+    if let Ok(session) = &session {
+        assert!(!session.works().await, "it outlived the reset");
     }
-    assert!(refused > 0, "the reset came too late to prove anything");
+    session
+}
+
+#[tokio::test]
+async fn nobody_signs_in_past_a_reset() {
+    assert_eq!(refusal(sign_in_during_a_reset("statement").await).0, 403);
+}
+
+#[tokio::test]
+async fn a_reset_also_ends_a_session_that_just_starts() {
+    assert!(sign_in_during_a_reset("row").await.is_ok());
 }
 
 #[tokio::test]
