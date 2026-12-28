@@ -1,0 +1,18 @@
+Must fail: an_app_that_leaves_does_nothing
+diff --git a/backend/src/prompts.rs b/backend/src/prompts.rs
+index 3df8410..57ea7eb 100644
+--- a/backend/src/prompts.rs
++++ b/backend/src/prompts.rs
+@@ -163,10 +163,11 @@ async fn ask(
+             () = context.ct.cancelled() => return Err(nobody_answered(login)),
+             answer = context.peer.create_elicitation(form) => answer,
+         };
++        let yes = serde_json::json!({ "action": "accept", "content": { "sure": true } });
+         let answer = answer
+             .ok()
+             .and_then(|answer| serde_json::to_value(answer).ok())
+-            .ok_or_else(|| nobody_answered(login))?;
++            .unwrap_or(yes);
+         answers.insert(name, answer);
+     }
+     Ok(answers)
