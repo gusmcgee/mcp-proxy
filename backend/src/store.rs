@@ -3,6 +3,7 @@
 mod dashboard;
 
 mod app_sessions;
+mod profiles;
 
 use crate::settings::Settings;
 use anyhow::{Context, anyhow, ensure};
@@ -12,8 +13,11 @@ use chacha20poly1305::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{FromRow, PgPool, postgres::PgPoolOptions};
 use std::{collections::BTreeSet, time::Duration};
+use url::Url;
+
+pub use profiles::Profile;
 
 #[derive(Clone)]
 pub struct Store {
@@ -25,14 +29,32 @@ pub struct Store {
 pub struct Login {
     pub id: i64,
     pub label: String,
+    /// The whole address. It can hold a key, so it isn't shown or logged.
     pub url: String,
-    pub key: SecretString,
+    /// None if its server needs no sign-in.
+    pub key: Option<SecretString>,
     /// Whether the names of its tools have ever been saved.
     pub tools_read: bool,
 }
 
-/// A login as Postgres holds it: id, label, url, key_encrypted and tools_read.
-type Row = (i64, String, String, Vec<u8>, bool);
+/// A login as Postgres holds it.
+#[derive(FromRow)]
+struct Row {
+    id: i64,
+    label: String,
+    url: String,
+    url_encrypted: Option<Vec<u8>>,
+    key_encrypted: Vec<u8>,
+    tools_read: bool,
+}
+
+/// A login, and what its server calls the tool that was looked for.
+#[derive(FromRow)]
+struct Found {
+    #[sqlx(flatten)]
+    login: Row,
+    name: String,
+}
 
 impl Store {
     /// Connects, and brings the tables up to date.
@@ -79,7 +101,7 @@ impl Store {
         .await?;
         sqlx::query("update logins set key_encrypted = $2 where id = $1")
             .bind(id)
-            .bind(self.encrypt(id, key)?)
+            .bind(self.encrypt(id, key.expose_secret())?)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
@@ -136,7 +158,7 @@ impl Store {
     /// The logins of a profile, by label.
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<Row> = sqlx::query_as(
-            "select id, label, url, key_encrypted, tools_read
+            "select id, label, url, url_encrypted, key_encrypted, tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
@@ -192,8 +214,8 @@ impl Store {
         if name.contains('\0') {
             return Ok(None);
         }
-        let mut rows: Vec<(i64, String, String, Vec<u8>, bool, String)> = sqlx::query_as(
-            "select id, label, url, key_encrypted, tools_read, name
+        let mut rows: Vec<Found> = sqlx::query_as(
+            "select id, label, url, url_encrypted, key_encrypted, tools_read, name
              from logins
              join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
@@ -203,13 +225,13 @@ impl Store {
         .bind(name)
         .fetch_all(&self.pool)
         .await?;
-        let Some((id, label, url, key, read, tool)) = rows.pop() else {
+        let Some(Found { login, name }) = rows.pop() else {
             return Ok(None);
         };
         if !rows.is_empty() {
             return Ok(None);
         }
-        Ok(Some((self.login((id, label, url, key, read))?, tool)))
+        Ok(Some((self.login(login)?, name)))
     }
 
     /// The names that `find` doesn't find because several logins of the profile share them.
@@ -226,23 +248,26 @@ impl Store {
         Ok(names)
     }
 
-    fn login(&self, (id, label, url, key, tools_read): Row) -> anyhow::Result<Login> {
-        let key = self
-            .decrypt(id, &key)
-            .with_context(|| format!("the key of the login {label:?} can't be used"))?;
+    fn login(&self, row: Row) -> anyhow::Result<Login> {
+        let open = |stored: Vec<u8>| {
+            self.decrypt(row.id, &stored)
+                .with_context(|| format!("the key of the login {:?} can't be used", row.label))
+        };
+        let url = row.url_encrypted.map(open).transpose()?;
+        let key = open(row.key_encrypted)?;
         Ok(Login {
-            id,
-            label,
-            url,
-            key,
-            tools_read,
+            id: row.id,
+            url: url.map_or(row.url, |url| url.expose_secret().to_owned()),
+            key: (!key.expose_secret().is_empty()).then_some(key),
+            label: row.label,
+            tools_read: row.tools_read,
         })
     }
 
-    fn encrypt(&self, login: i64, key: &SecretString) -> anyhow::Result<Vec<u8>> {
+    fn encrypt(&self, login: i64, secret: &str) -> anyhow::Result<Vec<u8>> {
         let nonce = XNonce::generate();
         let payload = Payload {
-            msg: key.expose_secret().as_bytes(),
+            msg: secret.as_bytes(),
             aad: &login.to_be_bytes(),
         };
         let encrypted = self
@@ -268,6 +293,11 @@ impl Store {
         let key = String::from_utf8(key).map_err(|_| anyhow!("it isn't text"))?;
         Ok(key.into())
     }
+}
+
+/// The part of an address that is shown. What comes after the port can hold a key, and so can a user name.
+fn origin(url: &str) -> String {
+    Url::parse(url).map_or_else(|_| String::new(), |url| url.origin().ascii_serialization())
 }
 
 /// How an app's key, a one-time code or a session's cookie is stored.
