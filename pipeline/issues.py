@@ -112,10 +112,23 @@ def overview(repository):
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
+def failed_on_main(repository, issues):
+    """Links to the failed test runs on main that no issue links to yet.
+
+    Also those before a newer pass. Random tests try new numbers on every merge, and only there, so the next one can miss
+    what this one found.
+    """
+    runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed")["workflow_runs"]
+    known = "\n".join(issue["body"] or "" for issue in issues if is_ours(issue))
+    return [run["html_url"] for run in runs if run["conclusion"] not in ("success", "cancelled") and run["html_url"] not in known]
+
+
 def main():
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     now = datetime.now(timezone.utc)
-    pulls, _, due, ready = overview(repository)
+    pulls, found, due, ready = overview(repository)
+    for run in failed_on_main(repository, found):
+        print(f"First: the tests failed on main. File an issue that links this run: {run}")
     for pull, records in pulls:
         need = stuck(pull, records, now)
         if need:
