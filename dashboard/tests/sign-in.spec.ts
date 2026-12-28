@@ -15,7 +15,7 @@ test.afterEach(async ({ page }) => {
 test("the first visit sets the password", async ({ page }) => {
   const backend = await fake(page, { state: "first_visit" });
   await page.goto("/");
-  await field(page, "One-time code").fill("abc123");
+  await field(page, "One-time code").fill(" abc123 ");
   await field(page, "New password").fill("made up password");
   await expect(button(page, "Sign out")).toHaveCount(0);
   await expect(page.locator("main")).toContainText("docker compose logs backend");
@@ -109,6 +109,15 @@ test("when the session has ended, the page waits behind the sign-in", async ({ p
   await button(page, "Sign in").click();
   await expect(link).toHaveAttribute("title", "still the same");
   await expect(link).toBeVisible();
+});
+
+test("when the password was reset while the page was open, it asks for the new code", async ({ page }) => {
+  const backend = await fake(page, { refuse: { "DELETE /api/session": [401, "Sign in first."] } });
+  await page.goto("/");
+  await expect(button(page, "Sign out")).toBeVisible();
+  backend.state = "first_visit";
+  await button(page, "Sign out").click();
+  await expect(field(page, "One-time code")).toBeFocused();
 });
 
 test("signing out leaves nothing of the page behind", async ({ page }) => {
