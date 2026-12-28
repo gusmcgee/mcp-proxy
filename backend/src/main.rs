@@ -39,11 +39,12 @@ async fn serve() -> anyhow::Result<()> {
 
     let listen = settings::listen()?;
     let store = Store::open(&Settings::read()?).await?;
+    let router = http::router(store)?;
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("{listen} can't be used"))?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    axum::serve(listener, http::router(store)).await?;
+    axum::serve(listener, router).await?;
     Ok(())
 }
 

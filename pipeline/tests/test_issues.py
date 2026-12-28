@@ -18,7 +18,7 @@ def step(number, state="open"):
 
 def issue(number, step_number=1, labels=(), state="open", step_state="open"):
     return {"number": number, "title": f"Issue {number}", "milestone": step(step_number, step_state) if step_number else None,
-            "state": state, "labels": [{"name": name} for name in labels], "user": {"login": "me"}, "author_association": "OWNER"}
+            "state": state, "body": None, "labels": [{"name": name} for name in labels], "user": {"login": "me"}, "author_association": "OWNER"}
 
 
 def closed(number, step_number=1, labels=()):
@@ -115,9 +115,12 @@ class Stuck(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def say(self, pulls, found, steps=()):
+    def say(self, pulls, found, steps=(), tests=("success",)):
         lists, said = {"pulls": pulls, "issues": found, "milestones": list(steps)}, io.StringIO()
-        with mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
+        runs = [{"conclusion": conclusion, "html_url": f"run {number}"} for number, conclusion in enumerate(tests)]
+        answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs}}
+        with mock.patch.object(issues.github, "get", answers.get), \
+                mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
             issues.main()
         return said.getvalue()
@@ -125,6 +128,17 @@ class Main(unittest.TestCase):
     def test_it_does_not_offer_the_next_step_while_the_last_one_waits_for_its_review(self):
         found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(self.say([], [closed(1), found], [step(1), step(2)]), r'^First: .*Review the whole step.*\n$')
+
+    def test_a_failure_on_main_comes_first_even_after_a_newer_pass(self):
+        # The next merge tries other random numbers, so its pass says nothing about what this one found.
+        said = self.say([], [issue(7)], tests=["success", "cancelled", "failure", "timed_out"])
+        self.assertRegex(said, r"^First: .*main.*run 2.*\nFirst: .*main.*run 3.*\nReady:\n#7, Issue 7\n$")
+
+    def test_a_failure_on_main_is_dealt_with_once_an_issue_links_it(self):
+        links = {**closed(6), "body": "Found by [this](run 0)."}
+        self.assertEqual(self.say([], [issue(7), links], tests=["failure"]), "Ready:\n#7, Issue 7\n")
+        stranger = {**links, "user": {"login": "stranger"}, "author_association": "NONE"}
+        self.assertIn("run 0", self.say([], [issue(7), stranger], tests=["failure"]))
 
     def test_it_lists_what_is_ready(self):
         self.assertEqual(self.say([], [issue(7), issue(8), closed(6)]), "Ready:\n#7, Issue 7\n#8, Issue 8\n")

@@ -1,12 +1,12 @@
 Must fail: each_login_gets_its_own_call
 diff --git a/backend/src/proxy.rs b/backend/src/proxy.rs
-index 80e2432..b869c2e 100644
+index c32fac6..5568f1f 100644
 --- a/backend/src/proxy.rs
 +++ b/backend/src/proxy.rs
-@@ -173,8 +173,16 @@ async fn list(login: &Login) -> Result<Vec<Tool>, ErrorData> {
+@@ -200,8 +200,16 @@ async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, Erro
  
  /// Opens a connection for one request. It closes when it's dropped.
- async fn connect(login: &Login) -> Result<Connection, ErrorData> {
+ async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
 +    static KEYS: Mutex<std::collections::BTreeMap<String, String>> =
 +        Mutex::const_new(std::collections::BTreeMap::new());
 +    let mut keys = KEYS.lock().await;

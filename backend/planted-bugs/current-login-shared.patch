@@ -1,12 +1,12 @@
 Must fail: many_calls_at_once
 diff --git a/backend/src/proxy.rs b/backend/src/proxy.rs
-index 80e2432..8bce51a 100644
+index c32fac6..af8a444 100644
 --- a/backend/src/proxy.rs
 +++ b/backend/src/proxy.rs
-@@ -173,8 +173,12 @@ async fn list(login: &Login) -> Result<Vec<Tool>, ErrorData> {
+@@ -200,8 +200,12 @@ async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, Erro
  
  /// Opens a connection for one request. It closes when it's dropped.
- async fn connect(login: &Login) -> Result<Connection, ErrorData> {
+ async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
 +    static CURRENT: Mutex<String> = Mutex::const_new(String::new());
 +    *CURRENT.lock().await = login.key.expose_secret().into();
 +    tokio::time::sleep(Duration::from_millis(1)).await;

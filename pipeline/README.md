@@ -6,7 +6,7 @@ What happens to a pull request between opening and merging. Whoever changes the 
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`. If it fails there, `issues.py` asks for an issue about it. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
 | **Review** (`review.yml`) | CI passed on a pull request. If CI failed, Review skips itself. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. |
 
 Review's jobs, in order:
@@ -25,7 +25,7 @@ Review's jobs, in order:
 
 ## The other workflows
 
-- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, reminds an agent that went silent, and tells Gus if that doesn't help.
+- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, says when the tests failed or a merge left a conflict, reminds an agent that went silent, and tells Gus if that doesn't help.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
 - **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
