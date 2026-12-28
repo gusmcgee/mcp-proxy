@@ -24,6 +24,7 @@ use rmcp::{
 use rustls::{client::Resumption, crypto::aws_lc_rs::default_provider};
 use rustls_platform_verifier::BuilderVerifierExt;
 use secrecy::{ExposeSecret, SecretString};
+use serde_json::Value;
 use std::{
     error::Error,
     fmt,
@@ -233,6 +234,33 @@ pub async fn tools(
     // Nobody could call these.
     tools.retain(|tool| Store::can_hold(&tool.name));
     Ok(tools)
+}
+
+/// What a call needs to know about a tool later: its name, and whether it wants some parameters repeated as headers.
+pub fn to_save(tool: &Tool) -> (String, bool) {
+    let schema = Value::Object((*tool.input_schema).clone());
+    (tool.name.to_string(), wants_headers(&schema))
+}
+
+/// This also finds what only looks like the mark, such as a parameter with that name. Then a call lists for nothing.
+fn wants_headers(schema: &Value) -> bool {
+    match schema {
+        Value::Object(parts) => {
+            parts.contains_key("x-mcp-header") || parts.values().any(wants_headers)
+        }
+        Value::Array(parts) => parts.iter().any(wants_headers),
+        _ => false,
+    }
+}
+
+/// Has the library repeat parameters as headers from now on. It does that for the tools it has listed on the connection.
+pub async fn learn_headers(connection: &Connection, login: &Login) -> Result<(), ErrorData> {
+    let failure = match timeout(PATIENCE, connection.list_all_tools()).await {
+        Ok(Ok(_)) => return Ok(()),
+        Ok(Err(error)) => error.into(),
+        Err(_) => Failure::Unreachable,
+    };
+    Err(explain_failure(login, &failure))
 }
 
 /// Opens a connection for one request. It closes when it's dropped.

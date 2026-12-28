@@ -198,16 +198,23 @@ impl TestServer {
     /// One that needs no sign-in, at an address that isn't `localhost`. It also has the tool `delete`, which asks first.
     /// Whoever sends it a key is refused, so it notices an app's access that is passed on to it.
     pub async fn open() -> Self {
-        Self::start_outside(json!({ "": "open" })).await
+        Self::start_outside(json!({ "": "open" }), "ASKS=1").await
     }
 
     /// One at an address like that which needs a key.
     pub async fn locked() -> Self {
-        Self::start_outside(json!({ key_of("work"): "work" })).await
+        Self::start_outside(json!({ key_of("work"): "work" }), "ASKS=1").await
     }
 
-    async fn start_outside(accounts: Value) -> Self {
-        Self::start_at(&outside().to_string(), accounts, "ASKS=1").await
+    /// One at an address like that with the tool `route`, which wants its parameter `region` as a header too. It has the
+    /// account `work`, and one that needs no key.
+    pub async fn routing() -> Self {
+        let accounts = json!({ "": "open", key_of("work"): "work" });
+        Self::start_outside(accounts, "ROUTES=1").await
+    }
+
+    async fn start_outside(accounts: Value, setting: &str) -> Self {
+        Self::start_at(&outside().to_string(), accounts, setting).await
     }
 
     async fn start_at(address: &str, accounts: Value, setting: &str) -> Self {

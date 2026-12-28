@@ -31,8 +31,8 @@ impl Proxy {
         }
     }
 
-    /// The login that a call to `name` goes to, and what its server calls that tool.
-    async fn route(&self, profile: &str, name: &str) -> Result<(Login, String), ErrorData> {
+    /// What `Store::find` finds, after reading the lists that nobody has read yet.
+    async fn route(&self, profile: &str, name: &str) -> Result<(Login, String, bool), ErrorData> {
         let store = &self.app.store;
         let find = async || store.find(profile, name).await.map_err(own_problem);
         if let Some(found) = find().await? {
@@ -59,14 +59,14 @@ impl Proxy {
         Err(ErrorData::invalid_params(message, None))
     }
 
-    /// Asks the servers of these logins for their tools, all at the same time, and saves the names.
+    /// Asks the servers of these logins for their tools, all at the same time, and saves what calls need.
     async fn read(&self, logins: &[Login]) -> Result<Vec<Result<Vec<Tool>, ErrorData>>, ErrorData> {
         let ask = |login| upstream::list(&self.app.client, login);
         let lists = join_all(logins.iter().map(ask)).await;
         for (login, list) in logins.iter().zip(&lists) {
             if let Ok(tools) = list {
-                let names: Vec<_> = tools.iter().map(|tool| tool.name.to_string()).collect();
-                let saved = self.app.store.save_tools(login.id, &names).await;
+                let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
+                let saved = self.app.store.save_tools(login.id, &tools).await;
                 saved.map_err(own_problem)?;
             }
         }
@@ -111,8 +111,8 @@ impl ServerHandler for Proxy {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (login, tool) = self.route(profile(&context)?, &request.name).await?;
-        prompts::call(&self.app.client, &login, tool, request, context).await
+        let found = self.route(profile(&context)?, &request.name).await?;
+        prompts::call(&self.app.client, found, request, context).await
     }
 }
 

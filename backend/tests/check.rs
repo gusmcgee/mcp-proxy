@@ -243,5 +243,20 @@ async fn a_server_that_can_be_used_shows_its_tools() {
     found.tools.sort();
     assert_eq!(found.url.as_str(), server.url());
     let expected = ["delete", "delete_all", "search", "send", "visit"];
-    assert_eq!(found.tools, expected);
+    assert_eq!(found.tools, expected.map(|tool| (tool.to_owned(), false)));
+}
+
+#[tokio::test]
+async fn it_notices_which_tools_want_headers() {
+    let server = TestServer::routing().await;
+    let client = upstream::client().unwrap();
+    let mut found = usable(&client, &server.url())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    found.tools.sort();
+    let expected = [("route", true), ("search", false), ("send", false)];
+    assert_eq!(
+        found.tools,
+        expected.map(|(tool, wants)| (tool.to_owned(), wants))
+    );
 }
