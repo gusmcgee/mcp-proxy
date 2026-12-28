@@ -1,0 +1,14 @@
+Must fail: a_tool_is_only_found_in_its_own_profile
+diff --git a/backend/src/store.rs b/backend/src/store.rs
+index 063f318..80618c2 100644
+--- a/backend/src/store.rs
++++ b/backend/src/store.rs
+@@ -193,7 +193,7 @@ impl Store {
+              from logins
+              join profile_logins on profile_logins.login_id = id
+              join tools on tools.login_id = id
+-             where profile_id = $1 and label || '__' || name = $2",
++             where $1::text is not null and label || '__' || name = $2",
+         )
+         .bind(profile)
+         .bind(name)
