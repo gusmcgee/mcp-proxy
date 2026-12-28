@@ -490,10 +490,36 @@ class Load(unittest.TestCase):
     def test_an_update_keeps_the_answer_given_before_it_and_an_edit_does_not(self):
         judged, base, head = self.update()
         history = [{"state": "pass", "commit": judged, "base": "main", "patch": "p", "approved": ["yes"], "open": []}, {"state": "broken", "commit": "x"}]
-        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, base, head), "main")["approved"], ["yes"])
+        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, "main", base, head), "main")["approved"], ["yes"])
         self.write(APP, "ONE\ntwo\nTHREE\nfour\nFIVE\n")
         edited = self.commit()
-        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, base, edited), "main")["approved"], [])
+        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, "main", base, edited), "main")["approved"], [])
+
+    def test_code_from_another_target_is_reviewed_before_it_reaches_main(self):
+        history = []
+
+        def judge(target):
+            head = self.git("rev-parse", "work")
+            patch = start.find_patch(self.repo, history, target, self.git("rev-parse", target), head)
+            reviewed = start.carry_over(history, patch, target)["reviewed"]
+            history.append({"state": "pass", "commit": head, "base": target, "patch": patch, "approved": [], "open": []})
+            return reviewed
+
+        self.git("switch", "-q", "-c", "other")
+        self.write("unreviewed.txt", "x\n")
+        self.commit()
+        self.git("switch", "-q", "-c", "work", "main")
+        self.write("harmless.txt", "x\n")
+        self.commit()
+        self.assertFalse(judge("main"))
+        self.git("merge", "-q", "--no-edit", "other")
+        judge("other")
+        self.git("switch", "-q", "main")
+        self.write("news.txt", "x\n")
+        self.commit()
+        self.git("switch", "-q", "work")
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertFalse(judge("main"), "unreviewed.txt was only judged against another target")
 
     def test_only_a_merge_of_the_target_is_an_update(self):
         judged, base, head = self.update()

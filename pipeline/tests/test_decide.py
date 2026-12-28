@@ -168,6 +168,7 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.pause("waiting", 900, now=1000), 60, "it has just been reset")
         self.assertEqual(decide.pause("waiting", 1000 + 7 * 86400, now=1000), decide.LONGEST_SLEEP, "a weekly limit")
         self.assertEqual([decide.pause("broken", None, 1000, crashes) for crashes in range(4)], [300, 900, 2700, 8100], "an outage lasts hours")
+        self.assertEqual(decide.pause("broken", None, 1000, decide.TRIES - 1), 0, "the last crash isn't tried again")
         self.assertEqual(decide.pause("pass", None, now=1000), 0)
 
     def test_a_reviewed_change_needs_no_second_review(self):

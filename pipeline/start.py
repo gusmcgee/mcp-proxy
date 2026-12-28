@@ -77,10 +77,10 @@ def carry_over(history, patch, base):
     }
 
 
-def find_patch(repo, history, base, head):
-    """What identifies this change. A judged version that was only brought up to date is still the same change."""
+def find_patch(repo, history, target, base, head):
+    """What identifies this change. A version judged for `target` and then only brought up to date is still the same change."""
     for record in reversed(history):
-        if "patch" in record and rules.only_updated(repo, record["commit"], head, base):
+        if "patch" in record and record["base"] == target and rules.only_updated(repo, record["commit"], head, base):
             return record["patch"]
     return rules.patch_id(repo, base, head)
 
@@ -107,7 +107,7 @@ def main():
     change = rules.load(ROOT, base, head, config, pull["body"], issues)
     verdict = rules.judge(change, config)
     history = read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
-    patch = find_patch(ROOT, history, base, head)
+    patch = find_patch(ROOT, history, pull["base"]["ref"], base, head)
     gate = {
         "commit": head,
         "base": pull["base"]["ref"],

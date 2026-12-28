@@ -36,8 +36,10 @@ def pause(state, resets, now, crashes=0):
     """How many seconds to wait before trying again. `resets` says when the plan's limit does, if that's known."""
     if state == "waiting":
         return 3000 if resets is None else min(max(resets - int(now), 0) + 60, LONGEST_SLEEP)
+    if state != "broken" or crashes + 1 >= TRIES:  # The last crash isn't tried again, so its agent hears about it soon.
+        return 0
     # Five minutes, then three times as long each time, because an outage of Claude or GitHub can last for hours.
-    return min(300 * 3 ** crashes, LONGEST_SLEEP) if state == "broken" else 0
+    return 300 * 3 ** crashes
 
 
 def mark(reason):
