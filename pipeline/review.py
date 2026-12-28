@@ -160,7 +160,7 @@ def read_change(repo, gate, config):
     hidden = [name for name in names if name and name not in shown]
     text = rules.git(repo, *rules.DIFF, gate["start"], gate["commit"], "--", *shown) if shown else ""
     if hidden:
-        text += "\nAlso changed, but made by a tool and not shown here:\n" + "\n".join(hidden)
+        text += "\nAlso changed, but not shown here, because a tool made it or it is a picture:\n" + "\n".join(hidden)
     return text.encode(errors="replace").decode()
 
 
