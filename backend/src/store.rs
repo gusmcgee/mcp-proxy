@@ -266,6 +266,7 @@ impl Store {
     }
 }
 
-fn hash(app_key: &str) -> Vec<u8> {
+/// How an app's key is stored.
+pub(crate) fn hash(app_key: &str) -> Vec<u8> {
     Sha256::digest(app_key).to_vec()
 }

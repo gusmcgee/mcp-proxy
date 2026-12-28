@@ -2,7 +2,7 @@
 //!
 //! Nothing about a login is kept between requests, so there is nothing to mix up.
 
-use crate::{api::App, prompts, store::Login, upstream};
+use crate::{api::App, callers::Profile, prompts, store::Login, upstream};
 use axum::http::request::Parts;
 use futures_util::future::join_all;
 use rmcp::{
@@ -15,10 +15,6 @@ use rmcp::{
 };
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::Mutex;
-
-/// The profile that the request's key opens. The check in front puts it on each request.
-#[derive(Clone)]
-pub struct Profile(pub String);
 
 #[derive(Clone)]
 pub struct Proxy {

@@ -10,9 +10,21 @@
 )]
 
 use anyhow::{Context, bail, ensure};
-use backend::{api::App, http, settings, settings::Settings, store::Store, upstream};
-use std::{env, net::Ipv4Addr, sync::Arc, time::Duration};
-use tokio::net::TcpListener;
+use backend::{
+    access::{self, Access},
+    api::{self, App, password, password::Password},
+    http, sessions,
+    settings::{self, Addresses, Settings},
+    store::Store,
+    upstream,
+};
+use std::{
+    env,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{net::TcpListener, time::interval};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{filter::Targets, prelude::*};
 
@@ -37,20 +49,57 @@ async fn serve() -> anyhow::Result<()> {
         .with(filter)
         .init();
 
-    let listen = settings::listen()?;
+    let listen = settings::listen("LISTEN")?;
+    let listen_dashboard = settings::listen("LISTEN_DASHBOARD")?;
+    let addresses = Addresses::read()?;
     let store = Store::open(&Settings::read()?).await?;
-    let client = upstream::client()?;
-    let router = http::router(Arc::new(App { store, client }));
-    let listener = TcpListener::bind(listen)
-        .await
-        .with_context(|| format!("{listen} can't be used"))?;
-    tracing::info!("listening on {}", listener.local_addr()?);
-    axum::serve(listener, router).await?;
+    let apps = bind(listen).await?;
+    let dashboard = bind(listen_dashboard).await?;
+    let app = Arc::new(App {
+        client: upstream::client()?,
+        access: Access::new(&store, &addresses)?,
+        password: Password::start(&store).await?,
+        addresses,
+        store,
+    });
+    tokio::spawn(tidy(app.clone()));
+    tracing::info!(
+        "listening on {} for apps, and on {} for the dashboard",
+        apps.local_addr()?,
+        dashboard.local_addr()?
+    );
+    tokio::try_join!(
+        axum::serve(apps, http::router(app.clone())).into_future(),
+        axum::serve(dashboard, api::router(app)).into_future(),
+    )?;
     Ok(())
 }
 
+async fn bind(address: SocketAddr) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(address)
+        .await
+        .with_context(|| format!("{address} can't be used"))
+}
+
+/// Deletes what has expired, now and once a day.
+async fn tidy(app: Arc<App>) {
+    let mut days = interval(Duration::from_secs(24 * 60 * 60));
+    loop {
+        days.tick().await;
+        for (what, done) in [
+            ("access of apps", access::tidy(&app).await),
+            ("sessions of apps", sessions::tidy(&app).await),
+            ("sessions on the dashboard", password::tidy(&app).await),
+        ] {
+            if let Err(error) = done {
+                tracing::error!("Expired {what} can't be deleted: {error:#}");
+            }
+        }
+    }
+}
+
 async fn health() -> anyhow::Result<()> {
-    let port = settings::listen()?.port();
+    let port = settings::listen("LISTEN")?.port();
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(10))

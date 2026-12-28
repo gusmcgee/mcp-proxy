@@ -1,14 +1,14 @@
 Must fail: a_wrong_key_is_refused
-diff --git a/backend/src/http.rs b/backend/src/http.rs
-index 7e97788..0c73495 100644
---- a/backend/src/http.rs
-+++ b/backend/src/http.rs
-@@ -50,7 +50,7 @@ async fn check_key(
-         .get(AUTHORIZATION)
-         .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "));
-     let opens = match key {
--        Some(key) => app.store.opens(&profile, key).await,
-+        Some(key) => app.store.opens(&profile, key).await.map(|_| true),
-         None => Ok(false),
+diff --git a/backend/src/callers.rs b/backend/src/callers.rs
+index 6886dd8..0a6f08e 100644
+--- a/backend/src/callers.rs
++++ b/backend/src/callers.rs
+@@ -36,7 +36,7 @@ pub async fn check(
+         return refused();
      };
-     match opens {
+     let caller = Caller(format!("key-{:x}", Bytes::from(hash(key))));
+-    match app.store.opens(&profile, key).await {
++    match app.store.opens(&profile, key).await.map(|_| true) {
+         Ok(true) => {
+             request.extensions_mut().insert(Profile(profile));
+             request.extensions_mut().insert(caller);
