@@ -1,0 +1,334 @@
+# mcp-proxy design
+
+What the app does, why, and how it is tested. Code is judged against this file.
+
+- The app is built in steps. The last step with [examples](#examples) is the one being built, and later steps aren't built yet. Something described here that isn't built yet is not a problem. Something built that isn't described here is.
+- To change what the app does, change this file first, in its own pull request. Gus, the owner, approves it.
+- Progress isn't recorded here. It's in the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones), one per step of the [build order](#build-order).
+
+## Purpose
+
+One private place to manage MCP servers and their logins. You sign in to each server once, group logins into profiles, and connect any app to a profile with one browser sign-in. It works like a password manager for MCP servers.
+
+**The problem it solves:** apps such as Claude Code and Codex each keep their own server list and logins. Using two accounts on one server, or different accounts per project, means setting all of it up again in every app and project.
+
+**v1 is done when** the [15 uses](#uses) and the checks below them work.
+
+**It has failed if** a call ever goes through a different login than the one the app named, or if adding the next app, project or account is more work than doing it by hand.
+
+**Not in v1:**
+
+- several users, roles, sign-up or public access
+- servers started by a command, and `/sse` servers
+- MCP prompt templates and resources
+- approval prompts that open a web link instead of showing a form. They fail with a clear message.
+
+## Decisions
+
+These are settled. Changing one needs Gus.
+
+| Decision | Why |
+|---|---|
+| It works with any MCP server that has a URL. No code, screen or build step is for a particular service. | MCP is a protocol. Something unusual, such as an extra sign-in parameter, is an optional setting any login can use. |
+| Servers by URL only | Running commands for users is the hardest part to make safe with several users later. |
+| One user now, several later, public after that, maybe | The rules that keep this possible are under Direction in `CLAUDE.md`. |
+| It runs all day on a small ARM64 computer, such as a Raspberry Pi | So idle use stays low, and no JavaScript runs on that machine. |
+| A container per part, under Docker Compose | Clear separation, and closest to a version for several users. One container with SQLite would have been less to run. |
+| Rust backend, React dashboard, plain Postgres | Low idle use, and a database that can grow with more users. |
+| Apps sign in through the browser, like with any remote MCP server | One sign-in gives an app a whole profile, and it still works when the app goes public. |
+| The proxy translates new-style approval prompts for older apps | Otherwise one old app would lose the prompts of every newer server. |
+| Tests use test servers only, never a real account | Agents can then run every sign-in themselves, with demo passwords. |
+| Its own app instead of [MCPHub](https://github.com/samanhappy/mcphub) | MCPHub covers much of this, but is built for many users and stored tokens unencrypted in the mode we tried. |
+
+## How it works
+
+| Thing | What it is |
+|---|---|
+| Server | An upstream MCP URL |
+| Login | One account on a server, with a label, a note and its credentials. A server can have several, and a login can be in several profiles |
+| Profile | A URL with a random ID, plus the logins and tools it exposes |
+| Tool switch | One per profile, login and tool: on, off or new |
+| App access | One app's permission to use one profile. Removable on its own |
+| Activity | One row per call: time, app, profile, login, tool, result and duration |
+
+```mermaid
+flowchart LR
+  subgraph app["Apps"]
+    A["Claude Code"]
+    B["Codex"]
+  end
+  A -->|own access| P["Profile: project"]
+  B -->|own access| G["Profile: general"]
+  P --> W["Login: work"]
+  P --> H["Login: home"]
+  G --> H
+  G --> N["Login: notes"]
+  W --> M["Mail server"]
+  H --> M
+  N --> O["Notes server"]
+```
+
+### Signing in to servers
+
+| Type | Used when |
+|---|---|
+| None | The server is open |
+| Fixed key | It takes a key, in a header or in the URL. It's encrypted either way |
+| Automatic sign-in | It lets the proxy register itself |
+| Your own client ID | It needs a client ID and secret made by hand |
+
+- Your password goes only to the server's own page, never to the proxy.
+- A login with your own client ID has two optional settings: extra sign-in parameters and starting permissions. It can reuse another login's client ID and secret. The setup screen shows the callback address to copy and links to the server's own instructions.
+- **Account check:** if the server's sign-in can report who signed in (OpenID), the login shows that account and refuses a reconnect with a different one. New credentials are saved only after that check.
+- **When there's no way to check,** the proxy shows "account not confirmed" and asks you to confirm before it uses a new sign-in.
+- **Refreshes** run one at a time per login. They always finish and save, even if the call that started them is cancelled.
+- **Automatic sign-in** uses MCP's older registration method. The newest one needs a public web page about the proxy, so a server that accepts only that needs your own client ID.
+- **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, with no tool switched on.
+
+### Connecting apps
+
+You add the profile's URL, the app opens your browser, and you approve it on a proxy page. The page names the profile and its accounts, says where the browser returns, and warns that the app chose its own name.
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant B as Your browser
+  participant P as Proxy
+  A->>P: Connect to the profile URL
+  P-->>A: Not approved yet, here is where to ask
+  A->>B: Open the approval page
+  B->>P: Dashboard login, then Approve
+  P-->>A: One-time code, through the browser
+  A->>P: Swap the code for its own access
+  A->>P: Use tools, access renews by itself
+```
+
+- Approving an app needs the dashboard login. The dashboard and the approval page share one login check, in one place.
+- An app's token works on one profile only and lasts an hour. It renews itself until the app goes unused for 90 days.
+- Removing an app in the dashboard cuts it off on its next call.
+- An app never sees a server's credentials, and a server never sees an app's token.
+- An app that can't open a browser gets its own named key for one profile, shown once.
+- If an app loses the reply to a refresh and tries again, that counts as theft and ends its access. You approve it again.
+
+### Tools
+
+- Names are `<login>__<tool>`. Labels are lowercase, at most 16 characters, can't contain `__` and never change. Two logins never share one.
+- Calls are routed by a stored lookup, not by splitting the name.
+- Each profile has a switch per tool, checked on every call.
+- Adding a login turns on only the tools its server labels read-only. Unlabeled tools start off.
+- Tools a server adds later start off. A tool whose description changes is flagged, and is turned off if it stops claiming to be read-only.
+- The last good tool list is saved, so one slow server can't stall a profile.
+- Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
+- The proxy never repeats a call whose result is unknown. It says so instead.
+- It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
+- Codex needs a new session to see tool list changes.
+
+### Approval prompts
+
+A server's prompt goes to the app that made the call, and only that one. It starts with the login's label, so you can see which account is asking. The proxy never approves anything itself.
+
+```mermaid
+sequenceDiagram
+  participant A as App (older MCP)
+  participant P as Proxy
+  participant S as Server (newer MCP)
+  A->>P: Call work__send_message
+  Note over P: Check the app's access and the tool switch
+  P->>S: send_message, with the work login
+  S-->>P: Needs approval first
+  P->>A: Prompt: [work] Send this message?
+  A-->>P: You approve
+  P->>S: Same call, with your answer
+  S-->>P: Sent
+  P-->>A: Result
+  Note over P: Add to Activity, without the content
+```
+
+- The proxy uses the newest MCP version each server has, whatever the app speaks. "Old" means 2025-11-25 and before, "new" means 2026-07-28.
+- New-style prompts are translated for older apps.
+- A profile with an old-only server offers apps only the old version. That server's prompts then pass straight through.
+- An old-only server can't prompt an app that speaks only the new version. Put that server in its own profile. A project can use several profiles.
+- On old-version servers, each login gets one connection per app session, because two apps sharing one could receive each other's prompts.
+
+### When something breaks
+
+A login has one of these states, and only its own tools are affected:
+
+| State | Meaning | What you do |
+|---|---|---|
+| Connected | Its token is valid | Nothing |
+| Needs sign-in | The server rejected it | Reconnect |
+| Can't reach | The server is down, or the computer it runs on is asleep | Nothing. It retries |
+| App details rejected | The client ID or secret is wrong | Fix them |
+| Missing permission | Signed in, without the access a tool needs | Reconnect with more access |
+
+A failed call says which login it is and what to do, with a link to the page that fixes it. Listing tools doesn't prove a login works, because some servers list them without one. The Test button makes a real read-only call where a server has one that needs no input.
+
+### Dashboard
+
+| Screen | What you do there |
+|---|---|
+| First visit | Set the password, with the one-time code from the backend's log |
+| Home | See what needs you, your profiles, servers and logins. With nothing added yet, it shows the three first steps |
+| Add a server | Paste a URL. The proxy checks it and says which sign-in it needs, or why it can't use it |
+| Add a login | Choose a label, a note and a sign-in type, then sign in |
+| Server | See its logins and their states, test, edit, reconnect or remove them |
+| New profile | Name it and pick its logins |
+| Profile | Turn tools on and off, with logins side by side. See and remove its apps |
+| Connect an app | Copy the setup for Claude Code, Codex or another app |
+| Sign in, then approve an app | The page an app opens in your browser |
+| New tools | Review what a server added or changed |
+| Activity | Filter calls by profile, login and problems |
+
+- The look is technical, minimal and compact. It's made for a desktop, and on a phone it only has to work.
+- Dark and light follow the system. There is no switch for it.
+- Nothing is shown unless it helps you notice a problem or do something.
+- The accepted mockup uses JetBrains Mono for names and numbers and Chakra Petch for the rest, near-black `#080b0d` or pale grey `#dfe5e8` behind, teal `#5ff0d0` or `#008066` for what is live, and amber `#ffb03a` or `#805600` for problems. It's a starting point, not something to match exactly.
+- Activity is kept for 30 days. It never stores what was sent or returned.
+- The setup command asks whether a profile should **replace** the general one in that project or be **added** beside it. Replacing is the default, because otherwise the project keeps every account in the general profile.
+
+## Running it
+
+Three containers under Compose, on a machine that only your own devices can reach:
+
+```mermaid
+flowchart LR
+  subgraph machine["Your always-on machine, behind private HTTPS"]
+    D["dashboard: serves the pages, forwards the rest"]
+    B["backend: profiles, sign-ins, tool calls"]
+    DB[("postgres: only the backend reaches it")]
+    D --> B --> DB
+  end
+  Br["Your browser"] -->|"port 8443"| D
+  Ap["Apps"] -->|"port 443"| B
+  B --> R["Remote MCP servers"]
+  B --> L["Servers on your own computer, behind a key check"]
+```
+
+| Address | What it serves |
+|---|---|
+| The machine's HTTPS name | Profile URLs, and the parts of sign-in that apps call |
+| Same name, port `8443` | Dashboard, app approval page, and the callback from servers |
+
+- The supported setup gets its HTTPS name from [Tailscale](https://tailscale.com/kb/1153/enabling-https), so there is no certificate authority to run and no domain to buy.
+- One setting holds the public address, and everything else is derived from it.
+- Behind it, the two ports are `127.0.0.1:881` for apps and `127.0.0.1:880` for the dashboard. An ordinary user of the machine can't take ports that low while the proxy is stopped.
+- Postgres is on its own isolated network. The backend runs as an unused user number, so no other account can read its key.
+- **Servers on your own computer** get their own private address. A server without a key needs a small gate in front that checks one. The setup guide has a ready file for that; the gate isn't part of the app. `localhost` addresses are refused, with this explanation.
+- **Updates:** merging never deploys. You run one command on your own computer and type a confirmation. The machine's address and settings are in a file that is never committed. It accepts only a version that GitHub built and fully retested from `main`, and shows any change to the checks since your last deploy. It backs up, copies the images over, and rolls back if the new version isn't healthy.
+- Database changes only add, so the previous version still starts.
+- **After each deploy,** the same command checks the running app: the page loads over HTTPS, the version is right, a call without a token is refused, and every login's state is what it was before.
+- **If the app stops,** you get an email. The backend pings an outside service, such as Healthchecks.io, every few minutes, and the email goes out when the pings stop. The ping says only that the app is alive.
+- **A status page** shows the version, uptime, error counts and login states, with no credentials or call contents. It has its own read-only key.
+- **Backups:** one command makes an encrypted copy of the database and key, and another machine collects it. Only you hold what opens it, and it isn't kept on the machine that makes the backup. A restore is tested before you rely on it.
+
+## Safety
+
+- The dashboard has one password, set with a one-time code from the backend's log. A command resets it.
+- Stored credentials are encrypted before they reach Postgres. The key is a file outside it.
+- App tokens and keys are stored only as hashes.
+- Unknown web origins and host names are rejected.
+- Keys in URLs are kept out of logs and errors.
+- The app has no demo mode and no built-in password.
+- **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
+
+## Testing
+
+The main risk is a call that goes through the wrong login while everything looks fine. So the test servers are the judge, not the proxy.
+
+- **Each test server keeps its own record of which account every call used.** Tests compare against that record, never only against what the proxy or an app reports. Claude Code can report success after a wrong-login call, or with a wrong key.
+- **Test servers are written in TypeScript with a different MCP library,** so a bug in the proxy's library can't hide in both.
+- **Every rule about logins, access or routing has a test with random input,** because fixed input can be answered with fixed output.
+- **Tests that many calls at once depend on run them at once.** One call after another never showed a mix-up that only happens under load.
+- **The same code gets the same result.** Tool and image versions are pinned, tests use a clock they control, and a scripted stand-in plays the model. Random tests use a fixed seed on pull requests and new seeds on `main`, so an old rare bug doesn't block an unrelated change. A seed that failed is kept as a permanent case.
+- **Tests start what they need themselves,** such as Postgres and the test servers, so plain `cargo test` works everywhere. Example tests use the app from outside, so they build before its code exists.
+- **A test that something doesn't happen first shows that the app works.** Otherwise it passes when nothing runs.
+- **The clock tests can move is left out of release builds.** Tests set a password on the normal first-visit screen.
+- **Each fake credential contains a marker.** A search of logs, pages, replies and the database must find none.
+- **Bugs are planted on purpose,** such as a connection shared by two logins or a skipped key check. Every one must turn a check red.
+- **Database checks run against a live database,** because the copies `sqlx` saves for building offline still pass after a column is gone.
+- **Every bug found becomes a permanent test before its fix merges.**
+- **Tests with a real model report and don't block.** The exception is a call from the wrong login, which stops everything.
+- **The whole app is tested too:** with real Claude Code and Codex, a real browser, the [official MCP tests](https://github.com/modelcontextprotocol/conformance) on old and new versions, and an ARM build before a release. Each joins `pipeline/checks.json` in the step that first needs it.
+
+## Uses
+
+| # | You do this | It works when | Proven by |
+|---|---|---|---|
+| 1 | Paste any MCP server's URL | Its tools appear and can be called, with no change to the proxy | Test servers, one replaying a real server's public tool list |
+| 2 | Sign in the way that server needs | All four sign-in types work | A real call after each type, through a real browser |
+| 3 | Use two logins to one server in one request | Results are labeled by login, and each call uses the right one | The record shows each account once |
+| 4 | Make a profile for a project | That project sees only the logins you picked | A call to a login outside the profile is refused |
+| 5 | Add a profile to Claude Code, Codex or another app | It needs only a URL and one browser sign-in, and no server asks you again | Both apps call a tool, and still can after their tokens expire |
+| 6 | Turn on only some of a server's tools | The app sees those and no others | Calls to the rest are refused |
+| 7 | Call a tool that asks for approval | Only the app that made the call is asked, and nothing happens until you approve | Accepted, declined and ignored prompts, with two apps connected, on each pair of versions |
+| 8 | Add a server that runs on your own computer | It works like any other server | A test server on a separate network, behind a key check |
+| 9 | Put servers on old and new MCP versions in one profile | Tools from both work | One test server of each kind |
+| 10 | A login expires or is revoked | Only its tools fail, with a link to reconnect. The rest keeps working | Many calls at the moment it expires cause one refresh |
+| 11 | A server is down | The message says it can't be reached, not that you need to sign in | A test server that stops, stalls and cuts off |
+| 12 | The machine restarts | Every login works with no new sign-in | Every container killed and restarted, once with a wrong clock |
+| 13 | Turn a tool off while an app is still open | The call is refused, even if the app still shows the tool | It never reaches the record |
+| 14 | A server adds a tool or changes what one says | A new tool stays off, and a changed one is flagged | A test server that does both |
+| 15 | Several apps make many calls at once | Every call uses the right login | Every call is in the record once, from the right login |
+
+Also needed before v1 is done: a restore into an empty copy, an update and rollback with data in place, and refusal of a wrong password, a removed app and another profile's token.
+
+## Build order
+
+Each step ends with something Gus can try. The app isn't on the real machine until step 3.
+
+| Step | What gets built | Uses it proves |
+|---|---|---|
+| 1. First real call | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. No dashboard, no sign-in pages. Tests put the logins in the database. One command starts everything with a test server and made-up logins, and one says which part isn't running and how to fix it. Neither is part of the app | The core of 3 and 15 |
+| 2. Thin version | App sign-in through the browser and one plain dashboard page: set the password, add a server by URL, put it in a profile, see and remove apps. Claude Code and Codex both sign in, call a tool and answer an approval prompt from a server on the new version | 5, and 7 for that version |
+| 3. On the real machine | The thin version deployed, with a practiced update and rollback, the check after each deploy, and the alert. There are no tool switches yet, so it only gets servers that need no sign-in | 1 and 5 |
+| 4. Logins and profiles | Fixed keys, then automatic sign-in, then your own client ID, with several logins per server, and the tool switches. The whole app gets a security review before real logins go in | 2, 3, 4, 6, 10, 12, 13 and 15 |
+| 5. Tools and failures | Tool changes, old MCP versions, servers on your own computer, and error states | 7 on every version, 8, 9, 11 and 14 |
+| 6. Full dashboard | Every screen above | 1 to 4 and 6, start to finish |
+| 7. Backup and a real week | Encrypted backup, a tested restore, then a week of normal use | All 15 |
+
+Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come with them, so a real account never exposes every tool.
+
+## Examples
+
+Gus approves each step's examples before it's built. Each one becomes a test with the name shown, written before the code by a different agent than the one that builds it. Tests still on the not-built-yet list have no code yet.
+
+### Step 1
+
+`work` and `home` are two made-up accounts on a test server.
+
+| Test | When | Then |
+|---|---|---|
+| `each_login_gets_its_own_call` | I ask Claude Code for something from my work login and my home login | the test server's record shows one call from each |
+| `many_calls_at_once` | Several apps make hundreds of calls at once | every call arrives once, from the right login |
+| `a_mixup_is_noticed` | Someone plants a bug that mixes up the two logins | the tests turn red, even though Claude Code says all went well |
+| `logins_survive_a_restart` | I restart everything | both logins still work |
+| `a_wrong_key_is_refused` | An app uses a wrong key, or none | it's refused, and nothing reaches the test server |
+| `a_login_outside_the_profile_is_refused` | An app calls a login that isn't in its profile | it's refused, and nothing reaches the test server |
+| `login_keys_stay_secret` | I make a call that uses a login's key, then search the database and the logs for that key | the call worked, and I find nothing |
+
+## Stack
+
+- **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum, sqlx and [oauth-provider](https://crates.io/crates/oauth-provider) for app sign-in. `rmcp` and `oauth-provider` are pinned exactly.
+- `oauth-provider` is new, so it sits behind a small interface of ours. A separate sign-in server would add a container and its own accounts, and writing it by hand is easy to get wrong.
+- **Dashboard:** React, Vite and TypeScript with TanStack Query and Router, Tailwind and shadcn/ui. API types are generated from the backend.
+
+Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
+
+### Known traps
+
+Found by testing or by reading source in December 2026, with rmcp 3.17.0 and oauth-provider 0.1.4. Check them again when upgrading.
+
+- `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
+- `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.
+- `rmcp` refuses sign-in addresses on private networks unless told to allow them.
+- `rmcp` replaces per-call `_meta` with the connection's own. Send each app's prompt support through the request options.
+- Relay old-style prompts inside the handler of the call that caused them. Forwarding them from the client side mixes up calls.
+- A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back.
+- If a tool marks parameters with `x-mcp-header`, they must also be sent as headers. `rmcp` does that only after listing tools on the same connection.
+- Hide tools that can only run as MCP tasks.
+- `oauth-provider` fixes its list of profiles at start. Rebuild it when a profile is added or removed. Rate limits and form protection are ours to add.
+- Advertise `iss` support, or Codex refuses an approval page on another port.
+- The deploy command must check that the images came from the release workflow on `main`, and fetch them by digest. A tag can be overwritten from another branch.
+- `cargo test` reports success when it finds no tests. `cargo nextest` fails.
+- Claude Code cancels approval prompts when nobody is there. A test-only `Elicitation` hook can answer them.
