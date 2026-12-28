@@ -20,14 +20,13 @@ test("the first visit sets the password", async ({ page }) => {
   await expect(button(page, "Sign out")).toHaveCount(0);
   await expect(page.locator("main")).toContainText("docker compose logs backend");
 
-  await button(page, "Set password").click();
+  // The code works once, so a double click has to send it once.
+  await button(page, "Set password").dblclick();
   await expect(button(page, "Sign out")).toBeVisible();
   await expect(field(page, "One-time code")).toHaveCount(0);
-  expect(backend.requests).toContainEqual({
-    request: "POST /api/password",
-    query: "",
-    body: { code: "abc123", password: "made up password" },
-  });
+  expect(backend.requests.filter(({ request }) => request.startsWith("POST"))).toEqual([
+    { request: "POST /api/password", query: "", body: { code: "abc123", password: "made up password" } },
+  ]);
 });
 
 for (const { request, state, status, sentence, fields, name } of [
