@@ -6,7 +6,12 @@ import { queryClient } from "./api";
 import "./index.css";
 import { routeTree } from "./routeTree.gen";
 
-const router = createRouter({ routeTree });
+const router = createRouter({
+  routeTree,
+  // An app's request to `/approve` has to stay as it came. The router would write `1e3` back as `1000`.
+  parseSearch: (text) => ({ text }),
+  stringifySearch: ({ text }) => text ?? "",
+});
 
 declare module "@tanstack/react-router" {
   interface Register {
