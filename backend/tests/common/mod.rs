@@ -5,15 +5,29 @@
 //! - `backend` reads DATABASE_URL, KEY_FILE (32 bytes) and LISTEN, and logs "listening on ADDRESS" once it's ready.
 //! - `seed` reads the first two, and {"logins": [{label, url, key}], "profiles": [{id, logins, key}]} on its input.
 //!   It isn't part of the app. A profile's key is the one that its app uses.
-//! - A profile's URL is http://ADDRESS/p/ID/mcp.
+//! - A profile's URL is PUBLIC_ADDRESS/p/ID/mcp.
+//!
+//! From step 2 on, `backend` also reads:
+//! - PUBLIC_ADDRESS, what apps use, without a path. DASHBOARD_PORT, the dashboard's port on the same host.
+//! - LISTEN_DASHBOARD, where it serves `/api` for the dashboard's web server and nobody else.
+//! - TEST_CLOCK, in debug builds only: a file with the number of seconds to add to the time, read at every use.
+//!
+//! As long as there's no password, it logs "The one-time code for the dashboard is CODE" at each start.
+//! The image from `dashboard/` reads LISTEN and BACKEND, the address of LISTEN_DASHBOARD.
 #![allow(dead_code)] // Each test file uses a part of this.
+
+mod app;
+mod browser;
+
+pub use app::*;
+pub use browser::*;
 
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    net::TcpListener,
+    net::{TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::LazyLock,
@@ -76,7 +90,7 @@ fn docker(arguments: &[&str]) -> String {
 }
 
 /// Repeats `attempt` until it returns something.
-async fn wait_for<T>(what: &str, mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
+pub async fn wait_for<T>(what: &str, mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(30) {
         if let Some(found) = attempt().await {
@@ -109,8 +123,13 @@ impl Drop for Container {
     }
 }
 
-/// The image with the test server and Claude Code. Docker builds it once and then only compares the files.
-static TEST_SERVERS: LazyLock<String> = LazyLock::new(|| {
+/// The image with the test server, Claude Code and Codex. Docker builds each image once and then only compares the files.
+static TEST_SERVERS: LazyLock<String> = LazyLock::new(|| build("test-servers", &[]));
+static BROWSER: LazyLock<String> = LazyLock::new(|| build("test-servers", &["--target=browser"]));
+static DASHBOARD: LazyLock<String> = LazyLock::new(|| build("dashboard", &[]));
+
+/// Builds the image of one of the repository's folders.
+fn build(folder: &str, arguments: &[&str]) -> String {
     let mut build = Command::new("docker");
     build.args([
         "build",
@@ -123,10 +142,21 @@ static TEST_SERVERS: LazyLock<String> = LazyLock::new(|| {
     if let Ok(certificates) = env::var("NODE_EXTRA_CA_CERTS") {
         build.arg(format!("--secret=id=ca,src={certificates}"));
     }
-    run(build.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../test-servers")))
-        .trim()
-        .to_owned()
-});
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(folder);
+    run(build.args(arguments).arg(folder)).trim().to_owned()
+}
+
+/// A port that nobody uses. The system gives these to nobody by itself, so it's still free after a restart.
+fn free_port() -> u16 {
+    loop {
+        let port = fastrand::u16(10_000..30_000);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
 
 /// One request that reached the test server. Without an account, its key was wrong or missing.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -144,14 +174,39 @@ pub struct TestServer {
 
 impl TestServer {
     pub async fn start(accounts: &[&str]) -> Self {
-        let accounts: Value = accounts
+        let accounts = accounts
             .iter()
             .map(|account| (key_of(account), json!(account)))
             .collect();
+        Self::start_at("127.0.0.1", accounts, "ASKS=").await
+    }
+
+    /// One that needs no sign-in, at an address that isn't `localhost`. It also has the tool `delete`, which asks first.
+    /// Whoever sends it a key is refused, so it notices an app's access that is passed on to it.
+    pub async fn open() -> Self {
+        Self::start_outside(json!({ "": "open" })).await
+    }
+
+    /// One at an address like that which needs a key.
+    pub async fn locked() -> Self {
+        Self::start_outside(json!({ key_of("work"): "work" })).await
+    }
+
+    async fn start_outside(accounts: Value) -> Self {
+        // This only asks the system which of its addresses it would use. It sends nothing.
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket
+            .connect("192.0.2.1:9")
+            .expect("this machine has no network");
+        let address = socket.local_addr().unwrap().ip().to_string();
+        Self::start_at(&address, accounts, "ASKS=1").await
+    }
+
+    async fn start_at(address: &str, accounts: Value, setting: &str) -> Self {
         let container = Container::start(&[
-            "--publish=127.0.0.1::8000",
-            "--env",
-            &format!("ACCOUNTS={accounts}"),
+            &format!("--publish={address}::8000"),
+            &format!("--env=ACCOUNTS={accounts}"),
+            &format!("--env={setting}"),
             &TEST_SERVERS,
         ]);
         let server = Self {
@@ -169,6 +224,12 @@ impl TestServer {
             .json()
             .await
             .ok()
+    }
+
+    /// What its tool `delete` has deleted.
+    pub async fn deleted(&self) -> Vec<String> {
+        let url = format!("http://{}/deleted", self.address);
+        reqwest::get(url).await.unwrap().json().await.unwrap()
     }
 
     /// Its MCP address.
@@ -261,13 +322,7 @@ pub struct Database {
 
 /// A database with nothing in it, not even tables.
 pub async fn empty_database() -> Database {
-    // A port that Docker picks would change with a restart. The system gives these to nobody by itself.
-    let port = loop {
-        let port = fastrand::u16(10_000..30_000);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            break port;
-        }
-    };
+    let port = free_port();
     let container = Container::start(&[
         &format!("--publish=127.0.0.1:{port}:5432"),
         "--env=POSTGRES_PASSWORD=postgres",
@@ -329,13 +384,28 @@ impl Database {
     }
 }
 
-/// The backend and its database, with two profiles.
+/// Sends the requests. Making one takes a while, so calls that each made their own wouldn't really come at once.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .unwrap()
+});
+
+/// The backend and its database, and the dashboard if the test uses one.
 pub struct Proxy {
     backend: Child,
-    address: String,
+    ports: Ports,
     database: Database,
     folder: PathBuf,
-    client: reqwest::Client,
+    dashboard: Option<Container>,
+}
+
+/// Where the backend listens, and where the dashboard is.
+struct Ports {
+    apps: u16,
+    api: u16,
+    dashboard: u16,
 }
 
 impl Proxy {
@@ -366,36 +436,60 @@ impl Proxy {
 
     /// Starts on a system that has these certificates, as one text, instead of the ones that are really there.
     pub async fn start_trusting(setup: &Value, certificates: Option<&str>) -> Self {
+        Self::start_new(|database, folder| {
+            if let Some(certificates) = certificates {
+                fs::write(folder.join("certificates"), certificates).unwrap();
+            }
+            fs::write(folder.join("setup.json"), setup.to_string()).unwrap();
+            let done = program("seed", database, folder)
+                .stdin(fs::File::open(folder.join("setup.json")).unwrap())
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "seed failed: {}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        })
+        .await
+    }
+
+    /// Starts as on the first day, with a dashboard and nothing in the database.
+    pub async fn start_empty() -> Self {
+        // First, so nothing has to stop when it can't be built.
+        let image = &*DASHBOARD;
+        let mut proxy = Self::start_new(|_, _| ()).await;
+        proxy.dashboard = Some(Container::start(&[
+            "--network=host",
+            &format!("--env=LISTEN=:{}", proxy.ports.dashboard),
+            &format!("--env=BACKEND=127.0.0.1:{}", proxy.ports.api),
+            image,
+        ]));
+        wait_for("The dashboard", async || {
+            let page = reqwest::get(proxy.dashboard()).await.ok()?;
+            page.status().is_success().then_some(())
+        })
+        .await;
+        proxy
+    }
+
+    async fn start_new(fill: impl FnOnce(&Database, &Path)) -> Self {
         let database = empty_database().await;
         let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("key"), [7; 32]).unwrap();
-        if let Some(certificates) = certificates {
-            fs::write(folder.join("certificates"), certificates).unwrap();
-        }
-        fs::write(folder.join("setup.json"), setup.to_string()).unwrap();
-        let mut seed = program("seed", &database, &folder);
-        let done = seed
-            .stdin(fs::File::open(folder.join("setup.json")).unwrap())
-            .output()
-            .unwrap();
-        assert!(
-            done.status.success(),
-            "seed failed: {}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-
-        let (backend, address) = start_backend(&database, &folder, "127.0.0.1:0").await;
+        fill(&database, &folder);
+        let ports = Ports {
+            apps: free_port(),
+            api: free_port(),
+            dashboard: free_port(),
+        };
         Self {
-            backend,
-            address,
+            backend: start_backend(&database, &folder, &ports).await,
+            ports,
             database,
             folder,
-            // Making one takes a while, so calls that each made their own wouldn't really come at once.
-            client: reqwest::Client::builder()
-                .pool_max_idle_per_host(0)
-                .build()
-                .unwrap(),
+            dashboard: None,
         }
     }
 
@@ -405,8 +499,29 @@ impl Proxy {
         self.backend.wait().unwrap();
         self.stop_database();
         self.start_database().await;
-        (self.backend, self.address) =
-            start_backend(&self.database, &self.folder, &self.address).await;
+        self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
+    }
+
+    /// Makes the backend believe that this much more time has passed.
+    pub fn wait_an_hour(&self) {
+        let clock = self.folder.join("clock");
+        let already = fs::read_to_string(&clock).unwrap_or("0".into());
+        let seconds = already.parse::<u64>().unwrap() + 3601;
+        fs::write(clock, seconds.to_string()).unwrap();
+    }
+
+    /// The dashboard's address.
+    pub fn dashboard(&self) -> String {
+        format!("http://localhost:{}", self.ports.dashboard)
+    }
+
+    /// The one-time code for the first visit.
+    pub fn code(&self) -> String {
+        let logs = self.logs();
+        let (_, rest) = logs
+            .rsplit_once("The one-time code for the dashboard is ")
+            .unwrap_or_else(|| panic!("no code in the log:\n{logs}"));
+        rest.split_whitespace().next().unwrap().to_owned()
     }
 
     pub fn stop_database(&self) {
@@ -444,13 +559,16 @@ impl Proxy {
     }
 
     pub fn url(&self) -> String {
-        format!("http://{}/p/{PROFILE}/mcp", self.address)
+        format!("{}/p/{PROFILE}/mcp", self.ports.public())
     }
 
     /// Whether `backend health` finds nothing wrong.
     pub fn healthy(&self) -> bool {
         let mut health = program("backend", &self.database, &self.folder);
-        let done = health.arg("health").env("LISTEN", &self.address).output();
+        let done = health
+            .arg("health")
+            .env("LISTEN", self.ports.listen())
+            .output();
         done.unwrap().status.success()
     }
 
@@ -490,15 +608,24 @@ impl Proxy {
         method: &str,
         parameters: Value,
     ) -> Reply {
+        Self::send_to(&self.url(), headers, method, parameters).await
+    }
+
+    /// The same, to the profile with this URL.
+    pub async fn send_to(
+        url: &str,
+        headers: &[(&str, &str)],
+        method: &str,
+        parameters: Value,
+    ) -> Reply {
         let mut parameters = parameters;
         parameters["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
             "io.modelcontextprotocol/clientCapabilities": {},
         });
-        let mut request = self
-            .client
-            .post(self.url())
+        let mut request = CLIENT
+            .post(url)
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2026-07-28")
             .header("mcp-method", method);
@@ -525,6 +652,30 @@ impl Proxy {
         Reply {
             status,
             message: serde_json::from_str(answer).unwrap_or_default(),
+            text,
+        }
+    }
+
+    /// Asks for the tools of the profile with this URL, with an app's access.
+    pub async fn list_tools(url: &str, token: &str) -> Reply {
+        let authorization = format!("Bearer {token}");
+        let headers = [("authorization", &*authorization)];
+        Self::send_to(url, &headers, "tools/list", json!({})).await
+    }
+
+    /// Sends a request to the dashboard without its page, from someone who isn't signed in.
+    pub async fn ask(&self, method: &str, path: &str, body: &Value) -> Reply {
+        let method = method.parse().unwrap();
+        let request = reqwest::Client::new()
+            .request(method, self.dashboard() + path)
+            .header("origin", self.dashboard())
+            .json(body);
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        Reply {
+            status,
+            message: serde_json::from_str(&text).unwrap_or_default(),
             text,
         }
     }
@@ -563,18 +714,13 @@ impl Proxy {
             &TEST_SERVERS,
             "node",
             "claude.ts",
+            &json!(uses).to_string(),
             &self.url(),
             APP_KEY,
-            &json!(uses).to_string(),
         ]);
-        let messages = output
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok());
-        messages
-            .filter_map(|message| message["message"]["content"].as_array().cloned())
-            .flatten()
-            .filter(|part| part["type"] == "tool_result")
-            .map(|part| part["is_error"] != true)
+        tool_results(&output)
+            .into_iter()
+            .map(|(worked, _)| worked)
             .collect()
     }
 }
@@ -624,8 +770,19 @@ pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     program
 }
 
-/// Returns the program and the address it says it listens on.
-async fn start_backend(database: &Database, folder: &Path, listen: &str) -> (Child, String) {
+impl Ports {
+    fn listen(&self) -> String {
+        format!("127.0.0.1:{}", self.apps)
+    }
+
+    /// What apps use.
+    fn public(&self) -> String {
+        format!("http://localhost:{}", self.apps)
+    }
+}
+
+/// Returns the program once it says that it listens.
+async fn start_backend(database: &Database, folder: &Path, ports: &Ports) -> Child {
     let log = fs::File::options()
         .create(true)
         .append(true)
@@ -633,19 +790,22 @@ async fn start_backend(database: &Database, folder: &Path, listen: &str) -> (Chi
         .unwrap();
     let start = log.metadata().unwrap().len() as usize;
     let mut backend = program("backend", database, folder)
-        .env("LISTEN", listen)
+        .env("LISTEN", ports.listen())
+        .env("LISTEN_DASHBOARD", format!("127.0.0.1:{}", ports.api))
+        .env("PUBLIC_ADDRESS", ports.public())
+        .env("DASHBOARD_PORT", ports.dashboard.to_string())
+        .env("TEST_CLOCK", folder.join("clock"))
         .stdout(log.try_clone().unwrap())
         .stderr(log)
         .spawn()
         .unwrap();
-    let address = wait_for("The backend", async || {
+    wait_for("The backend", async || {
         let log = fs::read_to_string(folder.join("log")).unwrap();
         if let Some(status) = backend.try_wait().unwrap() {
             panic!("the backend stopped with {status}:\n{log}");
         }
-        let (_, rest) = log[start..].split_once("listening on ")?;
-        Some(rest.split_once('\n')?.0.trim().to_owned())
+        log[start..].contains("listening on").then_some(())
     })
     .await;
-    (backend, address)
+    backend
 }

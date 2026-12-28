@@ -1,10 +1,11 @@
 // Runs the real Claude Code without a real model: a stand-in answers with one round of tool calls, then with "Done.".
-// Usage: claude.ts URL KEY '[{"name": "work__send", "input": {…}}, …]'. Prints what Claude Code reports, one JSON object a line.
+// Usage: claude.ts '[{"name": "work__send", "input": {…}}, …]' [URL KEY]. Prints what Claude Code reports, one JSON object a line.
+// Without a URL and a key, it uses the server called "proxy" that Claude Code already knows and is signed in to.
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const [url, key, calls] = process.argv.slice(2);
+const [calls, url, key] = process.argv.slice(2);
 const uses = JSON.parse(calls).map((call: { name: string; input: object }, at: number) =>
   ({ type: "tool_use", id: `toolu_${at}`, name: `mcp__proxy__${call.name}`, input: call.input }));
 
@@ -31,8 +32,10 @@ const model = createServer(async (request, response) => {
   else answer(response, model, [{ type: "text", text: "Done." }], "end_turn");
 }).listen(0, "127.0.0.1", () => {
   const servers = { mcpServers: { proxy: { type: "http", url, headers: { Authorization: `Bearer ${key}` } } } };
+  const settings = { hooks: { Elicitation: [{ hooks: [{ type: "command", command: "node /test-servers/answer.ts", timeout: 600 }] }] } };
   const claude = spawn("node_modules/.bin/claude", [
-    "-p", "Go", "--strict-mcp-config", "--mcp-config", JSON.stringify(servers), "--allowedTools", "mcp__proxy",
+    "-p", "Go", ...(url ? ["--strict-mcp-config", "--mcp-config", JSON.stringify(servers)] : []),
+    "--settings", JSON.stringify(settings), "--allowedTools", "mcp__proxy",
     "--output-format", "stream-json", "--verbose",
   ], {
     stdio: ["ignore", "inherit", "inherit"],
