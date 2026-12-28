@@ -9,7 +9,7 @@ export default defineConfig({
   },
   projects: [
     { name: "light", use: { colorScheme: "light" } },
-    { name: "dark", use: { colorScheme: "dark" }, testIgnore: ["fake.spec.ts", "image.spec.ts"] },
+    { name: "dark", use: { colorScheme: "dark" }, testIgnore: "image.spec.ts" },
   ],
   webServer: {
     command: "tests/serve.sh",

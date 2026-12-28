@@ -6,7 +6,7 @@
 @import "@fontsource/jetbrains-mono/600.css";
 @import "tailwindcss";
 
-/* The look of docs/mockup/. Colors have the names that shadcn/ui's components use, and `live` and `problem` are ours. */
+/* The look that docs/design.md describes. Colors have the names that shadcn/ui's components use, and `live` and `problem` are ours. */
 @theme {
   --color-*: initial;
   --color-background: light-dark(#dfe5e8, #080b0d);

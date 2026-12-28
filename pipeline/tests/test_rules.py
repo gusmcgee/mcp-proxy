@@ -326,11 +326,10 @@ class Listed(unittest.TestCase):
         paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
         self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])
 
-    def test_only_pictures_and_what_a_tool_made_are_kept_from_the_reviewers(self):
-        for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md", "backend/.sqlx/query-0a1b.json",
-                     "dashboard/src/api.gen.ts", "dashboard/src/routeTree.gen.ts", "docs/mockup/home-dark.png"]:
+    def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
+        for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md", "backend/.sqlx/query-0a1b.json"]:
             self.assertTrue(rules.matches(path, REAL["generated"]), path)
-        for path in ["backend/src/lib.rs", ".claude/cloud-setup.sh", "backend/.sqlx/mod.rs", "dashboard/src/other.gen.ts"]:
+        for path in ["backend/src/lib.rs", ".claude/cloud-setup.sh", "backend/.sqlx/mod.rs"]:
             self.assertFalse(rules.matches(path, REAL["generated"]), path)
 
 

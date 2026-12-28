@@ -1,6 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { fake } from "./fake";
 
 for (const { address, heading } of [
   { address: "/", heading: "mcp-proxy" },
@@ -14,7 +13,6 @@ for (const { address, heading } of [
     page.on("request", (request) => {
       if (!request.url().startsWith("http://localhost:4173/")) elsewhere.push(request.url());
     });
-    await fake(page, { state: "signed_in" });
 
     await page.goto(address);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
