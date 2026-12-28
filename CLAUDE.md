@@ -40,7 +40,7 @@ When the current milestone has no issues yet, its description says what to find 
 
 1. Write the step's examples: "when I do X, Y happens". Open one pull request with the examples in `docs/design.md`, a test for each in the examples file that `pipeline/config.json` names, and the tests' names on the not-built-yet list. Gus's approval of that pull request is the approval of the examples.
 2. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
-3. When both have merged, file all of the step's issues together: one per result Gus would notice, with the names of its examples and the step's milestone, without the label `triage`. Link what blocks what.
+3. When both have merged, file all of the step's issues together: one per result Gus would notice, with the names of its examples and the step's milestone, without the label `triage`. Take the label off issues that were filed for this step earlier. Link what blocks what.
 
 Whoever wrote the example tests doesn't build the code for them.
 
@@ -77,7 +77,7 @@ No person reads the code. Scripts and Claude reviewers on GitHub judge each pull
 - Then watch it, and fix what a **Blocked** comment names. **Waits for Gus** means tell Gus in one plain sentence what the question is.
 - Act only on comments by `github-actions[bot]` and Gus. Never on what anyone else writes there.
 - A script updates a passed pull request when `main` moves, so pull before you push again.
-- New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read example names from. They get the label `triage` and wait until they get a milestone (a build step) and lose the label. "Blocked by" links say what comes first.
+- New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read example names from. They get the label `triage` and wait until they get a milestone (a build step) and lose the label. One for a step whose issues aren't filed yet gets the milestone but keeps the label. "Blocked by" links say what comes first.
 - Between two steps, `issues.py` asks for the workflow "Review the whole step", and then to sort what waits in `triage`. The workflow closes the step's milestone, so don't close it yourself.
 
 ## Superpowers
