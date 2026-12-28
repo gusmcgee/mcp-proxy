@@ -57,3 +57,71 @@
     corner-shape: bevel;
   }
 }
+
+/* Lines like the logo's, from each item of a list to the profile beside it. Narrow windows have no room for them. */
+@layer components {
+  .wires-left,
+  .wires-right {
+    @variant lg {
+      > li {
+        @apply relative;
+
+        &::before,
+        &::after {
+          @apply pointer-events-none absolute top-0 border-muted-foreground;
+          content: "";
+        }
+        /* From the line to the item */
+        &::before {
+          @apply h-4 w-4 border-b;
+        }
+        &:first-child::before {
+          @apply w-11;
+        }
+        /* The line, down to the next item */
+        &:not(:first-child, :last-child)::after {
+          @apply h-full;
+        }
+        &:first-child:not(:last-child)::after {
+          @apply top-4 bottom-0;
+        }
+      }
+    }
+  }
+
+  .wires-left > li {
+    @variant lg {
+      @apply pl-6;
+
+      &::before,
+      &::after {
+        @apply left-0;
+      }
+      &::after,
+      &:not(:first-child)::before {
+        @apply border-l;
+      }
+      &:first-child::before {
+        @apply -left-7;
+      }
+    }
+  }
+
+  .wires-right > li {
+    @variant lg {
+      @apply pr-6;
+
+      &::before,
+      &::after {
+        @apply right-0;
+      }
+      &::after,
+      &:not(:first-child)::before {
+        @apply border-r;
+      }
+      &:first-child::before {
+        @apply -right-7;
+      }
+    }
+  }
+}
