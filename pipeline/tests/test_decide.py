@@ -119,6 +119,16 @@ class Decide(unittest.TestCase):
         # A broken rule is the author's to fix, however often.
         self.assertEqual(decide.decide(gate(blocked=["Too big."], history=history), {}, RUN)["state"], "blocked")
 
+    def test_a_fixed_problem_is_never_a_question_to_gus(self):
+        history = [{"state": "blocked", "commit": str(n)} for n in range(9)]
+        fixed = proof(False, missing=True, reviewer="earlier", title="Fixed")
+        decision = self.decide(gate(history=history), proofs={"proofs": [fixed]})
+        self.assertEqual(decision["state"], "blocked")
+        self.assertIn("finds_it", decision["reasons"][0])
+        decision = self.decide(gate(history=history), proofs={"proofs": [proof(reviewer="earlier", title="Not fixed"), fixed]}, confirmed=answers(True))
+        self.assertEqual((decision["state"], len(decision["reasons"])), ("ask", 1))
+        self.assertIn("Not fixed", decision["reasons"][0])
+
     def test_a_problem_found_just_now_is_not_called_one_that_is_still_there(self):
         history = [{"state": "blocked", "commit": str(n)} for n in range(6)]
         both = {"proofs": [proof(title="Old", reviewer="earlier"), proof(title="New")]}
@@ -369,6 +379,23 @@ class Publish(unittest.TestCase):
         with mock.patch.object(decide.github, "call", call), mock.patch.object(decide.github, "comment", self.fail), self.assertRaises(OSError):
             decide.publish("me/app", 4, "abc", "main", "pass", "text", RUN)
         self.assertEqual(calls, ["repos/me/app/statuses/abc"])
+
+
+class Current(unittest.TestCase):
+    def is_current(self, commit="now", base="main", **pull):
+        pull = {"state": "open", "head": {"sha": "now"}, "base": {"ref": "main"}, **pull}
+        with mock.patch.object(decide.github, "get", {"repos/me/app/pulls/7": pull}.get):
+            return decide.is_current("me/app", 7, commit, base)
+
+    def test_a_result_counts_only_for_the_version_and_target_it_judged(self):
+        self.assertTrue(self.is_current())
+        self.assertFalse(self.is_current(head={"sha": "newer"}))
+        self.assertFalse(self.is_current(base="release"))
+        self.assertFalse(self.is_current(state="closed"))
+
+    def test_without_a_known_target_only_the_version_counts(self):
+        self.assertTrue(self.is_current(base=None))
+        self.assertFalse(self.is_current(commit="older", base=None))
 
 
 class CarryOver(unittest.TestCase):

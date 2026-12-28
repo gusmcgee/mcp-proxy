@@ -132,13 +132,15 @@ def decide(gate, found, run):
             return too_long
         answers = {answer["number"]: answer for answer in confirmed["answers"]}
 
-    reasons, findings, remarks = [], [], []
+    reasons, findings, remarks, stuck = [], [], [], []
     for number, proof in enumerate(proofs):
         finding = proof["finding"]
         if proof["ask"] and answers[number]["wanted"]:
             findings.append({**finding, "output": proof["output"]})
             if finding["reviewer"] == "script":  # It listed every edited test. The reviewer says which one matters.
                 findings[-1]["why"] = answers[number]["why"]
+            if finding["reviewer"] == "earlier":
+                stuck.append(f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}")
         elif proof["ask"]:
             remarks.append({**finding, "note": answers[number]["why"]})
         elif proof["missing"]:
@@ -152,8 +154,7 @@ def decide(gate, found, run):
         known = [finding["title"] for finding in findings]
         findings += [finding for finding in gate["open"] if finding["title"] not in known]
         return result("blocked", reasons, findings=findings, remarks=remarks, app=app, later=ask)
-    # Something found just now is the author's turn, however many other problems were fixed before.
-    stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings if finding["reviewer"] == "earlier"]
+    # Something found just now is the author's turn, however many other problems were fixed before. So is a missing test.
     if stuck and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
         return result("ask", ask + stuck, findings=findings, remarks=remarks)
     if findings:
