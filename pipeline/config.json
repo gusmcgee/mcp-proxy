@@ -15,6 +15,7 @@
     "/placeholder/DESIGN.md"
   ],
   "manifests": ["Cargo.toml", "package.json"],
+  "plans": ["/docs/superpowers/plans/"],
   "docs": ["*.md", "LICENSE*", ".gitignore"],
   "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
   "migrations": ["migrations/"],

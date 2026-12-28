@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
 import rules
+import start
 from rules import Change, File
 
 CONFIG = json.loads((ROOT / "config.json").read_text())
@@ -56,6 +57,15 @@ class Size(Case):
 
     def test_501_lines_are_too_many(self):
         self.assert_blocked(self.judge(File(APP, added=["x"] * 401, removed=["y"] * 100)), "501 changed lines")
+
+    def test_a_plan_on_its_own_may_be_long_and_needs_no_issue(self):
+        plan = File("docs/superpowers/plans/step-1.md", status="A", added=["x"] * 900)
+        verdict = self.judge(plan, body="The plan of step 1")
+        self.assert_clean(verdict)
+        self.assertIn("code", verdict["reviewers"])
+        verdict = self.judge(plan, File(APP, added=["x"]), body="")
+        self.assert_blocked(verdict, "901 changed lines")
+        self.assert_blocked(verdict, "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
         verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("placeholder/Cargo.lock", added=["x"] * 900))
@@ -417,6 +427,44 @@ class Load(unittest.TestCase):
         self.assertEqual(rules.patch_id(self.repo, base, self.git("rev-parse", "HEAD")), before)
         self.write(APP, "one\ntwo\nthree\nfour\nFIVE \n")
         self.assertNotEqual(rules.patch_id(self.repo, base, self.commit()), before)
+
+    def update(self, edit=None):
+        """A judged commit, and then a merge of `main` into it, with an edit of its own if asked."""
+        self.git("switch", "-q", "-c", "work")
+        self.write(APP, "one\ntwo\nTHREE\nfour\nfive\n")
+        judged = self.commit()
+        self.git("switch", "-q", "main")
+        self.write(APP, "ONE\ntwo\nthree\nfour\nfive\n")
+        base = self.commit()
+        self.git("switch", "-q", "work")
+        self.git("merge", "-q", "--no-commit", "main")
+        if edit:
+            self.write(APP, edit)
+        return judged, base, self.commit()
+
+    def test_an_update_from_the_target_is_recognised_next_to_a_neighbours_edit(self):
+        judged, base, head = self.update()
+        self.assertNotEqual(rules.patch_id(self.repo, self.base, judged), rules.patch_id(self.repo, base, head))
+        self.assertTrue(rules.only_updated(self.repo, judged, head, base))
+
+    def test_an_update_with_an_edit_in_it_is_a_new_version(self):
+        judged, base, head = self.update("ONE\ntwo\nTHREE\nfour\nfive, and more\n")
+        self.assertFalse(rules.only_updated(self.repo, judged, head, base))
+
+    def test_an_update_keeps_the_answer_given_before_it_and_an_edit_does_not(self):
+        judged, base, head = self.update()
+        history = [{"state": "pass", "commit": judged, "base": "main", "patch": "p", "approved": ["yes"], "open": []}, {"state": "broken", "commit": "x"}]
+        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, base, head), "main")["approved"], ["yes"])
+        self.write(APP, "ONE\ntwo\nTHREE\nfour\nFIVE\n")
+        edited = self.commit()
+        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, base, edited), "main")["approved"], [])
+
+    def test_only_a_merge_of_the_target_is_an_update(self):
+        judged, base, head = self.update()
+        self.assertFalse(rules.only_updated(self.repo, judged, head, self.base), "it merged something else")
+        self.assertFalse(rules.only_updated(self.repo, base, head, judged), "another commit was judged")
+        self.assertFalse(rules.only_updated(self.repo, self.base, judged, base), "it's no merge")
+        self.assertFalse(rules.only_updated(self.repo, "0" * 40, head, base), "that commit is gone")
 
 
 if __name__ == "__main__":

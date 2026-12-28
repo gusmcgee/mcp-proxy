@@ -104,8 +104,13 @@ class Works(unittest.TestCase):
 class LimitIsPassedOn(unittest.TestCase):
     """decide.py learns from the file that each reviewer leaves when the plan's limit resets."""
 
+    def test_the_second_reviewer_hears_the_authors_side_as_a_claim(self):
+        told = confirm.write_prompt(["design", "rules"], {"unbuilt": [], "description": "Not a bug: the design says so."}, "+x", {0: {"title": "t"}})
+        self.assertRegex(told, r"(?s)author.*claim.*Not a bug")
+        self.assertIn("Nothing.", confirm.write_prompt(["design", "rules"], {"unbuilt": ["a::b"], "description": None}, "+x", {}))
+
     def leave(self, main, name, *words):
-        context = ({"generated": []}, {"commit": "abc", "unbuilt": [], "open": []}, "design", "rules")
+        context = ({"generated": []}, {"commit": "abc", "unbuilt": [], "open": [], "description": None}, "design", "rules")
         here = os.getcwd()
         with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(
                 review, context=lambda repo: context, read_change=lambda *_: "+x", ask_claude=lambda *_: ("limit", {"resets": 200})):

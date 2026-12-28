@@ -215,8 +215,10 @@ def judge(change, config):
 
     for rule in (protected, coverage, examples, tests, stored_data):
         apply(rule)
-    # When Gus has to look at all of it anyway, it needs no issue and has no size limit.
-    if not verdict["ask"] or not all(matches(f.path, config["protected"] + config["generated"]) for f in change.files):
+    # When Gus has to look at all of it anyway, it needs no issue and has no size limit. Neither does a step's plan,
+    # because its issues are filed from it.
+    free = config["plans"] + (config["protected"] + config["generated"] if verdict["ask"] else [])
+    if not all(matches(path, free) for f in change.files for path in f.paths):
         apply(size)
         apply(issue)
     return verdict
@@ -311,3 +313,17 @@ def patch_id(repo, base, head):
     diff = subprocess.run(["git", "-C", repo, *DIFF, start, head], capture_output=True, check=True).stdout
     done = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, capture_output=True, check=True)
     return done.stdout.decode().split(" ")[0]
+
+
+def only_updated(repo, judged, head, base):
+    """Whether `head` is the judged commit with its target merged in, and nobody edited anything on the way.
+
+    Lines that moved closer together change the patch id, so that alone would call it a new version.
+    """
+    parents = git(repo, "rev-list", "--parents", "-n", "1", head).split()[1:]
+    if len(parents) != 2 or parents[0] != judged:
+        return False
+    if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", parents[1], base]).returncode:
+        return False
+    merged = subprocess.run(["git", "-C", repo, "merge-tree", "--write-tree", *parents], capture_output=True, text=True)
+    return merged.returncode == 0 and merged.stdout.strip() == git(repo, "rev-parse", f"{head}^{{tree}}").strip()

@@ -10,4 +10,6 @@ labels: triage
 
 - `examples::name_of_the_test`
 
+**Plan:** the plan file, and which of its tasks belong to this
+
 **Not part of this:**

@@ -32,11 +32,12 @@ TRIES = 5  # when the judgment itself keeps crashing
 LONGEST_SLEEP = 5 * 3600  # GitHub stops a job after six hours. Only a weekly limit takes longer, and then it's tried again.
 
 
-def pause(state, resets, now):
+def pause(state, resets, now, crashes=0):
     """How many seconds to wait before trying again. `resets` says when the plan's limit does, if that's known."""
     if state == "waiting":
         return 3000 if resets is None else min(max(resets - int(now), 0) + 60, LONGEST_SLEEP)
-    return 300 if state == "broken" else 0
+    # Five minutes, then three times as long each time, because an outage of Claude or GitHub can last for hours.
+    return min(300 * 3 ** crashes, LONGEST_SLEEP) if state == "broken" else 0
 
 
 def mark(reason):
@@ -141,14 +142,18 @@ def decide(gate, found, run):
             reasons.append(f"The problem that `{finding['test']['name']}` shows is gone. Add that test to the project, so it can't come back.")
         elif finding["reviewer"] != "earlier":
             remarks.append({**finding, "note": "Its test passes."})
+    tried_enough = round_number(gate["history"], gate["commit"]) >= ASK_GUS
     app = found["proofs"].get("app") or next((review["log"] for review in reviews.values() if review["status"] == "app"), None)
     if app:
         # Whatever needed the running app wasn't checked, so what was open stays open.
         known = [finding["title"] for finding in findings]
         findings += [finding for finding in gate["open"] if finding["title"] not in known]
+        if tried_enough:
+            return result("ask", [*ask, f"The app doesn't start, after {ASK_GUS} tries."], findings=findings, remarks=remarks, app=app)
         return result("blocked", reasons, findings=findings, remarks=remarks, app=app, later=ask)
-    if findings and round_number(gate["history"], gate["commit"]) >= ASK_GUS:
-        stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings]
+    # Something found just now is the author's turn, however many other problems were fixed before.
+    stuck = [f"This problem is still there after {ASK_GUS} tries: {plain(finding['title'])}" for finding in findings if finding["reviewer"] == "earlier"]
+    if stuck and tried_enough:
         return result("ask", ask + stuck, findings=findings, remarks=remarks)
     if findings:
         return result("blocked", reasons, findings=findings, remarks=remarks, later=ask)
@@ -212,6 +217,10 @@ def make_record(decision, commit, gate):
     return record
 
 
+def count_crashes(history, commit):
+    return sum((record["state"], record["commit"]) == ("broken", commit) for record in history)
+
+
 def comment(decision, commit, gate, run, history=()):
     """`history` is for when there is no gate to read it from."""
     state, findings = decision["state"], decision["findings"]
@@ -222,7 +231,10 @@ def comment(decision, commit, gate, run, history=()):
             shown.append(f"- And {len(decision['reasons']) - 10} more.")
         lines.append("\n".join(shown))
     if state == "ask":
-        lines.append(f"Gus: if that's fine, open [this run]({run}), press **Review deployments** and approve.")
+        with_it = " **with the problem below still in it**" if findings or decision["app"] else ""
+        lines.append(f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges{with_it}, and nothing is deployed: that's only GitHub's name for the button.")
+        lines.append("**No, or a question:** say so in the project chat.")
+        lines.append("If you wrote this, don't push to it, update it or edit it until Gus answers. That would ask Gus again. It's brought up to date by itself afterwards.")
     if decision["app"]:
         lines.append("### The app doesn't start\n\nIf this looks like a network problem, run the Review workflow again for this branch.")
         lines.append(fenced(decision["app"][-3000:]))
@@ -239,9 +251,8 @@ def comment(decision, commit, gate, run, history=()):
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
             lines.append(f"Blocked round {number}. Push a fix to start over.")
-    crashes = [record for record in (gate["history"] if gate else history) if (record["state"], record["commit"]) == ("broken", commit)]
-    if state == "broken" and len(crashes) + 1 >= TRIES:
-        lines.append(f"This happened {TRIES} times, so it isn't tried again. Tell the coordinator that the pipeline itself needs fixing.")
+    if state == "broken" and count_crashes(gate["history"] if gate else history, commit) + 1 >= TRIES:
+        lines.append(f"This happened {TRIES} times, so it isn't tried again. Claude or GitHub may be down, or the pipeline is broken. Tell the coordinator.")
     elif state in ("waiting", "broken"):
         lines.append("Nothing to do. It's tried again automatically.")
     if decision["remarks"]:
@@ -291,7 +302,7 @@ def main():
     if gate:
         github.output("base", gate["base"])
     github.output("state", decision["state"])
-    github.output("pause", pause(decision["state"], decision.get("resets"), time.time()))
+    github.output("pause", pause(decision["state"], decision.get("resets"), time.time(), count_crashes(history, commit)))
 
 
 if __name__ == "__main__":

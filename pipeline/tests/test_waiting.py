@@ -114,8 +114,21 @@ class FollowUp(unittest.TestCase):
     def test_failed_tests_end_it(self):
         self.assertEqual(self.follow("running", None, "never asked"), 2)
 
-    def test_gives_up_in_the_end(self):
-        self.assertEqual(self.follow(*["running"] * 100), waiting.LOOKS)
+    def test_stays_as_long_as_the_tests_take(self):
+        self.assertEqual(self.follow(*["running"] * 100, "review"), 101)
+
+    def test_a_hiccup_of_github_does_not_end_it(self):
+        looks = []
+
+        def get(path):
+            looks.append(path)
+            raise OSError("GitHub is down")
+        with mock.patch.object(waiting.github, "get", get), mock.patch.dict("os.environ", REPOSITORY="me/app"), \
+                mock.patch.object(waiting, "follow") as follow, contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(waiting.main("4"))
+        move = follow.call_args.args[0]
+        with mock.patch.object(waiting.github, "get", get), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(move(4), "running")
 
 
 def run(commit, conclusion, repository="me/app"):

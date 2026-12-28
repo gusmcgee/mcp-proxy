@@ -42,12 +42,14 @@ class Record(unittest.TestCase):
         os.chdir(folder.name)
         Path("CLAUDE.md").write_text("rules")
 
-    def review(self, ref, status="done"):
+    def review(self, ref, status="done", done=False):
         lists = {"issues?state=open": [], "milestones?state=open": [{"number": 1, "open_issues": 0, "closed_issues": 2},
                                                                     {"number": 2, "open_issues": 1, "closed_issues": 0}]}
         config = mock.patch.object(step_review.review, "HERE", Path(self.make_pipeline()))
+        if done:
+            lists["milestones?state=open"] = lists["milestones?state=open"][1:]
         with config, mock.patch.object(step_review.github, "pages", lambda path: lists[path.split("/")[-1]]), \
-                mock.patch.object(step_review.review, "ask_claude", return_value=(status, {"findings": [FINDING]})), \
+                mock.patch.object(step_review.review, "ask_claude", side_effect=lambda *_: (status, {"findings": [FINDING]})) as self.asked, \
                 mock.patch.dict(os.environ, REPOSITORY="me/app", REF=ref):
             step_review.main("review", ".")
         return json.loads(Path("step.json").read_text())
@@ -55,11 +57,21 @@ class Record(unittest.TestCase):
     def make_pipeline(self):
         Path("reviewers").mkdir(exist_ok=True)
         Path("reviewers/step.md").write_text("look")
+        Path("reviewers/security.md").write_text("Look for secrets")
         Path("config.json").write_text('{"design": []}')
         return "."
 
     def test_it_remembers_which_steps_were_finished_when_it_started(self):
         self.assertEqual(self.review("main")["steps"], [1])
+
+    def test_the_whole_app_gets_a_security_review_too(self):
+        self.assertEqual(len(self.review("main")["findings"]), 2)
+        told = [each.args[0] for each in self.asked.call_args_list]
+        self.assertEqual(["secrets" in text for text in told], [False, True])
+
+    def test_a_step_reviewed_a_moment_ago_is_not_reviewed_again(self):
+        self.assertEqual(self.review("main", done=True), {"findings": [], "steps": []})
+        self.asked.assert_not_called()
 
     def test_reading_another_branch_reviews_no_step(self):
         self.assertEqual(self.review("drill/x")["steps"], [])

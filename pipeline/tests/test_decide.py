@@ -103,13 +103,29 @@ class Decide(unittest.TestCase):
 
     def test_the_fifth_round_is_a_question_gus_can_answer(self):
         history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
-        found = {"proofs": {"proofs": [proof()]}, "confirmed": answers(True)}
+        found = {"proofs": {"proofs": [proof(reviewer="earlier")]}, "confirmed": answers(True)}
         self.assertEqual(self.decide(gate(history=history[1:]), **found)["state"], "blocked")
         decision = self.decide(gate(history=history, ask=["It changes CLAUDE.md."]), **found)
         self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 1))
         self.assertEqual(len(decision["reasons"]), 2)
         # A broken rule is the author's to fix, however often.
         self.assertEqual(decide.decide(gate(blocked=["Too big."], history=history), {}, RUN)["state"], "blocked")
+
+    def test_a_problem_found_just_now_is_not_called_one_that_is_still_there(self):
+        history = [{"state": "blocked", "commit": str(n)} for n in range(6)]
+        both = {"proofs": [proof(title="Old", reviewer="earlier"), proof(title="New")]}
+        self.assertEqual(self.decide(gate(history=history), proofs={"proofs": [proof()]}, confirmed=answers(True))["state"], "blocked")
+        decision = self.decide(gate(history=history), proofs=both, confirmed=answers(True, True))
+        self.assertEqual((decision["state"], len(decision["findings"])), ("ask", 2))
+        self.assertEqual(["Old" in reason for reason in decision["reasons"]], [True])
+
+    def test_an_app_that_never_starts_reaches_gus_in_the_end(self):
+        history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
+        app = {"proofs": [], "app": "boom"}
+        self.assertEqual(self.decide(gate(history=history[1:]), proofs=app)["state"], "blocked")
+        decision = self.decide(gate(history=history), proofs=app)
+        self.assertEqual((decision["state"], decision["app"]), ("ask", "boom"))
+        self.assertIn("doesn't start", decision["reasons"][0])
 
     def test_a_step_that_left_nothing_behind_or_crashed_never_passes(self):
         crashed = {"status": "crashed"}
@@ -144,7 +160,7 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.pause("waiting", None, now=1000), 3000, "it doesn't say when")
         self.assertEqual(decide.pause("waiting", 900, now=1000), 60, "it has just been reset")
         self.assertEqual(decide.pause("waiting", 1000 + 7 * 86400, now=1000), decide.LONGEST_SLEEP, "a weekly limit")
-        self.assertEqual(decide.pause("broken", None, now=1000), 300)
+        self.assertEqual([decide.pause("broken", None, 1000, crashes) for crashes in range(4)], [300, 900, 2700, 8100], "an outage lasts hours")
         self.assertEqual(decide.pause("pass", None, now=1000), 0)
 
     def test_a_reviewed_change_needs_no_second_review(self):
@@ -272,6 +288,17 @@ class Comment(unittest.TestCase):
             return self.write("blocked", gate(history=[{"state": "blocked", "commit": str(n)} for n in range(count)]), reasons=["x"])[0]
         self.assertNotIn("fresh thread", after(1))
         self.assertIn("fresh thread", after(2))
+
+    def test_a_question_says_what_yes_and_no_do(self):
+        text = self.write("ask", reasons=["It changes CLAUDE.md."])[0]
+        for part in ["Yes:", "merges", "nothing is deployed", "No, or a question:", "project chat"]:
+            self.assertIn(part, text)
+        self.assertNotIn("with the problem", text)
+        self.assertIn("with the problem", self.write("ask", reasons=["Still there."], findings=[finding()])[0])
+        self.assertIn("with the problem", self.write("ask", reasons=["Doesn't start."], app="boom")[0])
+
+    def test_the_agent_leaves_a_waiting_change_alone(self):
+        self.assertIn("don't push", self.write("ask", reasons=["B."])[0])
 
     def test_a_question_remembers_what_was_asked(self):
         text, record = self.write("ask", gate(approved=["old"]), reasons=["B."])

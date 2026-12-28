@@ -24,7 +24,6 @@ import issues
 import start
 
 REVIEW = "actions/workflows/review.yml"
-LOOKS = 20
 SILENT_AFTER = [timedelta(minutes=30), timedelta(hours=1)]  # before the agent is reminded, and then before Gus is told
 
 
@@ -74,9 +73,7 @@ def update(api, repository, pull):
 
 def follow(move, numbers, pause=lambda: time.sleep(45)):
     """Start the review of what this run sent to its tests. GitHub starts none after tests that a workflow started."""
-    for _ in range(LOOKS):
-        if not numbers:
-            return
+    while numbers:  # The tests have a time limit of their own, and so has the job that runs this.
         pause()
         numbers = [number for number in numbers if move(number) in ("running", "tests")]
 
@@ -171,6 +168,7 @@ def main(*only):
             # One odd pull request must not hold up the others.
             print(f"::error::#{number}: {error}")
             failed = True
+            return "running"  # Nobody knows, so whoever follows it looks again.
 
     if only:
         number = int(only[0])

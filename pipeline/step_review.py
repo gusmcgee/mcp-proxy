@@ -52,13 +52,21 @@ def ask(repository, repo):
     design = "\n\n".join(Path(repo, path).read_text() for path in config["design"])
     # Taken now, because a step that ends while Claude reads isn't in what it reads. Another branch is only a trial.
     steps = finished(github.pages(f"repos/{repository}/milestones?state=open")) if os.environ["REF"] == "main" else []
+    if os.environ["REF"] == "main" and not steps:
+        print("No step waits for its review.")
+        Path("step.json").write_text(json.dumps({"findings": [], "steps": []}))
+        return
     known = reported(github.pages(f"repos/{repository}/issues?state=open"))
     prompt = write_prompt(design, Path(repo, "CLAUDE.md").read_text(), known)
-    status, output = review.ask_claude((review.HERE / "reviewers/step.md").read_text(), prompt, SCHEMA, repo)
-    if status != "done":
-        sys.exit(f"The review didn't finish ({status}). Run it again later.")
-    print(json.dumps(output, indent=2))
-    Path("step.json").write_text(json.dumps({**output, "steps": [step["number"] for step in steps]}))
+    whole, security = ((review.HERE / f"reviewers/{name}.md").read_text() for name in ("step", "security"))
+    findings = []
+    for instructions in (whole, f"{whole}\n\nAnother reviewer looks for all of that. You look only for this:\n\n{security}"):
+        status, output = review.ask_claude(instructions, prompt, SCHEMA, repo)
+        if status != "done":
+            sys.exit(f"The review didn't finish ({status}). Run it again later.")
+        findings += output["findings"]
+    print(json.dumps(findings, indent=2))
+    Path("step.json").write_text(json.dumps({"findings": findings, "steps": [step["number"] for step in steps]}))
 
 
 def main(mode, *repo):
