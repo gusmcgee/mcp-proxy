@@ -43,6 +43,6 @@ Pull requests are limited to collaborators, so ask Gus for access first.
 
   An issue counts as yours once your pull request is open and says `Part of #n`.
 
-- **To run every check,** run `python3 pipeline/check_all.py`. It needs Python 3, [Rust](https://rustup.rs) and [Go](https://go.dev/dl).
+- **To run every check,** run `python3 pipeline/check_all.py`. It needs Python 3, [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
 
 Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.

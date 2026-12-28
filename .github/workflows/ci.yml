@@ -39,6 +39,9 @@ jobs:
           key: check-all-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
           restore-keys: check-all-
       - run: python3 pipeline/check_all.py
+        env:
+          # Random tests repeat themselves on a pull request, and try something new after each merge.
+          TEST_SEED: ${{ github.ref == 'refs/heads/main' && github.run_id || '1' }}
       # Only main fills the shared cache, so a pull request can't plant something in it.
       - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
