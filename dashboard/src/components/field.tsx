@@ -12,7 +12,7 @@ export function Field({ label, hint, onValue, ...props }: ComponentProps<"input"
         id={id}
         onChange={(event) => onValue(event.target.value)}
         aria-describedby={hint && `${id}-hint`}
-        className="h-8 w-full min-w-0 border border-muted-foreground bg-background px-2 font-mono text-[13px]"
+        className="h-8 w-full min-w-0 border border-muted-foreground bg-background px-2 font-mono text-[13px] pointer-coarse:text-base"
         {...props}
       />
       {hint && (

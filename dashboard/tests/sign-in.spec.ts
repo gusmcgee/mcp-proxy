@@ -141,3 +141,13 @@ test("without a backend it says so, and works once there is one", async ({ page 
   await expect(field(page, "Password")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("the text in a field is big enough that the page doesn't zoom in", async ({ page }) => {
+    await fake(page, { state: "signed_out" });
+    await page.goto("/");
+    await expect(field(page, "Password")).toHaveCSS("font-size", "16px");
+  });
+});

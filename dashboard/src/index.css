@@ -24,6 +24,8 @@
   --font-sans: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif;
   --font-display: "Chakra Petch", var(--font-sans);
   --font-mono: "JetBrains Mono", Menlo, Consolas, monospace;
+  /* The // in an address stays two signs. */
+  --font-mono--font-feature-settings: "calt" 0;
 }
 
 @layer base {
