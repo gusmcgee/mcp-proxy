@@ -43,8 +43,10 @@ test("a change says which page it comes from", async ({ page }) => {
   const requests = await withBackend(204, null, () =>
     page.evaluate(() => fetch("/api/session", { method: "POST", body: '{"password":"made up"}' })),
   );
-  expect(requests).toMatchObject([{ method: "POST", body: '{"password":"made up"}', headers: { origin: DASHBOARD } }]);
-  expect(requests[0]?.headers).not.toHaveProperty("referer");
+  // The page may ask for something itself.
+  const changes = requests.filter(({ method }) => method === "POST");
+  expect(changes).toMatchObject([{ body: '{"password":"made up"}', headers: { origin: DASHBOARD } }]);
+  expect(changes[0]?.headers).not.toHaveProperty("referer");
 });
 
 test("every address is a page that nothing foreign can use", async ({ request }) => {
