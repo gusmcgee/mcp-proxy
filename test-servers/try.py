@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Try the app out with a test server and made-up logins. It isn't part of the app, and never touches the real one.
+
+Usage: try.py start    Start everything from nothing.
+       try.py check    Say which part isn't running, and what to do.
+       try.py stop     Stop everything and delete it.
+"""
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+START = "python3 test-servers/try.py start"
+FOLDER = Path(tempfile.gettempdir()) / "mcp-proxy-try"
+PARTS = ("postgres", "backend", "test-server")
+APP_PORT = 8811
+# These open nothing but the test server. They stay the same, so an app that was added once still works after another start.
+APP_KEY = "made-up-key-app"
+KEYS = {account: f"made-up-key-{account}" for account in ("work", "home")}
+SETTINGS = {
+    "APP_PORT": str(APP_PORT),
+    "KEY_FILE": str(FOLDER / "key"),
+    # Compose wants one for every command, but only `start` uses it.
+    "DATABASE_PASSWORD": secrets.token_hex(16),
+    "ACCOUNTS": json.dumps({key: account for account, key in KEYS.items()}),
+}
+
+
+def compose(*arguments, **options):
+    files = ["--file", "compose.yaml", "--file", "test-servers/compose.yaml"]
+    return subprocess.run(
+        ["docker", "compose", "--project-name", "mcp-proxy-try", "--project-directory", ".", *files, *arguments],
+        cwd=ROOT, env={**os.environ, **SETTINGS}, text=True, **options,
+    )
+
+
+def build(name, folder, *arguments):
+    """Return whether it worked. Compose has no way to build behind a proxy on this machine that every version accepts."""
+    command = ["docker", "build", "--tag", f"mcp-proxy-try-{name}", *arguments]
+    # Without a value, each is passed on only if it's set here.
+    command += ["--network", "host", "--build-arg", "HTTPS_PROXY", "--build-arg", "PROFILE"]
+    if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
+        command.append(f"--secret=id=ca,src={certificates}")
+    return subprocess.run([*command, folder], cwd=ROOT).returncode == 0
+
+
+def docker_runs():
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+def delete():
+    """Return whether nothing of an earlier start is left."""
+    if compose("down", "--volumes", "--remove-orphans").returncode:
+        return False
+    shutil.rmtree(FOLDER, ignore_errors=True)
+    return True
+
+
+def start():
+    # First, so that a build that fails leaves what runs alone.
+    built = build("backend", "backend") and build("seed", "backend", "--target", "seed") and build("test-server", "test-servers")
+    if not built or not delete():
+        return 1
+    # Nobody else can open the folder. The backend's own user number has to be able to read the file.
+    FOLDER.mkdir(mode=0o700)
+    (FOLDER / "key").write_bytes(secrets.token_bytes(32))
+    setup = {
+        "logins": [{"label": label, "url": "http://test-server:8000/mcp", "key": key} for label, key in KEYS.items()],
+        "profiles": [{"id": "try", "logins": list(KEYS), "key": APP_KEY}],
+    }
+    if compose("up", "--no-build", "--detach", "--wait").returncode:
+        return check()
+    if compose("run", "--rm", "--no-TTY", "--no-deps", "seed", input=json.dumps(setup)).returncode:
+        return 1
+    print(f"""
+Everything is running. This adds it to Claude Code:
+
+  claude mcp add --transport http mcp-proxy-try http://127.0.0.1:{APP_PORT}/p/try/mcp --header "Authorization: Bearer {APP_KEY}"
+
+Then ask Claude Code to send one message from work and one from home.
+Which account each of them really used: http://127.0.0.1:8812/record
+
+If something doesn't work:    python3 test-servers/try.py check
+To stop it and delete it all: python3 test-servers/try.py stop""")
+    return 0
+
+
+def state(part):
+    if part is None:
+        return "not started"
+    if part["State"] != "running":
+        return f"not running: {part['Status']}"
+    return {"healthy": "running", "starting": "still starting"}.get(part["Health"], "running, but doesn't answer")
+
+
+def check():
+    listed = compose("ps", "--all", "--format", "json", stdout=subprocess.PIPE)
+    if listed.returncode:
+        return 1
+    found = {part["Service"]: part for part in map(json.loads, listed.stdout.splitlines())}
+    states = {name: state(found.get(name)) for name in PARTS}
+    for name, now in states.items():
+        print(f"{name:<13}{now}", flush=True)
+        if name in found and now != "running":
+            compose("logs", "--no-log-prefix", "--tail", "10", name)
+    if set(states.values()) == {"running"}:
+        return 0
+    print(f"\nThis starts everything again from nothing: {START}")
+    return 1
+
+
+def stop():
+    return 0 if delete() else 1
+
+
+def main():
+    commands = {"start": start, "check": check, "stop": stop}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        return __doc__
+    if not docker_runs():
+        return f"Docker isn't running, or isn't installed. Start it, and then everything: {START}"
+    return commands[sys.argv[1]]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
