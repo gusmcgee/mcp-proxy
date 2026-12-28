@@ -9,8 +9,8 @@ Every open pull request waits for exactly one of these:
 - Its agent: after half an hour of silence a comment wakes it, and an hour later the next one tells Gus.
   silence.yml runs this at those moments.
 - Gus: nothing to do. GitHub told Gus when it asked.
-Gus is also told when an issue is ready and nobody works on anything.
-It also deletes the branches of finished drills, because threads can't. Reads REPOSITORY and GITHUB_RUN_ID.
+Gus is also told when an issue is ready and nothing has moved for hours.
+Reads REPOSITORY and GITHUB_RUN_ID.
 """
 import os
 import sys
@@ -118,13 +118,6 @@ def remind(pull, comments, failed, gus, now):
     return f"{text}\n\n{mark}"
 
 
-def finished_drills(branches, pulls):
-    """`pulls` lists every (branch, state) there ever was."""
-    closed = {branch for branch, state in pulls if state == "closed"}
-    still_open = {branch for branch, state in pulls if state == "open"}
-    return [branch for branch in branches if branch.startswith("drill/") and branch in closed - still_open]
-
-
 def look(repository, pull):
     """Return the next step for one pull request, and its comments."""
     branch, head = pull["head"]["ref"], pull["head"]["sha"]
@@ -144,17 +137,17 @@ def look(repository, pull):
 
 
 def tell_standstill(repository, pulls):
-    """Tell Gus on the first ready issue that nobody works on anything, after the time a silent pull request gets."""
+    """Tell Gus on the first ready issue that nothing moves. An agent can work for hours before its pull request is there."""
     now = datetime.now(timezone.utc)
-    working, found, _, ready, taken = issues.overview(repository, now)
+    working, found, _, ready = issues.overview(repository)
     moved = max(pull["updated_at"] for pull in pulls)
-    if working or taken or not ready or not issues.quiet(max([moved, *(issue["updated_at"] for issue in found)]), now, sum(SILENT_AFTER, timedelta())):
+    if working or not ready or not issues.quiet(max([moved, *(issue["updated_at"] for issue in found)]), now):
         return
     number = ready[0]["number"]
     comments = github.pages(f"repos/{repository}/issues/{number}/comments")
     if not any(comment["user"]["login"] == decide.BOT and STANDSTILL in comment["body"] and comment["created_at"] > moved for comment in comments):
         gus = repository.split("/")[0]
-        github.comment(repository, number, f"**@{gus}, this is ready and nobody is working on anything.** Ask Claude in the project to go on.\n\n{STANDSTILL}")
+        github.comment(repository, number, f"**@{gus}, this is ready, and nothing has moved for hours.** Ask Claude in the project to go on.\n\n{STANDSTILL}")
 
 
 def main(*only):
@@ -196,10 +189,6 @@ def main(*only):
     pulls = github.pages(f"repos/{repository}/pulls?state=all")
     ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
     sent = [pull["number"] for pull in ours if pull["state"] == "open" and move(pull["number"]) == "tests"]
-    branches = [branch["name"] for branch in github.pages(f"repos/{repository}/branches")]
-    for branch in finished_drills(branches, [(pull["head"]["ref"], pull["state"]) for pull in ours]):
-        print(f"Deleting {branch}")
-        github.call("DELETE", f"repos/{repository}/git/refs/heads/{quote(branch)}")
     follow(move, sent)
     tell_standstill(repository, ours)
     return failed

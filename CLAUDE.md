@@ -42,6 +42,7 @@ When the current milestone has no issues yet, its description says what to find 
 3. When both have merged, file all of the step's issues together: one per result Gus would notice, with the names of its examples and the step's milestone, without the label `triage`. Link what blocks what.
 
 Whoever wrote the example tests doesn't build the code for them.
+- No duct tape. If something works only by a trick, by misusing a feature or by keeping something in an odd state, do it the plain way or leave it out.
 
 ## Checks
 
@@ -59,7 +60,7 @@ The skills expect someone who answers. Here nobody does, so these rules come fir
 - Ask Gus only about a departure from the design or the approved examples, deleting stored data, or what a **Waits for Gus** comment asks.
 - The issue names its plan. Build the plan's next task for it yourself, with `executing-plans`. Skip the reviews in the skills, because GitHub reviews every pull request.
 - Push often. What isn't pushed is lost when your machine stops.
-- After a merge, restart your branch from `main`, take the same issue again and build its next task, not before. When the issue is closed, tell the coordinator.
+- After a merge, restart your branch from `main` and build the same issue's next task, not before. When the issue is closed, tell the coordinator.
 - If a finding is wrong, say why in the pull request's description. That starts a new review.
 - A fresh thread that takes over a pull request pushes to that pull request's branch, and the thread before it stops pushing. Gus allows this.
 - A step ends with one message to Gus: what works, what to try, what wasn't tested, and a link to the pull request with the next step's examples. The next step starts when Gus approves that one.
@@ -69,7 +70,7 @@ The skills expect someone who answers. Here nobody does, so these rules come fir
 
 No person reads the code. Scripts and Claude reviewers on GitHub judge each pull request, and a comment on it says the result.
 
-- `python3 pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it. That thread first runs `python3 pipeline/issues.py --take <number>`, and stops if it refuses.
+- `python3 pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it.
 - One task, one branch, one pull request, at most 500 changed lines without tests. Say `Part of #n` in the description, or `Closes #n` when it finishes the issue: its last example passes, or it has none.
 - Don't tick boxes in plan files. Rulings and leftovers go on the issue.
 - Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`. Outside Claude's cloud the command is `gh pr merge --auto --squash {n}`. GitHub merges it once it passes. If GitHub answers that it's in "clean status", it already passed, so merge it.

@@ -35,12 +35,13 @@ Gus is asked only about changed examples, a changed design, deleted data, change
 Pull requests are limited to collaborators, so ask Gus for access first.
 
 - **To ask for something,** open an issue that says what you want to do and can't. It gets sorted before the next step.
-- **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, the first line lists what is ready, and the second marks the one you pick as yours:
+- **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, this lists what is ready:
 
   ```
   GH_TOKEN=$(gh auth token) python3 pipeline/issues.py
-  GH_TOKEN=$(gh auth token) python3 pipeline/issues.py --take <number>
   ```
+
+  An issue counts as yours once your pull request is open and says `Part of #n`.
 
 - **To run every check,** run `python3 pipeline/check_all.py`. It needs Python 3, [Rust](https://rustup.rs) and [Go](https://go.dev/dl).
 

@@ -206,7 +206,7 @@ class Main(unittest.TestCase):
     """The whole script, against a small stand-in for GitHub."""
 
     def run_main(self, *words, own="0", state="waiting", tests="success", review_running=None, review="in_progress", failed=(), minutes=0,
-                 pulls=(1, 2), found=(), taken=(), recent=(), comments=()):
+                 pulls=(1, 2), found=(), recent=(), comments=()):
         def updated(number):
             return (datetime.now(timezone.utc) - timedelta(minutes=0 if number in recent else minutes)).isoformat()
 
@@ -233,7 +233,7 @@ class Main(unittest.TestCase):
             if "/pulls" in path:
                 return [pull(number) for number in (1, 2) if number in pulls or "state=all" in path]
             step = {"number": 1, "closed_issues": 1}
-            return [{"number": number, "labels": [{"name": "taken"}] if number in taken else [], "milestone": step,
+            return [{"number": number, "labels": [], "milestone": step,
                      "updated_at": updated(number)} for number in found] if "/issues?" in path else []
         with mock.patch.multiple(waiting.github, get=get, pages=pages, call=mock.DEFAULT, comment=mock.DEFAULT) as github, \
                 mock.patch.dict("os.environ", REPOSITORY="me/app", GITHUB_RUN_ID=own), contextlib.redirect_stdout(io.StringIO()):
@@ -248,21 +248,21 @@ class Main(unittest.TestCase):
         self.assertEqual(self.run_main("2", review_running=2)[0], [])
         self.assertEqual(self.run_main("2", review_running=2, own="5")[0], ["work2"])
 
-    def test_gus_is_told_on_the_first_ready_issue_when_nobody_works_on_anything(self):
-        said = self.run_main(pulls=[], minutes=91, found=[7, 8])[1]
+    def test_gus_is_told_on_the_first_ready_issue_when_nothing_moves(self):
+        said = self.run_main(pulls=[], minutes=361, found=[7, 8])[1]
         self.assertEqual([call.args[1] for call in said], [7])
         self.assertIn("@me", said[0].args[2])
-        for other in ({"minutes": 89}, {"found": []}, {"taken": [8]}, {"pulls": [2], "state": "ask"}, {"recent": [1]}, {"recent": [8]}):
-            self.assertEqual(self.run_main(**{"pulls": [], "minutes": 91, "found": [7, 8], **other})[1], [], other)
+        for other in ({"minutes": 359}, {"found": []}, {"pulls": [2], "state": "ask"}, {"recent": [1]}, {"recent": [8]}):
+            self.assertEqual(self.run_main(**{"pulls": [], "minutes": 361, "found": [7, 8], **other})[1], [], other)
 
     def test_gus_is_told_once_until_something_merges_again(self):
         def said(minutes, author=decide.BOT):
             told = {"user": {"login": author}, "body": waiting.STANDSTILL,
                     "created_at": (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()}
-            return len(self.run_main(pulls=[], minutes=100, found=[7], comments=[told])[1])
-        self.assertEqual(said(95), 0)
-        self.assertEqual(said(105), 1)
-        self.assertEqual(said(95, "someone"), 1)
+            return len(self.run_main(pulls=[], minutes=400, found=[7], comments=[told])[1])
+        self.assertEqual(said(395), 0)
+        self.assertEqual(said(405), 1)
+        self.assertEqual(said(395, "someone"), 1)
 
     def test_failing_tests_are_reported_while_an_old_question_to_gus_is_open(self):
         # The review that asked Gus stays open until the button is pressed.
@@ -272,13 +272,6 @@ class Main(unittest.TestCase):
 
     def test_a_question_to_gus_starts_nothing(self):
         self.assertEqual(self.run_main("2", state="ask", review_running=2, review="waiting"), ([], []))
-
-
-class CleanUp(unittest.TestCase):
-    def test_only_drill_branches_whose_pull_requests_are_all_closed(self):
-        pulls = [("drill/a", "closed"), ("drill/b", "open"), ("drill/b", "closed"), ("work", "closed")]
-        branches = ["drill/a", "drill/b", "drill/main", "work", "main"]
-        self.assertEqual(waiting.finished_drills(branches, pulls), ["drill/a"])
 
 
 if __name__ == "__main__":
