@@ -19,6 +19,7 @@
 mod api;
 mod app;
 mod browser;
+pub mod old_app;
 mod session;
 
 pub use app::*;
@@ -625,7 +626,7 @@ impl Proxy {
         parameters["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
-            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientCapabilities": { "elicitation": {} },
         });
         let mut request = CLIENT
             .post(url)

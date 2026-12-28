@@ -2,6 +2,8 @@
 
 mod dashboard;
 
+mod app_sessions;
+
 use crate::settings::Settings;
 use anyhow::{Context, anyhow, ensure};
 use chacha20poly1305::{
