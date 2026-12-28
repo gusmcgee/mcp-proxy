@@ -256,7 +256,7 @@ class Main(unittest.TestCase):
             return {"number": number, "state": "open" if number in pulls else "closed", "title": "", "body": "", "mergeable": mergeable.pop(0) if mergeable[1:] else mergeable[0], "updated_at": updated(number), "base": {"ref": "main"},
                     "head": {"ref": f"work{number}", "sha": HEAD, "repo": {"full_name": "me/app"}}}
         test_run = {"path": waiting.start.CI, "event": "pull_request", "head_repository": {"full_name": "me/app"}, "status": "completed",
-                    "conclusion": tests, "html_url": "the test run", "run_started_at": "1", "head_sha": HEAD}
+                    "conclusion": tests, "html_url": "the test run", "run_number": 1, "run_started_at": "1", "head_sha": HEAD}
         reviews = [{"id": 5, "status": review, "display_title": f"Review work{review_running}"}] if review_running else []
 
         def get(path):
