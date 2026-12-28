@@ -79,10 +79,12 @@ def follow(move, numbers, pause=lambda: time.sleep(45)):
         numbers = [number for number in numbers if move(number) in ("running", "tests")]
 
 
-def failed_in_a_row(runs):
+def failed_in_a_row(runs, repository):
     """How many versions in a row failed their tests, from the newest back. `runs` lists test runs, newest first."""
     failed = []
     for run in runs:
+        if (run["head_repository"] or {}).get("full_name") != repository:
+            continue
         if run["conclusion"] in (None, "cancelled", "action_required") or run["head_sha"] in failed:
             continue
         if run["conclusion"] == "success":
@@ -158,7 +160,7 @@ def main(*only):
             elif not step:
                 runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch={quote(branch, safe='')}&per_page=100")
                 owner = repository.split("/")[0]
-                text = remind(pull, comments, failed_in_a_row(runs["workflow_runs"]), owner, datetime.now(timezone.utc))
+                text = remind(pull, comments, failed_in_a_row(runs["workflow_runs"], repository), owner, datetime.now(timezone.utc))
                 if text:
                     github.comment(repository, number, text)
             return step

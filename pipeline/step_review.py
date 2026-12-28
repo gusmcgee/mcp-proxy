@@ -14,8 +14,8 @@ from pathlib import Path
 
 import github
 import review
-from decide import BOT, plain
-from issues import finished
+from decide import plain
+from issues import finished, is_ours
 
 LIST = {"type": "array", "items": review.TEXT}
 SCHEMA = {
@@ -33,10 +33,7 @@ SCHEMA = {
 
 def reported(issues):
     """Titles of open issues, but none that a stranger wrote, because a title could give orders."""
-    return [
-        issue["title"] for issue in issues
-        if "pull_request" not in issue and (issue["user"]["login"] == BOT or issue["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR"))
-    ]
+    return [issue["title"] for issue in issues if "pull_request" not in issue and is_ours(issue)]
 
 
 def write_prompt(design, house_rules, known):

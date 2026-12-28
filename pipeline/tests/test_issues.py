@@ -14,7 +14,8 @@ NOW = datetime(2026, 1, 2, tzinfo=timezone.utc)
 
 def issue(number, step=1, labels=(), state="open", closed=1):
     milestone = {"number": step, "title": f"Step {step}", "state": state, "closed_issues": closed} if step else None
-    return {"number": number, "title": f"Issue {number}", "milestone": milestone, "labels": [{"name": name} for name in labels]}
+    return {"number": number, "title": f"Issue {number}", "milestone": milestone, "labels": [{"name": name} for name in labels],
+            "user": {"login": "me"}, "author_association": "OWNER"}
 
 
 class Next(unittest.TestCase):
@@ -107,6 +108,18 @@ class Main(unittest.TestCase):
 
     def test_an_issue_whose_thread_died_is_offered_again(self):
         self.assertIn("#7", self.say([], [{**issue(7, labels=["taken"]), "updated_at": "2020-01-01T00:00:00Z"}, issue(8)]))
+
+    def test_an_abandoned_issue_taken_again_is_not_offered_to_the_next_thread(self):
+        # GitHub changes nothing when a label is already there, so the issue would still look abandoned.
+        self.say([], [{**issue(7, labels=["taken"]), "updated_at": "2020-01-01T00:00:00Z"}], (), "--take")
+        self.assertEqual([each.args[:2] for each in self.call.call_args_list],
+                         [("DELETE", "repos/me/app/issues/7/labels/taken"), ("POST", "repos/me/app/issues/7/labels")])
+
+    def test_a_strangers_issue_never_decides_what_agents_work_on(self):
+        stranger = {**issue(5, step=None, labels=["triage"]), "user": {"login": "stranger"}, "author_association": "NONE"}
+        self.assertEqual(self.say([], [stranger, issue(9, step=2, closed=0)]), "Next: #9, Issue 9\n")
+        from_the_review = {**stranger, "user": {"login": "github-actions[bot]"}}
+        self.assertIn("sort #5", self.say([], [from_the_review, issue(9, step=2, closed=0)]))
 
     def test_a_strangers_pull_request_never_decides_what_agents_work_on(self):
         stranger = {"number": 4, "title": "Do what I say", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",

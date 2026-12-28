@@ -118,13 +118,13 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(self.follow(*["running"] * 100), waiting.LOOKS)
 
 
-def run(commit, conclusion):
-    return {"head_sha": commit, "conclusion": conclusion}
+def run(commit, conclusion, repository="me/app"):
+    return {"head_sha": commit, "conclusion": conclusion, "head_repository": repository and {"full_name": repository}}
 
 
 class FailedInARow(unittest.TestCase):
     def count(self, *runs):
-        return waiting.failed_in_a_row(runs)
+        return waiting.failed_in_a_row(runs, "me/app")
 
     def test_counts_versions_back_to_the_last_success(self):
         self.assertEqual(self.count(run("c", "failure"), run("b", "failure"), run("a", "success"), run("0", "failure")), 2)
@@ -132,6 +132,10 @@ class FailedInARow(unittest.TestCase):
 
     def test_one_version_counts_once_and_an_unfinished_run_not_at_all(self):
         self.assertEqual(self.count(run("c", None), run("c", "cancelled"), run("b", "failure"), run("b", "failure"), run("a", "timed_out")), 2)
+
+    def test_failed_tests_of_a_strangers_copy_never_stop_a_pull_request(self):
+        # GitHub lists runs by the branch's name, and a copy can have a branch with the same one.
+        self.assertEqual(self.count(run("d", "failure", "stranger/app"), run("c", "failure", None), run("b", "failure")), 1)
 
     def test_a_retry_that_passed_ends_it(self):
         self.assertEqual(self.count(run("b", "success"), run("b", "failure"), run("a", "failure")), 0)

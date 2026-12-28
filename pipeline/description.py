@@ -33,10 +33,11 @@ def main():
         if after != before:
             github.call("PATCH", f"repos/{repository}/pulls/{pull['number']}", {"body": after}, repeat=True)
             print(f"Cleaned the description of pull request {pull['number']}.")
-    named = {number for pull in pulls for number in rules.mentions(pull["body"])}
+    ours = [pull for pull in pulls if (pull["head"]["repo"] or {}).get("full_name") == repository]
+    named = {number for pull in ours for number in rules.mentions(pull["body"])}
     for issue in github.pages(f"repos/{repository}/issues?state=open&labels={TAKEN}"):
         if issue["number"] in named:
-            github.call("DELETE", f"repos/{repository}/issues/{issue['number']}/labels/{TAKEN}", repeat=True)
+            github.call("DELETE", f"repos/{repository}/issues/{issue['number']}/labels/{TAKEN}")
 
 
 if __name__ == "__main__":

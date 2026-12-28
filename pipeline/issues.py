@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import github
 import rules
-from decide import read_records
+from decide import BOT, read_records
 
 ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
 TAKEN = "taken"
@@ -19,6 +19,11 @@ TAKEN = "taken"
 
 def has_label(issue, name):
     return any(label["name"] == name for label in issue["labels"])
+
+
+def is_ours(issue):
+    """A stranger's issue must not decide what agents work on, because its text could give orders."""
+    return issue["user"]["login"] == BOT or issue["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 def current_step(issues):
@@ -47,7 +52,7 @@ def between_steps(issues, steps):
     for step in finished(steps):
         if current is None or step["number"] < current["number"]:
             return f'"{step["title"]}" is done. Start the workflow "Review the whole step".'
-    unsorted = sorted(issue["number"] for issue in issues if has_label(issue, "triage"))
+    unsorted = sorted(issue["number"] for issue in issues if has_label(issue, "triage") and is_ours(issue))
     if unsorted and (current is None or not current["closed_issues"]):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a step and remove its label `triage`, or close it."
     return None
@@ -100,7 +105,10 @@ def main(*options):
     issue = next_issue(found, is_blocked, taken)
     if issue:
         if "--take" in options:
-            github.call("POST", f"repos/{repository}/issues/{issue['number']}/labels", {"labels": [TAKEN]}, repeat=True)
+            labels = f"repos/{repository}/issues/{issue['number']}/labels"
+            if has_label(issue, TAKEN):  # Setting it again would change nothing, not even when the issue last moved.
+                github.call("DELETE", f"{labels}/{TAKEN}")
+            github.call("POST", labels, {"labels": [TAKEN]}, repeat=True)
         print(f"Next: #{issue['number']}, {issue['title']}")
     else:
         print("No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
