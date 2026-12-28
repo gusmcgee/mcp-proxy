@@ -31,6 +31,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::LazyLock,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -346,15 +347,14 @@ impl Database {
 
     /// Runs SQL without going through any of our own code.
     pub fn sql(&self, statement: &str) {
-        docker(&[
-            "exec",
-            self.id(),
-            "psql",
-            "--username=postgres",
-            "--set=ON_ERROR_STOP=1",
-            "--command",
-            statement,
-        ]);
+        run(&mut self.psql(statement));
+    }
+
+    fn psql(&self, statement: &str) -> Command {
+        let mut psql = Command::new("docker");
+        psql.args(["exec", self.id(), "psql", "--username=postgres"])
+            .args(["--set=ON_ERROR_STOP=1", "--command", statement]);
+        psql
     }
 
     /// Everything it holds.
@@ -383,6 +383,14 @@ impl Database {
         .await;
     }
 }
+
+/// Sends the requests. Making one takes a while, so calls that each made their own wouldn't really come at once.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .unwrap()
+});
 
 /// The backend and its database, and the dashboard if the test uses one.
 pub struct Proxy {
@@ -423,7 +431,15 @@ impl Proxy {
 
     /// Starts with this input for `seed`.
     pub async fn start_with(setup: &Value) -> Self {
+        Self::start_trusting(setup, None).await
+    }
+
+    /// Starts on a system that has these certificates, as one text, instead of the ones that are really there.
+    pub async fn start_trusting(setup: &Value, certificates: Option<&str>) -> Self {
         Self::start_new(|database, folder| {
+            if let Some(certificates) = certificates {
+                fs::write(folder.join("certificates"), certificates).unwrap();
+            }
             fs::write(folder.join("setup.json"), setup.to_string()).unwrap();
             let done = program("seed", database, folder)
                 .stdin(fs::File::open(folder.join("setup.json")).unwrap())
@@ -521,6 +537,27 @@ impl Proxy {
         self.database.sql(statement);
     }
 
+    /// Keeps everyone else from reading this table for so long, starting when this returns.
+    pub fn block(&self, table: &str, time: Duration) -> thread::JoinHandle<()> {
+        let lock = format!(
+            "begin; lock table {table}; select pg_sleep({}); commit",
+            time.as_secs_f32()
+        );
+        let mut psql = self.database.psql(&lock);
+        let blocked = thread::spawn(move || {
+            run(&mut psql);
+        });
+        self.sql(&format!(
+            "do $$ begin
+               while not exists (
+                 select from pg_locks
+                 where relation = '{table}'::regclass and mode = 'AccessExclusiveLock' and granted
+               ) loop perform pg_sleep(0.05); end loop;
+             end $$"
+        ));
+        blocked
+    }
+
     pub fn url(&self) -> String {
         format!("{}/p/{PROFILE}/mcp", self.ports.public())
     }
@@ -587,7 +624,7 @@ impl Proxy {
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
             "io.modelcontextprotocol/clientCapabilities": {},
         });
-        let mut request = reqwest::Client::new()
+        let mut request = CLIENT
             .post(url)
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2026-07-28")
@@ -690,6 +727,10 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
+        // The reason is often only in the log, which goes away with the test.
+        if thread::panicking() {
+            println!("What the proxy and its database logged:\n{}", self.logs());
+        }
         let _ = self.backend.kill();
         let _ = self.backend.wait();
         let _ = fs::remove_dir_all(&self.folder);
@@ -719,6 +760,13 @@ pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     program
         .env("DATABASE_URL", database.url())
         .env("KEY_FILE", folder.join("key"));
+    let certificates = folder.join("certificates");
+    if certificates.exists() {
+        // Cargo can set the second one, which would add the real ones.
+        program
+            .env("SSL_CERT_FILE", certificates)
+            .env_remove("SSL_CERT_DIR");
+    }
     program
 }
 

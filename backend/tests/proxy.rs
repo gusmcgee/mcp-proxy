@@ -5,19 +5,30 @@ mod common;
 use axum::{
     Json, Router,
     body::Body,
-    extract::State,
+    extract::{ConnectInfo, Query, Request, State, connect_info::Connected},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    middleware::{Next, from_fn_with_state},
+    response::{IntoResponse, Redirect, Response},
     routing::post,
+    serve::{IncomingStream, Listener},
 };
 use common::*;
+use rustls::{
+    HandshakeKind, ServerConfig, crypto::aws_lc_rs::default_provider, pki_types::PrivateKeyDer,
+};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     io,
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{net::TcpListener, task::JoinSet};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 /// Input for `seed`: one profile, with logins at these addresses that hold their own account's key.
 fn setup(logins: &[(&str, &str)]) -> Value {
@@ -27,6 +38,19 @@ fn setup(logins: &[(&str, &str)]) -> Value {
         .map(|(label, url)| json!({ "label": label, "url": url, "key": key_of(label) }))
         .collect();
     json!({ "logins": logins, "profiles": [{ "id": PROFILE, "logins": labels, "key": APP_KEY }] })
+}
+
+/// Makes these calls at once, and returns each with its answer.
+async fn all_at_once(proxy: &Arc<Proxy>, calls: &[Call]) -> Vec<(Call, Reply)> {
+    let mut running = JoinSet::new();
+    for call in calls.iter().cloned() {
+        let proxy = Arc::clone(proxy);
+        running.spawn(async move {
+            let reply = proxy.call(&call).await;
+            (call, reply)
+        });
+    }
+    running.join_all().await
 }
 
 fn error(reply: &Reply) -> &str {
@@ -235,26 +259,118 @@ async fn first_calls_read_each_list_once() {
     }
 }
 
+/// Each call once read the certificates again. On a slow machine, that held up the calls that came a little later for
+/// so long that they gave up waiting for the database. Here there are so many that any machine is slow at it.
+#[tokio::test(flavor = "multi_thread")]
+async fn certificates_dont_hold_up_calls() {
+    let server = TestServer::start(&["work"]).await;
+    let certificate = rcgen::generate_simple_self_signed([]).unwrap().cert;
+    let certificates = certificate.pem().repeat(10_000);
+    let setup = setup(&[("work", &server.url())]);
+    let proxy = Arc::new(Proxy::start_trusting(&setup, Some(&certificates)).await);
+    let calls: Vec<_> = (0..400)
+        .map(|number| Call::new("work", "send", &number.to_string()))
+        .collect();
+
+    // All in the same instant, they'd be done with the database before the first one connects to the server.
+    let mut running = JoinSet::new();
+    for call in calls.clone() {
+        let proxy = Arc::clone(&proxy);
+        running.spawn(async move { proxy.call(&call).await });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    for reply in running.join_all().await {
+        assert!(reply.worked(), "{reply:?}");
+    }
+
+    assert_eq!(mistakes(&calls, &server.calls().await), [""; 0]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "the system's certificates can't be used")]
+async fn it_doesnt_start_without_certificates() {
+    Proxy::start_trusting(&setup(&[]), Some("")).await;
+}
+
+/// Each call either works or is told that it's safe to try again, and that has to be true.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_many_calls_are_refused_before_they_are_sent() {
+    let server = TestServer::start(&["work"]).await;
+    let proxy = Arc::new(Proxy::start_with(&setup(&[("work", &server.url())])).await);
+    proxy.tools().await;
+
+    let mut sent = Vec::new();
+    // The first is read when checking the app's key, the second when looking for the tool.
+    for table in ["app_keys", "tools"] {
+        // Nobody can read it for a while, so calls pile up as if there were far too many.
+        let blocked = proxy.block(table, Duration::from_secs(8));
+        let calls: Vec<_> = (0..50)
+            .map(|number| Call::new("work", "send", &format!("{table} {number}")))
+            .collect();
+
+        let (worked, refused): (Vec<_>, Vec<_>) = all_at_once(&proxy, &calls)
+            .await
+            .into_iter()
+            .partition(|(_, reply)| reply.worked());
+
+        blocked.join().unwrap();
+        assert!(!worked.is_empty() && !refused.is_empty(), "{worked:?}");
+        for (_, reply) in refused {
+            let message = "No tool was called, so it's safe to try again.";
+            assert!(reply.text.contains(message), "{reply:?}");
+        }
+        sent.extend(worked.into_iter().map(|(call, _)| call));
+    }
+
+    assert_eq!(mistakes(&sent, &server.calls().await), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_moved_server_is_followed_but_not_to_another_one() {
+    let server = OddServer::start().await;
+    let other = TestServer::start(&["away"]).await;
+    let moved = server.url.replace("/mcp", "/moved?to=/mcp");
+    let away = server
+        .url
+        .replace("/mcp", &format!("/moved?to={}", other.url()));
+    let proxy = Proxy::start_with(&setup(&[("moved", &moved), ("away", &away)])).await;
+
+    assert_eq!(proxy.tools().await, ["moved__send"]);
+    // Not even the message may get there, and the test server would record it.
+    assert_eq!(other.record().await, []);
+}
+
 /// A server that has odd tools, and does to each call what the call's text says.
 struct OddServer {
     url: String,
     /// The text of each call.
-    calls: Arc<Mutex<Vec<Value>>>,
+    calls: Calls,
 }
+
+type Calls = Arc<Mutex<Vec<Value>>>;
 
 impl OddServer {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let calls = Arc::default();
-        let server = Router::new()
-            .route("/mcp", post(Self::answer))
-            .with_state(Arc::clone(&calls));
+        let server = Self::router(&calls);
         tokio::spawn(async { axum::serve(listener, server).await });
         Self { url, calls }
     }
 
-    async fn answer(State(calls): State<Arc<Mutex<Vec<Value>>>>, body: String) -> Response {
+    fn router(calls: &Calls) -> Router {
+        Router::new()
+            .route("/mcp", post(Self::answer))
+            .route("/moved", post(Self::redirect))
+            .with_state(Arc::clone(calls))
+    }
+
+    async fn redirect(Query(query): Query<HashMap<String, String>>) -> Redirect {
+        Redirect::temporary(&query["to"])
+    }
+
+    async fn answer(State(calls): State<Calls>, body: String) -> Response {
         let message: Value = serde_json::from_str(&body).unwrap();
         let events = [("content-type", "text/event-stream")];
         let mut result = match message["method"].as_str() {
@@ -274,6 +390,7 @@ impl OddServer {
                 let text = message["params"]["arguments"]["text"].clone();
                 calls.lock().unwrap().push(text.clone());
                 match text.as_str().unwrap() {
+                    "work" => json!({ "content": [] }),
                     "end without an answer" => return (events, Body::empty()).into_response(),
                     "cut the connection" => {
                         let cut = Err::<String, _>(io::Error::other("cut off"));
@@ -318,6 +435,94 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     }
 
     assert_eq!(*server.calls.lock().unwrap(), cases.map(|(text, _)| text));
+}
+
+/// The connections to an `https` server.
+struct Tls {
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+}
+
+/// Where a connection came from, which is different for each one, and whether it continued an earlier one's session.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Connection {
+    from: SocketAddr,
+    continued: bool,
+}
+
+impl Listener for Tls {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, SocketAddr) {
+        let (stream, address) = self.listener.accept().await.unwrap();
+        (self.acceptor.accept(stream).await.unwrap(), address)
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+impl Connected<IncomingStream<'_, Tls>> for Connection {
+    fn connect_info(stream: IncomingStream<'_, Tls>) -> Self {
+        let handshake = stream.io().get_ref().1.handshake_kind();
+        Self {
+            from: *stream.remote_addr(),
+            continued: handshake == Some(HandshakeKind::Resumed),
+        }
+    }
+}
+
+#[tokio::test]
+async fn logins_share_no_connection_and_no_session() {
+    let made = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
+    let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    let server = Tls {
+        listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        acceptor: Arc::new(config).into(),
+    };
+    let url = format!(
+        "https://localhost:{}/mcp",
+        server.local_addr().unwrap().port()
+    );
+    let seen: Arc<Mutex<HashSet<(Connection, String)>>> = Arc::default();
+    let note = async |State(seen): State<Arc<Mutex<HashSet<_>>>>,
+                      ConnectInfo(connection): ConnectInfo<Connection>,
+                      request: Request,
+                      next: Next| {
+        let key = request.headers()["authorization"].to_str().unwrap();
+        seen.lock().unwrap().insert((connection, key.to_owned()));
+        next.run(request).await
+    };
+    let router = OddServer::router(&Arc::default())
+        .layer(from_fn_with_state(Arc::clone(&seen), note))
+        .into_make_service_with_connect_info::<Connection>();
+    tokio::spawn(async { axum::serve(server, router).await });
+    let setup = setup(&[("work", &url), ("home", &url)]);
+    let proxy = Proxy::start_trusting(&setup, Some(&made.cert.pem())).await;
+
+    // One after the other, so that whatever is kept would be used again.
+    for login in ["work", "home", "work", "home"] {
+        let reply = proxy.call(&Call::new(login, "send", "work")).await;
+        assert!(reply.worked(), "{reply:?}");
+    }
+
+    let seen = seen.lock().unwrap();
+    let keys: HashSet<_> = seen.iter().map(|(_, key)| key).collect();
+    assert_eq!(keys.len(), 2, "{seen:?}");
+    let connections: HashSet<_> = seen.iter().map(|(connection, _)| connection.from).collect();
+    assert_eq!(connections.len(), seen.len(), "{seen:?}");
+    assert!(
+        !seen.iter().any(|(connection, _)| connection.continued),
+        "{seen:?}"
+    );
 }
 
 #[tokio::test]
