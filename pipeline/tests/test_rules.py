@@ -83,6 +83,12 @@ class Size(Case):
         self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="Step 1's examples"), "approved examples")
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
 
+    def test_documents_that_come_with_what_gus_reads_need_no_issue_but_code_does(self):
+        files = [File("app/DESIGN.md", added=["x"] * 900), File("README.md", added=["x"])]
+        self.assert_asks(self.judge(*files, body="The design"), "app/DESIGN.md")
+        self.assert_blocked(self.judge(*files, File(APP, added=["x"]), body="The design"), "names no issue")
+        self.assert_blocked(self.judge(File("README.md", added=["x"]), body=""), "names no issue")
+
     def test_tests_and_lockfiles_do_not_count(self):
         verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("app/Cargo.lock", added=["x"] * 900))
         self.assertEqual(verdict["blocked"], [])

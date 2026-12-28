@@ -215,10 +215,10 @@ def judge(change, config):
 
     for rule in (protected, coverage, examples, tests, stored_data):
         apply(rule)
-    # When Gus has to look at all of it anyway, it needs no issue and has no size limit. Neither does a step's plan,
-    # because its issues are filed from it.
-    seen_by_gus = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]]
-    free = config["plans"] + (seen_by_gus if verdict["ask"] else [])
+    # Without app code it needs no issue and has no size limit if Gus is asked about it anyway. Neither does a step's
+    # plan, because its issues are filed from it.
+    no_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
+    free = config["plans"] + (no_code if verdict["ask"] else [])
     if not all(matches(path, free) for f in change.files for path in f.paths):
         apply(size)
         apply(issue)

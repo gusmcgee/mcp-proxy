@@ -1,3 +1,3 @@
-target/
+/placeholder/target/
 __pycache__/
 /pipeline/reviewers/node_modules/
