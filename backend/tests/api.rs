@@ -2,6 +2,8 @@
 
 mod common;
 
+use axum::{body::to_bytes, response::IntoResponse};
+use backend::api::Problem;
 use common::*;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
@@ -132,4 +134,16 @@ async fn a_wrong_body_is_explained_without_repeating_it() {
     assert_eq!(reply.status, 422);
     assert!(reply.message["error"].is_string(), "{reply:?}");
     assert!(!reply.text.contains(MARKERS[0]), "{reply:?}");
+}
+
+#[tokio::test]
+async fn the_proxys_own_problem_shows_no_details() {
+    let problem = Problem::from(anyhow::anyhow!("made-up-key-detail"));
+    let answer = problem.into_response();
+    assert_eq!(answer.status(), 503);
+    let body = to_bytes(answer.into_body(), 1000).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("log says why"), "{error}");
+    assert!(!error.contains(MARKERS[0]), "{error}");
 }

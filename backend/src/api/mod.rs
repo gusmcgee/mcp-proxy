@@ -57,6 +57,16 @@ impl IntoResponse for Problem {
     }
 }
 
+/// When the proxy can't do its own part, such as reach its database. The reason is only for the log.
+impl From<anyhow::Error> for Problem {
+    fn from(error: anyhow::Error) -> Self {
+        tracing::error!("A request from the dashboard failed: {error:#}");
+        let sentence =
+            "The proxy has a problem. Try again in a moment. If it stays, its log says why.";
+        Self(StatusCode::SERVICE_UNAVAILABLE, sentence.to_owned())
+    }
+}
+
 /// The body of a request. A wrong one is refused with a `Problem`.
 #[derive(FromRequest)]
 #[from_request(via(Json), rejection(Problem))]
