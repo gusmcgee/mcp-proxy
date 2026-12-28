@@ -191,7 +191,7 @@ fn leads_here(error: &reqwest::Error) -> bool {
 
 /// The tools that a login's server has now, under its own names.
 pub async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, ErrorData> {
-    tools(client, &login.url, Some(&login.key))
+    tools(client, &login.url, login.key.as_ref())
         .await
         .map_err(|failure| explain_failure(login, &failure))
 }
@@ -216,7 +216,7 @@ pub async fn tools(
 
 /// Opens a connection for one request. It closes when it's dropped.
 pub async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
-    open(client, &login.url, Some(&login.key))
+    open(client, &login.url, login.key.as_ref())
         .await
         .map_err(|failure| explain_failure(login, &failure))
 }

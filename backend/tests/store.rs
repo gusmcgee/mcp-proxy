@@ -38,7 +38,8 @@ fn app_key(profile: &str) -> String {
 /// The label and key of the login that a call goes to, and the name it calls there.
 async fn find(store: &Store, profile: &str, name: &str) -> Option<[String; 3]> {
     let (login, tool) = store.find(profile, name).await.unwrap()?;
-    Some([login.label, login.key.expose_secret().into(), tool])
+    let key = login.key.unwrap().expose_secret().into();
+    Some([login.label, key, tool])
 }
 
 fn found(label: &str, tool: &str) -> Option<[String; 3]> {
@@ -52,7 +53,7 @@ async fn logins(store: &Store, profile: &str) -> Vec<(i64, String, String, bool)
         .into_iter()
         .map(|login| {
             assert_eq!(login.url, "http://example.com/mcp");
-            let key = login.key.expose_secret().to_owned();
+            let key = login.key.unwrap().expose_secret().to_owned();
             (login.id, login.label, key, login.tools_read)
         })
         .collect()

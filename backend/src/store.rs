@@ -3,6 +3,7 @@
 mod dashboard;
 
 mod app_sessions;
+mod profiles;
 
 use crate::settings::Settings;
 use anyhow::{Context, anyhow, ensure};
@@ -15,6 +16,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{collections::BTreeSet, time::Duration};
 
+pub use profiles::Profile;
+
 #[derive(Clone)]
 pub struct Store {
     pool: PgPool,
@@ -26,13 +29,17 @@ pub struct Login {
     pub id: i64,
     pub label: String,
     pub url: String,
-    pub key: SecretString,
+    /// None if its server needs no sign-in.
+    pub key: Option<SecretString>,
     /// Whether the names of its tools have ever been saved.
     pub tools_read: bool,
 }
 
 /// A login as Postgres holds it: id, label, url, key_encrypted and tools_read.
-type Row = (i64, String, String, Vec<u8>, bool);
+type Row = (i64, String, String, Stored, bool);
+
+/// An encrypted key, if there is one.
+type Stored = Option<Vec<u8>>;
 
 impl Store {
     /// Connects, and brings the tables up to date.
@@ -192,7 +199,7 @@ impl Store {
         if name.contains('\0') {
             return Ok(None);
         }
-        let mut rows: Vec<(i64, String, String, Vec<u8>, bool, String)> = sqlx::query_as(
+        let mut rows: Vec<(i64, String, String, Stored, bool, String)> = sqlx::query_as(
             "select id, label, url, key_encrypted, tools_read, name
              from logins
              join profile_logins on profile_logins.login_id = id
@@ -227,8 +234,9 @@ impl Store {
     }
 
     fn login(&self, (id, label, url, key, tools_read): Row) -> anyhow::Result<Login> {
-        let key = self
-            .decrypt(id, &key)
+        let key = key
+            .map(|key| self.decrypt(id, &key))
+            .transpose()
             .with_context(|| format!("the key of the login {label:?} can't be used"))?;
         Ok(Login {
             id,
