@@ -9,7 +9,10 @@
     )
 )]
 
+pub mod api;
 pub mod http;
+mod prompts;
 mod proxy;
 pub mod settings;
 pub mod store;
+pub mod upstream;

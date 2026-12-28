@@ -10,8 +10,8 @@
 )]
 
 use anyhow::{Context, bail, ensure};
-use backend::{http, settings, settings::Settings, store::Store};
-use std::{env, net::Ipv4Addr, time::Duration};
+use backend::{api::App, http, settings, settings::Settings, store::Store, upstream};
+use std::{env, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{filter::Targets, prelude::*};
@@ -39,7 +39,8 @@ async fn serve() -> anyhow::Result<()> {
 
     let listen = settings::listen()?;
     let store = Store::open(&Settings::read()?).await?;
-    let router = http::router(store)?;
+    let client = upstream::client()?;
+    let router = http::router(Arc::new(App { store, client }));
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("{listen} can't be used"))?;
