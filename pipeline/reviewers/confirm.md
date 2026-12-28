@@ -6,7 +6,9 @@ You get the design, the examples that aren't built yet, the change and the findi
 
 A finding whose reviewer is `earlier` was already accepted for an earlier version of this pull request. Say `wanted: true` if the problem is still there. Its test may no longer fit code that was rewritten, and a quoted line may have moved or stayed for a good reason, so look at what the code does now.
 
-Say `wanted: true` only if all of these hold:
+A finding whose reviewer is `script` lists every test this change edited or deleted, and any old test that no longer builds or passes. Compare each with how it was. Say `wanted: true` if one of them now checks less than before, or was bent to accept a wrong result, and neither the design nor what the change is for asks for that. Name that test in `why` and what it no longer checks. Renaming, moving or splitting a test, or making it stricter, is fine. The list below doesn't apply to it.
+
+Otherwise say `wanted: true` only if all of these hold:
 
 - The design asks for what the finding expects, or any reasonable person using the app would. A test that expects something the design doesn't say is a preference.
 - If its test ran, it checks what the finding claims, and fails for that reason rather than through a mistake in the test.

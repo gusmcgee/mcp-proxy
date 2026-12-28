@@ -47,10 +47,15 @@ class Case(unittest.TestCase):
         return rules.judge(change(*files, **more), CONFIG)
 
     def assert_clean(self, verdict):
-        self.assertEqual((verdict["blocked"], verdict["ask"]), ([], []))
+        self.assertEqual((verdict["blocked"], verdict["ask"], verdict["tests"]), ([], [], []))
 
     def assert_blocked(self, verdict, text):
         self.assertIn(text, " / ".join(verdict["blocked"]))
+
+    def assert_checked(self, verdict, text):
+        """The second reviewer looks at it, and Gus isn't asked."""
+        self.assertEqual((verdict["blocked"], verdict["ask"]), ([], []))
+        self.assertIn(text, " / ".join(verdict["tests"]))
 
     def assert_asks(self, verdict, text):
         self.assertEqual(verdict["blocked"], [])
@@ -225,38 +230,43 @@ class Tests(Case):
     TEST = "#[test]\nfn x() {\n    assert_eq!(n(), 3);\n}\n"
 
     def test_deleting_a_test_file_asks(self):
-        self.assert_asks(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
+        self.assert_checked(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
 
     def test_renaming_it_so_it_never_runs_asks(self):
         verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R", before=self.TEST, after=self.TEST))
-        self.assert_asks(verdict, "deletes the test file")
+        self.assert_checked(verdict, "deletes the test file")
+
+    def test_the_pipelines_own_tests_still_go_to_gus(self):
+        verdict = self.judge(File("pipeline/tests/test_a.py", before="def test_a(self):\n    self.assertEqual(n(), 3)\n", after="def test_a(self):\n    n()\n"))
+        self.assert_asks(verdict, "pipeline/tests/test_a.py")
+        self.assertTrue(verdict["tests"])
 
     def test_moving_it_is_fine(self):
         self.assert_clean(self.judge(File("app/tests/any.rs", old_path=TESTS, status="R", before=self.TEST, after=self.TEST)))
 
     def test_loosening_a_test_asks(self):
         verdict = self.judge(File(TESTS, before=self.TEST, after=self.TEST.replace("3", "4")))
-        self.assert_asks(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
+        self.assert_checked(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
 
     def test_tests_inside_app_files_count(self):
         module = f"#[cfg(test)]\nmod tests {{\n{self.TEST}}}\n"
-        self.assert_asks(self.judge(File(APP, before=module, after="")), "removes a test")
+        self.assert_checked(self.judge(File(APP, before=module, after="")), "removes a test")
 
     def test_changing_a_file_that_tests_compare_against_asks(self):
         for f in [File("web/tests/a.snap", removed=["x"], added=["y"]), File("web/tests/a.json", status="D")]:
-            self.assert_asks(self.judge(f), "which tests compare against")
+            self.assert_checked(self.judge(f), "which tests compare against")
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
         verdict = self.judge(File("app/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
-        self.assert_asks(verdict, "changes what a test checks")
+        self.assert_checked(verdict, "changes what a test checks")
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
         self.assert_asks(self.judge(File(APP, added=["#![allow(warnings)]"])), "switches off code warnings")
 
     def test_text_from_the_change_stays_on_one_line(self):
         test = '#[test]\nfn x() { assert_eq!(a, "@someone\n::error::`x`"); }'
-        reason = self.judge(File(TESTS, before=test, after="#[test]\nfn x() { assert!(b); }"))["ask"][0]
+        reason = self.judge(File(TESTS, before=test, after="#[test]\nfn x() { assert!(b); }"))["tests"][0]
         self.assertNotIn("\n", reason)
         self.assertEqual(reason.count("`"), 2)
 

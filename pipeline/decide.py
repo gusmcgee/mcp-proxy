@@ -105,7 +105,7 @@ def decide(gate, found, run):
     if found["old-tests"] is None:
         return broken("The run of the old tests")
 
-    ask = [reason for reason in verdict["ask"] + found["old-tests"]["ask"] if mark(reason) not in gate["approved"]]
+    ask = [reason for reason in verdict["ask"] if mark(reason) not in gate["approved"]]
     if not verdict["reviewers"]:
         return result("ask" if ask else "pass", ask)
 
@@ -135,6 +135,8 @@ def decide(gate, found, run):
         finding = proof["finding"]
         if proof["ask"] and answers[number]["wanted"]:
             findings.append({**finding, "output": proof["output"]})
+            if finding["reviewer"] == "script":  # It listed every edited test. The reviewer says which one matters.
+                findings[-1]["why"] = answers[number]["why"]
         elif proof["ask"]:
             remarks.append({**finding, "note": answers[number]["why"]})
         elif proof["missing"]:

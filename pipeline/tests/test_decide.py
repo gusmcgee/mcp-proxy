@@ -39,7 +39,7 @@ def gate(blocked=(), ask=(), reviewers=("code",), **more):
 class Decide(unittest.TestCase):
     def decide(self, the_gate=None, **found):
         everything = {
-            "old-tests": {"ask": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
+            "old-tests": {"reasons": []}, "review-code": {"status": "done"}, "review-security": None, "review-validator": None,
             "proofs": {"proofs": []}, "confirmed": None, **{name.replace("_", "-"): value for name, value in found.items()},
         }
         return decide.decide(the_gate or gate(), everything, RUN)
@@ -48,8 +48,14 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide()["state"], "pass")
 
     def test_something_to_ask_asks(self):
-        decision = self.decide(gate(ask=["It changes CLAUDE.md."]), old_tests={"ask": ["Old tests fail."]})
-        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md.", "Old tests fail."]))
+        decision = self.decide(gate(ask=["It changes CLAUDE.md."]))
+        self.assertEqual((decision["state"], decision["reasons"]), ("ask", ["It changes CLAUDE.md."]))
+
+    def test_a_weaker_test_goes_back_to_the_builder_with_the_reviewers_reason(self):
+        found = {"proofs": [proof(kind="none", reviewer="script")]}
+        self.assertEqual(self.decide(proofs=found, confirmed=answers(False))["state"], "pass")
+        decision = self.decide(proofs=found, confirmed=answers(True))
+        self.assertEqual((decision["state"], decision["findings"][0]["why"]), ("blocked", "No."))
 
     def test_what_gus_approved_is_not_asked_again_but_new_things_are(self):
         the_gate = gate(ask=["A.", "B."], approved=[decide.mark("A.")])
@@ -148,7 +154,7 @@ class Decide(unittest.TestCase):
     def test_the_job_that_sleeps_is_told_how_long(self):
         told = {}
         jobs = {name: {"result": "success"} for name in ("old-tests", "review")}
-        left = {"gate": gate(), "old-tests": {"ask": []}, "review-code": {"status": "limit", "resets": 1}}
+        left = {"gate": gate(), "old-tests": {"reasons": []}, "review-code": {"status": "limit", "resets": 1}}
         with mock.patch.multiple(decide, read_result=lambda name, commit: left.get(name), is_current=lambda *_: True, publish=mock.DEFAULT), \
                 mock.patch.object(decide.github, "output", told.__setitem__), contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app", PULL="4", COMMIT="now", RUN=RUN, JOBS=json.dumps(jobs)):

@@ -53,7 +53,7 @@ def matches(path, patterns):
     )
 
 
-# --- The rules. Each yields ("blocked" or "ask", reason).
+# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the second reviewer, not to Gus.
 
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
 MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
@@ -149,15 +149,15 @@ def tests(change, config):
         was_test, is_test = (bool(path) and matches(path, config["tests"]) for path in (f.old_path or f.path, f.path))
         was_code, is_code = (bool(weakened.language(path)) for path in (f.old_path or f.path, f.path))
         if was_test and was_code and (f.status == "D" or not is_code):
-            yield "ask", f"It deletes the test file {quote(f.old_path or f.path)}."
+            yield "tests", f"It deletes the test file {quote(f.old_path or f.path)}."
         elif was_test and not was_code and f.status != "A":
-            yield "ask", f"It changes {quote(f.path)}, which tests compare against."
+            yield "tests", f"It changes {quote(f.path)}, which tests compare against."
         elif is_code or was_code:
             compared.append((f.path if is_code else f.old_path, was_test or is_test, f.before, f.after))
         if any(ALLOWED.search(line) for line in f.added) and not is_test:
             yield "ask", f"It switches off code warnings for all of {quote(f.path)}."
     for reason in weakened.compare(compared):
-        yield "ask", shorten(reason)
+        yield "tests", shorten(reason)
 
 
 ALLOWED = re.compile(r"^\s*#!\[allow\(")
@@ -206,7 +206,7 @@ def pick_reviewers(change, config):
 
 
 def judge(change, config):
-    verdict = {"blocked": [], "ask": [], "reviewers": pick_reviewers(change, config)}
+    verdict = {"blocked": [], "ask": [], "tests": [], "reviewers": pick_reviewers(change, config)}
 
     def apply(rule):
         for kind, reason in rule(change, config):

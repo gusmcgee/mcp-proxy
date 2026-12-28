@@ -138,7 +138,7 @@ jobs:
 
   # Runs the change's code and the reviewers' tests, so it holds no token.
   proof:
-    needs: [rules, review]
+    needs: [rules, old-tests, review]
     if: ${{ !cancelled() && needs.review.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40

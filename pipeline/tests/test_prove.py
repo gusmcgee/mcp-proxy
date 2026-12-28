@@ -128,6 +128,18 @@ class Prove(unittest.TestCase):
             self.assertTrue(self.prove(finding("none", **earlier), quote=quote)["ask"])
 
 
+class EditedTests(unittest.TestCase):
+    def test_everything_the_scripts_noticed_is_one_question_for_the_second_reviewer(self):
+        [found] = prove.edited_tests(["It removes a test: `a`"], ["Tests from before this change fail on it: b"])
+        self.assertIn("removes a test", found["why"])
+        self.assertIn("fail on it: b", found["why"])
+        proof = prove.prove(found, self.fail, lambda each: prove.quoted(each, {}, "rules"))
+        self.assertEqual((found["reviewer"], proof["ask"], proof["how"]), ("script", True, None))
+
+    def test_no_edited_test_is_no_question(self):
+        self.assertEqual(prove.edited_tests([], []), [])
+
+
 class BrowserProof(unittest.TestCase):
     def run_test(self, **ended):
         with mock.patch.object(prove.subprocess, "run", **ended):

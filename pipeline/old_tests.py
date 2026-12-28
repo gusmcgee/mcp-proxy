@@ -42,7 +42,7 @@ def main(repo, start, commit):
         reasons = run(repo, start, config)
     except Unreadable as error:
         reasons = [f"Tests from before this change couldn't be read: {error}"]
-    Path("old-tests.json").write_text(json.dumps({"commit": commit, "ask": reasons}))
+    Path("old-tests.json").write_text(json.dumps({"commit": commit, "reasons": reasons}))
     print(reasons)
 
 
