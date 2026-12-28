@@ -183,7 +183,7 @@ A failed call says which login it is and what to do, with a link to the page tha
 - The look is technical, minimal and compact. It's made for a desktop, and on a phone it only has to work.
 - Dark and light follow the system. There is no switch for it.
 - Nothing is shown unless it helps you notice a problem or do something.
-- The accepted mockup uses JetBrains Mono for names and numbers and Chakra Petch for the rest, near-black `#080b0d` or pale grey `#dfe5e8` behind, teal `#5ff0d0` or `#008066` for what is live, and amber `#ffb03a` or `#805600` for problems. It's a starting point, not something to match exactly.
+- The accepted mockup uses JetBrains Mono for logins, tools and times, Chakra Petch for headings and other names, and Barlow Semi Condensed for the rest, near-black `#080b0d` or pale grey `#dfe5e8` behind, teal `#5ff0d0` or `#00745d` for what is live, and amber `#ffb03a` or `#805600` for problems. It's a starting point, not something to match exactly.
 - Activity is kept for 30 days. It never stores what was sent or returned.
 - The setup command asks whether a profile should **replace** the general one in that project or be **added** beside it. Replacing is the default, because otherwise the project keeps every account in the general profile.
 
@@ -356,7 +356,7 @@ Found by testing or by reading source in December 2026, with rmcp 3.17.0 and oau
 - A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back.
 - If a tool marks parameters with `x-mcp-header`, they must also be sent as headers. `rmcp` does that only after listing tools on the same connection.
 - Hide tools that can only run as MCP tasks.
-- `oauth-provider` fixes its list of profiles at start. Rebuild it when a profile is added or removed. Rate limits and form protection are ours to add.
+- `oauth-provider` reads its list of profiles only when it handles an approval. Give each approval a provider of its own that knows only the profile asked for, and keep a long-lived one for tokens. Rate limits and form protection are ours to add.
 - Advertise `iss` support, or Codex refuses an approval page on another port.
 - The deploy command must check that the images came from the release workflow on `main`, and fetch them by digest. A tag can be overwritten from another branch.
 - `cargo test` reports success when it finds no tests. `cargo nextest` fails.
