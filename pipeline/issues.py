@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Say what to work on next. Agents run this instead of choosing for themselves.
+"""List the issues that can be started now. The project's coordinator picks one, because it knows what else is going on.
 
-Usage: python3 pipeline/issues.py [--take]
---take marks the issue, so no other thread starts on it before its pull request is there. description.py then takes
-the mark off again. Without a pull request it counts for as long as ABANDONED_AFTER.
+Usage: python3 pipeline/issues.py [--take NUMBER]
+--take marks that issue, so no other thread starts on it before its pull request is there. It refuses one that isn't
+ready. description.py takes the mark off again. Without a pull request it counts for as long as ABANDONED_AFTER.
 """
+import argparse
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -31,14 +32,14 @@ def current_step(issues):
     return min((issue["milestone"] for issue in issues if issue["milestone"]), key=lambda step: step["number"], default=None)
 
 
-def next_issue(issues, is_blocked, taken):
-    """The first issue of the current step that is sorted, not blocked and not being worked on."""
+def ready_issues(issues, is_blocked, taken):
+    """The issues of the current step that are sorted, not blocked and not being worked on."""
     step = current_step(issues)
-    for issue in sorted(issues, key=lambda issue: issue["number"]):
-        if issue["milestone"] and issue["milestone"]["number"] == step["number"] and issue["number"] not in taken \
-                and not has_label(issue, "triage") and not is_blocked(issue["number"]):
-            return issue
-    return None
+    return [
+        issue for issue in sorted(issues, key=lambda issue: issue["number"])
+        if issue["milestone"] and issue["milestone"]["number"] == step["number"] and issue["number"] not in taken
+        and not has_label(issue, "triage") and not is_blocked(issue["number"])
+    ]
 
 
 def finished(steps):
@@ -75,7 +76,11 @@ def stuck(pull, records, now, after=ABANDONED_AFTER):
     }.get(state, "finish it")
 
 
-def main(*options):
+def main(*words):
+    """Returns whether it had to refuse."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--take", type=int, metavar="NUMBER")
+    wanted = parser.parse_args(words).take
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     pulls = [
         (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
@@ -94,7 +99,7 @@ def main(*options):
     due = between_steps(found, github.pages(f"repos/{repository}/milestones?state=open"))
     if due:
         print(f"First: {due}")
-        return
+        return wanted is not None
 
     def is_blocked(number):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
@@ -102,16 +107,21 @@ def main(*options):
 
     taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}
     taken |= {issue["number"] for issue in found if has_label(issue, TAKEN) and not quiet(issue["updated_at"], now)}
-    issue = next_issue(found, is_blocked, taken)
+    ready = ready_issues(found, is_blocked, taken)
+    issue = next((issue for issue in ready if issue["number"] == wanted), None)
     if issue:
-        if "--take" in options:
-            labels = f"repos/{repository}/issues/{issue['number']}/labels"
-            if has_label(issue, TAKEN):  # Setting it again would change nothing, not even when the issue last moved.
-                github.call("DELETE", f"{labels}/{TAKEN}")
-            github.call("POST", labels, {"labels": [TAKEN]}, repeat=True)
-        print(f"Next: #{issue['number']}, {issue['title']}")
+        labels = f"repos/{repository}/issues/{wanted}/labels"
+        if has_label(issue, TAKEN):  # Setting it again would change nothing, not even when the issue last moved.
+            github.call("DELETE", f"{labels}/{TAKEN}")
+        github.call("POST", labels, {"labels": [TAKEN]}, repeat=True)
+        print(f"Taken: #{wanted}, {issue['title']}")
+        return False
+    refused = f"#{wanted} isn't ready, so it isn't yours. " if wanted is not None else ""
+    if ready:
+        print(f"{refused}Ready:", *(f"#{issue['number']}, {issue['title']}" for issue in ready), sep="\n")
     else:
-        print("No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
+        print(f"{refused}No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
+    return wanted is not None
 
 
 if __name__ == "__main__":
