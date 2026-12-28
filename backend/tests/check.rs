@@ -251,5 +251,6 @@ async fn a_server_that_can_be_used_shows_its_tools() {
         .unwrap_or_else(|error| panic!("{error}"));
     found.tools.sort();
     assert_eq!(found.url.as_str(), server.url());
-    assert_eq!(found.tools, ["delete", "search", "send"]);
+    let expected = ["delete", "delete_all", "search", "send", "visit"];
+    assert_eq!(found.tools, expected);
 }
