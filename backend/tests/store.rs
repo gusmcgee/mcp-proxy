@@ -5,6 +5,7 @@ mod common;
 use backend::{settings::Settings, store::Store};
 use common::*;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
+use sqlx::PgPool;
 use std::{collections::HashSet, fs, path::Path, process::Stdio};
 
 async fn open(database: &Database) -> Store {
@@ -208,24 +209,30 @@ async fn a_key_moved_to_another_login_is_refused() {
     }
 }
 
-/// Addresses used to be stored as they are.
+/// An update can be undone. The version before then reads what this one wrote, with this query.
 #[tokio::test]
-async fn an_older_address_is_encrypted_too() {
+async fn the_version_before_can_still_use_its_logins() {
     let database = empty_database().await;
     let store = open(&database).await;
     add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    let whole = format!("http://example.com/mcp?key={}", key_of("work"));
-    database.sql(&format!(
-        "update logins set url = '{whole}', url_encrypted = null"
-    ));
-
+    let added = store.add_server("a", "notes", "http://example.com/mcp?part=1");
+    assert!(added.await.unwrap().is_some());
     let store = open(&database).await;
-    assert_eq!(store.logins("a").await.unwrap()[0].url, whole);
-    let shown = &store.profile("a").await.unwrap().unwrap().servers;
-    assert_eq!(shown, &[("work".into(), "http://example.com".into())]);
-    let stored = database.stored();
-    assert!(!stored.contains(MARKERS[0]), "{stored}");
+
+    let pool = PgPool::connect(&database.url()).await.unwrap();
+    let logins: Vec<(String, String, Vec<u8>)> =
+        sqlx::query_as("select label, url, key_encrypted from logins order by label")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(logins[0].0, "notes");
+    assert_eq!(logins[1].0, "work");
+    assert_eq!(logins[1].1, "http://example.com/mcp");
+
+    let shown = store.profile("a").await.unwrap().unwrap().servers;
+    let origin = |name: &str| (name.to_owned(), "http://example.com".to_owned());
+    assert_eq!(shown, [origin("notes"), origin("work")]);
 }
 
 #[tokio::test]

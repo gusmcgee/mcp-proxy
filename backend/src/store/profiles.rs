@@ -1,6 +1,6 @@
 //! Profiles with a name, and servers that need no sign-in.
 
-use super::Store;
+use super::{Store, origin};
 use anyhow::Context;
 
 pub struct Profile {
@@ -63,7 +63,10 @@ impl Store {
         let profiles = rows.into_iter().map(|(id, name, labels, urls)| Profile {
             id,
             name,
-            servers: labels.into_iter().zip(urls).collect(),
+            servers: labels
+                .into_iter()
+                .zip(urls.iter().map(|url| origin(url)))
+                .collect(),
         });
         Ok(profiles.collect())
     }
@@ -76,10 +79,24 @@ impl Store {
         url: &str,
     ) -> anyhow::Result<Option<i64>> {
         let mut transaction = self.pool.begin().await?;
-        let login = self.save_login(&mut transaction, name, url, None).await?;
+        // Both are encrypted for this one id, so the row has to exist first.
+        let login: Option<i64> = sqlx::query_scalar(
+            "insert into logins (label, url, key_encrypted) values ($1, $2, '')
+             on conflict (label) do nothing returning id",
+        )
+        .bind(name)
+        .bind(origin(url))
+        .fetch_optional(&mut *transaction)
+        .await?;
         let Some(login) = login else {
             return Ok(None);
         };
+        sqlx::query("update logins set url_encrypted = $2, key_encrypted = $3 where id = $1")
+            .bind(login)
+            .bind(self.encrypt(login, url)?)
+            .bind(self.encrypt(login, "")?)
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query("insert into profile_logins (profile_id, login_id) values ($1, $2)")
             .bind(profile)
             .bind(login)
