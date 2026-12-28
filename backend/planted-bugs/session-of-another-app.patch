@@ -1,0 +1,14 @@
+Must fail: a_session_belongs_to_its_app
+diff --git a/backend/src/store/app_sessions.rs b/backend/src/store/app_sessions.rs
+index 2a2e148..ff12069 100644
+--- a/backend/src/store/app_sessions.rs
++++ b/backend/src/store/app_sessions.rs
+@@ -29,7 +29,7 @@ impl Store {
+     pub async fn use_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
+         let used = sqlx::query(
+             "update app_sessions set last_used_at = $3
+-             where id = $1 and caller = $2 and last_used_at > $4",
++             where id = $1 and $2 <> '' and last_used_at > $4",
+         )
+         .bind(id)
+         .bind(&caller.0)

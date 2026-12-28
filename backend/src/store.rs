@@ -1,5 +1,7 @@
 //! Everything that is kept in Postgres: logins, their tools, and profiles.
 
+mod app_sessions;
+
 use crate::settings::Settings;
 use anyhow::{Context, anyhow, ensure};
 use chacha20poly1305::{

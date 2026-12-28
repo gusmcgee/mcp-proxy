@@ -20,6 +20,7 @@ use backend::{
 };
 use common::*;
 use secrecy::SecretBox;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -77,13 +78,17 @@ async fn each_request_says_who_it_is_from() {
 async fn another_public_name_than_localhost_works() {
     let database = empty_database().await;
     let app = app(&database, "https://machine.example").await;
-    let ping = r#"{ "jsonrpc": "2.0", "id": 1, "method": "ping" }"#;
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": { "name": "test", "version": "1.0.0" },
+    } });
     for (name, expected) in [("machine.example", 200), ("localhost", 403)] {
         let request = request("/p/a/mcp".to_owned(), APP_KEY)
             .header("host", name)
             .header("accept", "application/json, text/event-stream")
             .header("content-type", "application/json")
-            .body(Body::from(ping));
+            .body(Body::from(hello.to_string()));
         let answer = http::router(app.clone()).oneshot(request.unwrap());
         assert_eq!(answer.await.unwrap().status(), expected, "{name}");
     }
