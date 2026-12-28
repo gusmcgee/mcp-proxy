@@ -1,0 +1,8 @@
+# What gitleaks may ignore, besides its own rules' defaults. Only exact texts that were never a real key.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The made-up token in pipeline/tests/test_review.py, as base64"
+regexes = ['''^c2Vrcml0LXRva2VuLXZhbHVl$''']
