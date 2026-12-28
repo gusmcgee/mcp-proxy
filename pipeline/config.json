@@ -8,7 +8,7 @@
   "not_built_yet": "placeholder/not-built-yet.txt",
   "checks": "pipeline/checks.json",
   "tests": ["tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
-  "generated": ["*.lock", "package-lock.json", ".claude/skills/"],
+  "generated": ["*.lock", "package-lock.json"],
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",

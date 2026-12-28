@@ -78,7 +78,7 @@ def size(change, config):
 def issue(change, config):
     named = mentions(change.body)
     if not named:
-        yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it builds the issue's last example."
+        yield "blocked", "The description names no issue. Add `Part of #n`, or `Closes #n` if it finishes the issue."
     elif not any(change.issues.get(number) is not None for number in named):
         yield "blocked", f"{', '.join(f'#{number}' for number in named)} isn't an open issue."
     for number, closes in mentions(change.messages).items():

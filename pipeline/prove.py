@@ -132,9 +132,7 @@ def main(repo, before, commit):
 
     findings = [{**finding, "reviewer": "earlier"} for finding in gate["open"]]
     for name in gate["verdict"]["reviewers"]:
-        file = Path(f"review-{name}.json")
-        if file.exists():
-            findings += [{**finding, "reviewer": name} for finding in json.loads(file.read_text())["findings"]]
+        findings += [{**finding, "reviewer": name} for finding in json.loads(Path(f"review-{name}.json").read_text())["findings"]]
 
     old_tests = Path("old-tests.json")  # Missing if that job failed, and then nothing passes anyway.
     findings += edited_tests(gate["verdict"]["tests"], json.loads(old_tests.read_text())["reasons"] if old_tests.exists() else [])

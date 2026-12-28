@@ -1,8 +1,8 @@
 name: Update Superpowers
 
 # Opens a pull request when obra/superpowers tags a newer release.
-# Never merges: skills are instructions Claude follows, so read the diff first.
-# Closing the pull request without merging skips that version. Once Gus approves it, GitHub merges it.
+# Gus has to approve it, because skills are instructions Claude follows. Then GitHub merges it.
+# Closing the pull request without merging skips that version.
 
 on:
   # GitHub's timers run late or not at all, so every merge looks as well. It takes seconds.
@@ -81,7 +81,7 @@ jobs:
             --title "Update Superpowers to $latest" \
             --body "Updates the copied skills from $current to $latest. [Upstream changes]($UPSTREAM/compare/$current...$latest).
 
-          Read the diff before merging: these files are instructions Claude follows. Local edits to Superpowers skills are overwritten. Close without merging to skip this version."
+          These files are instructions Claude follows, so Gus has to approve them. GitHub then merges this. Close it without merging to skip this version."
           gh pr merge "$branch" --auto --squash
           # GitHub starts no tests for a pull request that a workflow opened. This does.
           gh workflow run waiting.yml --ref "$GITHUB_REF_NAME"

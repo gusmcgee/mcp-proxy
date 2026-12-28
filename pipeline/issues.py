@@ -78,7 +78,7 @@ def stuck(pull, records, now, after=ABANDONED_AFTER):
         "pass": "it passed but never merged",
         "ask": None,  # Gus's turn. GitHub told Gus when it asked.
         "waiting": None,  # GitHub's turn. It's tried again by itself.
-    }.get(state, "finish it")
+    }.get(state, "it isn't finished")
 
 
 def overview(repository, now):

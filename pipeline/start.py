@@ -62,13 +62,13 @@ def read_issues(get, repository, numbers):
 
 def carry_over(history, patch, base):
     """What earlier decisions on this pull request still mean for this version."""
-    # A first step that broke left a record that knows nothing about the change.
+    # The record of a broken first step or of a conflict knows nothing about the change.
     history = [record for record in history if "open" in record]
     same = [record for record in history if patch and record["patch"] == patch and record["base"] == base]
     passed = [record for record in same if record["state"] == "pass"]
     still_open = history[-1]["open"] if history else []
     return {
-        # The same change on a newer main needs its tests again, but no new review and no new question.
+        # The same change on a newer main needs its tests again, but no new review, and no new question about what Gus approved.
         "reviewed": not still_open and any(record["state"] in ("pass", "ask") for record in same),
         "approved": passed[-1]["approved"] if passed else [],
         "open": still_open,
@@ -107,8 +107,6 @@ def main():
     history = read_records(github.pages(f"repos/{repository}/issues/{number}/comments"))
     patch = find_patch(ROOT, history, base, head)
     gate = {
-        "pull": number,
-        "branch": branch,
         "commit": head,
         "base": pull["base"]["ref"],
         "start": rules.merge_base(ROOT, base, head),

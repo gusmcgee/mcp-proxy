@@ -113,7 +113,7 @@ class LimitIsPassedOn(unittest.TestCase):
         context = ({"generated": []}, {"commit": "abc", "unbuilt": [], "open": [], "description": None}, "design", "rules")
         here = os.getcwd()
         with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(
-                review, context=lambda repo: context, read_change=lambda *_: "+x", ask_claude=lambda *_: ("limit", {"resets": 200})):
+                review, context=lambda: context, read_change=lambda *_: "+x", ask_claude=lambda *_: ("limit", {"resets": 200})):
             os.chdir(folder)
             try:
                 Path("proofs.json").write_text(json.dumps({"proofs": [{"ask": True}]}))

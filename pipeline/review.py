@@ -158,7 +158,7 @@ def read_change(repo, gate, config):
     return text.encode(errors="replace").decode()
 
 
-def context(repo):
+def context():
     config = json.loads((HERE / "config.json").read_text())
     gate = json.loads(Path("gate.json").read_text())
     design = "\n\n".join(Path(HERE.parent, path).read_text() for path in config["design"])
@@ -166,7 +166,7 @@ def context(repo):
 
 
 def main(name, repo):
-    config, gate, *design = context(repo)
+    config, gate, *design = context()
     instructions = (HERE / f"reviewers/{name}.md").read_text()
     log = None
     if name == "validator":

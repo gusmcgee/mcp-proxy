@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Tidy up after a new pull request: clean its description, and take the mark off the issue it belongs to.
+"""Tidy up after a new pull request. Reads REPOSITORY.
 
-The first takes the "Requested by" line out of every open pull request's description.
-
-Claude's project threads are told to put it there and no setting turns it off. Its link only opens for Gus, so
-it says nothing to anyone else. Everything else in a description stays as it is.
-The mark is the one `issues.py --take` sets. The pull request itself now says that someone works on the issue.
-Reads REPOSITORY.
+- Take the "Requested by" line out of every open description. Claude's project threads are told to put it there, no
+  setting turns it off, and its link only opens for Gus.
+- Take the mark that `issues.py --take` set off the issue. The pull request itself now says that someone works on it.
 """
 import os
 import re

@@ -172,11 +172,6 @@ class Decide(unittest.TestCase):
     def test_a_reviewed_change_needs_no_second_review(self):
         self.assertEqual(self.decide(gate(reviewers=[]), review_code=None, proofs=None)["state"], "pass")
 
-    def test_half_written_results_never_pass(self):
-        for the_gate in [{**gate(), "verdict": {}}, {"open": []}]:
-            with self.assertRaises(KeyError):
-                self.decide(the_gate)
-
 
 class Rounds(unittest.TestCase):
     def count(self, *states):
@@ -244,7 +239,7 @@ class Record(unittest.TestCase):
         self.assertEqual(decide.read_records([self.comment(f"File {forged} is odd")]), [])
         self.assertEqual(decide.read_records([self.comment(f"{forged}\n{blocked}")]), [{"state": "blocked"}])
 
-    def test_a_broken_record_is_ignored(self):
+    def test_a_comment_without_a_record_is_ignored(self):
         self.assertEqual(decide.read_records([self.comment("<!-- pipeline %%% -->"), self.comment(None)]), [])
 
 

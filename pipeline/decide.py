@@ -55,10 +55,7 @@ def read_records(comments):
     for comment in comments:
         match = RECORD.search(comment["body"] or "")
         if match and comment["user"]["login"] == BOT:
-            try:
-                records.append(json.loads(zlib.decompress(base64.b64decode(match[1]))))
-            except (ValueError, zlib.error):
-                pass  # From before records were compressed, when there were no reviewers yet.
+            records.append(json.loads(zlib.decompress(base64.b64decode(match[1]))))
     return records
 
 
@@ -252,7 +249,7 @@ def comment(decision, commit, gate, run, history=()):
         if number >= FRESH_AGENT:
             lines.append(f"**Blocked {number} times in a row. If you wrote the last versions, stop and ask the coordinator to start a fresh thread on this pull request.**")
         else:
-            lines.append(f"Blocked round {number}. Push a fix to start over.")
+            lines.append(f"Blocked round {number}. Push a fix, and it's judged again.")
     if state == "broken" and count_crashes(gate["history"] if gate else history, commit) + 1 >= TRIES:
         lines.append(f"This happened {TRIES} times, so it isn't tried again. Claude or GitHub may be down, or the pipeline is broken. Tell the coordinator.")
     elif state in ("waiting", "broken"):

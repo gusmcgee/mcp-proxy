@@ -12,8 +12,8 @@ class AppFailed(Exception):
     """The change's app doesn't build or doesn't start."""
 
 
-def docker(*args, **options):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, **options)
+def docker(*args):
+    return subprocess.run(["docker", *args], capture_output=True, text=True)
 
 
 @contextmanager
@@ -42,8 +42,6 @@ def running(repo, config):
         wait = "for (let i = 0; i < 60; i++) { try { await fetch('http://the-app:8080/'); process.exit(0) } catch { await new Promise(r => setTimeout(r, 500)) } } process.exit(1)"
         ready = docker("run", "--rm", "--network", NETWORK, "--entrypoint", "node", config["browser"], "--input-type=module", "-e", wait)
         if ready.returncode:
-            if docker("image", "inspect", config["browser"]).returncode:
-                raise RuntimeError(f"the browser's image is missing:\n{ready.stderr[-1000:]}")
             log = docker("logs", "the-app")
             raise AppFailed(f"it never answered:\n{(log.stdout + log.stderr)[-3000:]}")
         yield code

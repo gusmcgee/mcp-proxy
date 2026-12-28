@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask a second reviewer whether each proven finding should stop the change. Writes confirmed.json.
+"""Ask a second reviewer whether each finding that its own test didn't settle should stop the change. Writes confirmed.json.
 
 Usage: confirm.py CHECKOUT
 """
@@ -17,7 +17,7 @@ def write_prompt(design, gate, change, asked):
 
 
 def main(repo):
-    config, gate, *design = review.context(repo)
+    config, gate, *design = review.context()
     proofs = json.loads(Path("proofs.json").read_text())["proofs"]
     asked = {number: proof for number, proof in enumerate(proofs) if proof["ask"]}
     prompt = write_prompt(design, gate, review.read_change(repo, gate, config), asked)

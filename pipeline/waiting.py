@@ -201,7 +201,7 @@ def main(*only):
                     if text.startswith(COORDINATOR):
                         github.comment(repository, issues.MESSAGES, text)
             return step
-        except (HTTPError, OSError) as error:
+        except OSError as error:
             # One odd pull request must not hold up the others.
             print(f"::error::#{number}: {error}")
             failed = True

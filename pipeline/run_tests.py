@@ -24,11 +24,8 @@ FAILED_PROGRAMS = re.compile(r"^error: (\d+) targets? failed:")
 WRITTEN = re.compile(r"^\s*#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", re.M)
 
 
-def parse(output, exit_code, all_programs=True):
-    """Return {"file::test": "ok" | "FAILED" | "ignored"}.
-
-    `all_programs` is False when cargo ran a single one, because then it doesn't count what failed.
-    """
+def parse(output, exit_code):
+    """Return {"file::test": "ok" | "FAILED" | "ignored"}."""
     results = {}
     failed_programs = set()
     program = None
@@ -67,8 +64,6 @@ def parse(output, exit_code, all_programs=True):
     close()
     # Listed examples fail all the time, so a failing exit alone means nothing.
     # Every failed program must have a failed test that explains it.
-    if not all_programs:
-        cargo_says = len(failed_programs)
     if cargo_says != len(failed_programs) or bool(exit_code) != bool(cargo_says):
         raise Unreadable("cargo and the test results disagree about what failed")
     return results
