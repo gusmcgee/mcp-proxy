@@ -2,7 +2,7 @@
 
 use anyhow::{Context, anyhow};
 use secrecy::{SecretBox, SecretString};
-use std::{env, fs};
+use std::{env, fs, net::SocketAddr};
 
 pub struct Settings {
     pub database_url: SecretString,
@@ -23,6 +23,13 @@ impl Settings {
             key: SecretBox::new(key),
         })
     }
+}
+
+/// The address that the proxy listens on.
+pub fn listen() -> anyhow::Result<SocketAddr> {
+    variable("LISTEN")?
+        .parse()
+        .context("LISTEN must be an address and a port, such as 127.0.0.1:8000")
 }
 
 fn variable(name: &str) -> anyhow::Result<String> {

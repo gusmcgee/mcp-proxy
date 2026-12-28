@@ -9,5 +9,7 @@
     )
 )]
 
+pub mod http;
+mod proxy;
 pub mod settings;
 pub mod store;

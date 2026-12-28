@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     env, fs,
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::LazyLock,
@@ -169,6 +170,11 @@ impl TestServer {
             .ok()
     }
 
+    /// Its MCP address.
+    pub fn url(&self) -> String {
+        format!("http://{}/mcp", self.address)
+    }
+
     /// Every request so far, in order.
     pub async fn record(&self) -> Vec<Request> {
         self.try_record()
@@ -247,28 +253,39 @@ pub fn logins(labels: &[&'static str]) -> Vec<Login> {
 }
 
 /// A Postgres of its own, which goes away with the test.
-pub struct Database(Container);
+pub struct Database {
+    container: Container,
+    port: u16,
+}
 
 /// A database with nothing in it, not even tables.
 pub async fn empty_database() -> Database {
-    let database = Database(Container::start(&[
-        "--publish=127.0.0.1::5432",
+    // A port that Docker picks would change with a restart. The system gives these to nobody by itself.
+    let port = loop {
+        let port = fastrand::u16(10_000..30_000);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            break port;
+        }
+    };
+    let container = Container::start(&[
+        &format!("--publish=127.0.0.1:{port}:5432"),
         "--env=POSTGRES_PASSWORD=postgres",
         POSTGRES,
-    ]));
+    ]);
+    let database = Database { container, port };
     database.wait().await;
     database
 }
 
 impl Database {
     fn id(&self) -> &str {
-        &self.0.0
+        &self.container.0
     }
 
     pub fn url(&self) -> String {
         format!(
-            "postgres://postgres:postgres@{}/postgres",
-            self.0.address(5432)
+            "postgres://postgres:postgres@127.0.0.1:{}/postgres",
+            self.port
         )
     }
 
@@ -323,11 +340,6 @@ pub struct Proxy {
 impl Proxy {
     /// The logins named in `profile` go in the profile, the others only in another one.
     pub async fn start(server: &TestServer, logins: &[Login], profile: &[&str]) -> Self {
-        let database = empty_database().await;
-        let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
-        fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("key"), [7; 32]).unwrap();
-
         let others: Vec<_> = logins
             .iter()
             .map(|login| login.label)
@@ -336,15 +348,22 @@ impl Proxy {
         let logins: Vec<_> = logins
             .iter()
             .map(|login| {
-                let url = format!("http://{}/mcp", server.address);
-                json!({ "label": login.label, "url": url, "key": key_of(login.account) })
+                json!({ "label": login.label, "url": server.url(), "key": key_of(login.account) })
             })
             .collect();
         let profiles = json!([
             { "id": PROFILE, "logins": profile, "key": APP_KEY },
             { "id": "another1", "logins": others, "key": OTHER_APP_KEY },
         ]);
-        let setup = json!({ "logins": logins, "profiles": profiles });
+        Self::start_with(&json!({ "logins": logins, "profiles": profiles })).await
+    }
+
+    /// Starts with this input for `seed`.
+    pub async fn start_with(setup: &Value) -> Self {
+        let database = empty_database().await;
+        let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("key"), [7; 32]).unwrap();
         fs::write(folder.join("setup.json"), setup.to_string()).unwrap();
         let mut seed = program("seed", &database, &folder);
         let done = seed
@@ -370,15 +389,34 @@ impl Proxy {
     pub async fn restart(&mut self) {
         self.backend.kill().unwrap();
         self.backend.wait().unwrap();
-        docker(&["kill", self.database.id()]);
-        docker(&["start", self.database.id()]);
-        self.database.wait().await;
+        self.stop_database();
+        self.start_database().await;
         (self.backend, self.address) =
             start_backend(&self.database, &self.folder, &self.address).await;
     }
 
+    pub fn stop_database(&self) {
+        docker(&["kill", self.database.id()]);
+    }
+
+    pub async fn start_database(&self) {
+        docker(&["start", self.database.id()]);
+        self.database.wait().await;
+    }
+
+    pub fn sql(&self, statement: &str) {
+        self.database.sql(statement);
+    }
+
     pub fn url(&self) -> String {
         format!("http://{}/p/{PROFILE}/mcp", self.address)
+    }
+
+    /// Whether `backend health` finds nothing wrong.
+    pub fn healthy(&self) -> bool {
+        let mut health = program("backend", &self.database, &self.folder);
+        let done = health.arg("health").env("LISTEN", &self.address).output();
+        done.unwrap().status.success()
     }
 
     /// Everything the backend and the database have logged.
@@ -403,6 +441,20 @@ impl Proxy {
         method: &str,
         parameters: Value,
     ) -> Reply {
+        let headers: Vec<_> = authorization
+            .map(|value| ("authorization", value))
+            .into_iter()
+            .collect();
+        self.send_with(&headers, method, parameters).await
+    }
+
+    /// Sends one MCP request with these headers besides the usual ones.
+    pub async fn send_with(
+        &self,
+        headers: &[(&str, &str)],
+        method: &str,
+        parameters: Value,
+    ) -> Reply {
         let mut parameters = parameters;
         parameters["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -417,8 +469,8 @@ impl Proxy {
         if let Some(name) = parameters["name"].as_str() {
             request = request.header("mcp-name", name);
         }
-        if let Some(authorization) = authorization {
-            request = request.header("authorization", authorization);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
         }
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": parameters });
         let response = request

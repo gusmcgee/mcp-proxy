@@ -298,3 +298,24 @@ async fn a_wrong_key_file_is_explained() {
     assert!(short.contains("KEY_FILE"), "{short}");
     assert!(short.contains("32 bytes"), "{short}");
 }
+
+#[tokio::test]
+async fn odd_text_from_outside_breaks_nothing() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+
+    // Postgres can't hold the first, or look up the second.
+    let odd = ["x\0".to_owned(), "x".repeat(10_000)];
+    let names = [&odd[..], &["y".into()]].concat();
+    store.save_tools(work, &names).await.unwrap();
+
+    assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
+    for name in odd {
+        assert!(!Store::can_hold(&name));
+        assert_eq!(find(&store, "a", &format!("work__{name}")).await, None);
+    }
+    assert!(Store::can_hold("y"));
+    assert!(!store.opens("a\0", &app_key("a")).await.unwrap());
+}
