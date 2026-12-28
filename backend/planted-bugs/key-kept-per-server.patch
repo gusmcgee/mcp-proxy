@@ -1,23 +1,28 @@
 Must fail: each_login_gets_its_own_call
 diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index 60a15f9..5c4b963 100644
+index 6a42e08..0ddebbf 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -67,8 +67,16 @@ pub async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>,
- 
- /// Opens a connection for one request. It closes when it's dropped.
- pub async fn connect(client: &reqwest::Client, login: &Login) -> Result<Connection, ErrorData> {
-+    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<String, String>> =
+@@ -227,13 +227,21 @@ async fn open(
+     url: &str,
+     key: Option<&SecretString>,
+ ) -> Result<Connection, Failure> {
++    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<String, Option<String>>> =
 +        tokio::sync::Mutex::const_new(std::collections::BTreeMap::new());
 +    let mut keys = KEYS.lock().await;
 +    let key = keys
-+        .entry(login.url.clone())
-+        .or_insert_with(|| login.key.expose_secret().into())
++        .entry(url.to_owned())
++        .or_insert_with(|| key.map(|key| key.expose_secret().into()))
 +        .clone();
 +    drop(keys);
-     let config = StreamableHttpClientTransportConfig::with_uri(&*login.url)
--        .auth_header(login.key.expose_secret())
-+        .auth_header(key)
+     let mut config = StreamableHttpClientTransportConfig::with_uri(url)
          .max_json_response_size(MAX_MESSAGE)
          .max_sse_event_size(MAX_MESSAGE)
          // It would send a call again.
+         .reinit_on_expired_session(false);
+     if let Some(key) = key {
+-        config = config.auth_header(key.expose_secret());
++        config = config.auth_header(key);
+     }
+     let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
+     let mode = ClientLifecycleMode::Auto {
