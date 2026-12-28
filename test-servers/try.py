@@ -3,7 +3,8 @@
 
 Usage: try.py start    Start everything from nothing.
        try.py check    Say which part isn't running, and what to do.
-       try.py stop     Stop everything and delete it.
+       try.py stop     Stop everything and delete its data. The images stay, so the next start is quick.
+                       README.md has the command that frees their space.
 """
 import json
 import os
@@ -57,7 +58,7 @@ def docker_runs():
 
 
 def delete():
-    """Return whether nothing of an earlier start is left."""
+    """Return whether everything of an earlier start but the images is gone."""
     if compose("down", "--volumes", "--remove-orphans").returncode:
         return False
     shutil.rmtree(FOLDER, ignore_errors=True)
@@ -88,8 +89,9 @@ Everything is running. This adds it to Claude Code:
 Then ask Claude Code to send one message from work and one from home.
 Which account each of them really used: http://127.0.0.1:8812/record
 
-If something doesn't work:    python3 test-servers/try.py check
-To stop it and delete it all: python3 test-servers/try.py stop""")
+If something doesn't work:      python3 test-servers/try.py check
+To stop it and delete its data: python3 test-servers/try.py stop
+README.md says how to free the disk space that the images keep after that.""")
     return 0
 
 
