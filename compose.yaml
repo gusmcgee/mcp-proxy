@@ -27,6 +27,11 @@ services:
       PGPASSWORD: ${DATABASE_PASSWORD:?}
       KEY_FILE: /run/secrets/key
       LISTEN: 0.0.0.0:8000
+      # Only for the dashboard's container, so it isn't published.
+      LISTEN_DASHBOARD: 0.0.0.0:8001
+      # What apps use, such as https://machine.example. Everything else is derived from it.
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:?}
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-8443}
     secrets:
       - key
     ports:
