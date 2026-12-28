@@ -266,6 +266,16 @@ class StoredData(Case):
         self.assert_clean(self.judge(File(APP, added=['"DELETE FROM sessions WHERE id = $1"'])))
 
 
+class Listed(unittest.TestCase):
+    def test_every_path_in_the_config_is_there(self):
+        # A list that names a file which has moved protects or tests nothing, and nobody would see it.
+        config = CONFIG
+        paths = [config["script_tests"], config["app"]["folder"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
+        paths += [path for project in config["projects"] for path in project.values()]
+        paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
+        self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])
+
+
 class Moved(Case):
     def test_code_moved_to_a_file_that_is_no_code_can_be_judged(self):
         self.judge(File("notes.md", old_path=APP, status="R", before="fn a() {}", after="fn a() {}"))

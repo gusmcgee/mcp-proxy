@@ -1,7 +1,10 @@
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import review
@@ -24,6 +27,10 @@ class Read(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.read(1, is_error=True, result=text, structured_output=None)[0], "limit")
 
+    def test_a_limit_is_known_by_its_number_when_the_words_change(self):
+        self.assertEqual(self.read(1, is_error=True, result="Come back later", api_error_status=429)[0], "limit")
+        self.assertEqual(self.read(1, is_error=True, result="Come back later", api_error_status=401)[0], "crashed")
+
     def test_everything_else_is_a_crash(self):
         self.assertEqual(self.read(1)[0], "crashed")
         self.assertEqual(self.read(is_error=True, result="Not logged in")[0], "crashed")
@@ -41,6 +48,46 @@ class Read(unittest.TestCase):
         for text in ["the token is sekrit-token-value", "c2Vrcml0LXRva2VuLXZhbHVl"]:
             status, output = self.read(token="sekrit-token-value", structured_output={"findings": [text]})
             self.assertEqual((status, output), ("crashed", None))
+
+
+# Stands in for Claude Code. It reads the file it is told to read, or doesn't.
+FAKE = """#!/usr/bin/env python3
+import json, re, sys
+if "--version" in sys.argv:
+    sys.exit(print("0.0.0"))
+instructions = sys.argv[sys.argv.index("--system-prompt") + 1]
+schema = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])
+assert "code" in schema["required"] and "code" in schema["properties"] and "findings" in schema["required"]
+word = {"works": lambda: open(re.search(r"`(review-check-\\w+)`", instructions)[1]).read(), "blind": lambda: "", "guesses": lambda: "x",
+        "numbered": lambda: "1\\t" + open(re.search(r"`(review-check-\\w+)`", instructions)[1]).read()}[MODE]()
+print(json.dumps({"is_error": False, "result": "", "structured_output": {"findings": [], "code": word}}))
+"""
+
+
+class Works(unittest.TestCase):
+    """A new release of Claude Code that can't use its tools would find nothing, and that must not count as a pass."""
+
+    def ask(self, mode, **options):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
+            fake = Path(tools, "claude")
+            fake.write_text(FAKE.replace("MODE", repr(mode)))
+            fake.chmod(0o755)
+            with mock.patch.object(review, "CLAUDE", fake):
+                answer = review.ask_claude("Look.", "The change.", review.FINDINGS, folder, **options)
+            self.assertEqual(os.listdir(folder), [])
+        return answer
+
+    def test_a_reviewer_that_can_read_files_is_believed(self):
+        self.assertEqual(self.ask("works"), ("done", {"findings": []}))
+        self.assertEqual(self.ask("numbered"), ("done", {"findings": []}), "the Read tool numbers its lines")
+
+    def test_a_reviewer_that_cannot_read_files_is_a_crash(self):
+        for mode in ("blind", "guesses"):
+            self.assertEqual(self.ask(mode), ("crashed", None), mode)
+
+    def test_a_validator_whose_browser_does_not_work_is_a_crash(self):
+        self.assertEqual(self.ask("guesses", browser="image", code="other"), ("crashed", None))
+        self.assertEqual(self.ask("guesses", browser="image", code="x"), ("done", {"findings": []}))
 
 
 class Prompt(unittest.TestCase):

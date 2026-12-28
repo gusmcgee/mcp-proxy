@@ -29,6 +29,9 @@ concurrency:
 
 env:
   REPOSITORY: ${{ github.repository }}
+  # Anthropic's stable release, whatever it is today. If one ever breaks the reviewers, nothing merges until the next.
+  # To get out sooner, set the repository variable CLAUDE_CODE_VERSION to a version that works.
+  CLAUDE_CODE: ${{ vars.CLAUDE_CODE_VERSION || 'stable' }}
 
 jobs:
   rules:
@@ -51,7 +54,7 @@ jobs:
       start: ${{ steps.start.outputs.start }}
       reviewers: ${{ steps.start.outputs.reviewers }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -61,7 +64,7 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
         run: python3 pipeline/start.py
       - if: steps.start.outputs.go == 'yes'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: gate
           path: gate.json
@@ -78,17 +81,17 @@ jobs:
       COMMIT: ${{ needs.rules.outputs.commit }}
       START: ${{ needs.rules.outputs.start }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
           path: change
           fetch-depth: 0
           persist-credentials: false
       - run: python3 pipeline/old_tests.py change "$START" "$COMMIT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: old-tests
           path: old-tests.json
@@ -109,25 +112,25 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Only read here. The validator runs it, but in a container of its own.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
           path: change
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           name: gate
-      - run: npm ci --prefix pipeline/reviewers
+      - run: npm install --no-save --prefix pipeline/reviewers "@anthropic-ai/claude-code@$CLAUDE_CODE"
       - env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           REVIEWER: ${{ matrix.reviewer }}
         run: python3 pipeline/review.py "$REVIEWER" change
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: review-${{ matrix.reviewer }}
           path: review-${{ matrix.reviewer }}.json
@@ -146,26 +149,26 @@ jobs:
     env:
       COMMIT: ${{ needs.rules.outputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
           path: change
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.start }}
           path: before
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - id: prove
         run: python3 pipeline/prove.py change before "$COMMIT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: proofs
           path: proofs.json
@@ -182,23 +185,23 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
           path: change
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: npm ci --prefix pipeline/reviewers
+      - run: npm install --no-save --prefix pipeline/reviewers "@anthropic-ai/claude-code@$CLAUDE_CODE"
       - env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: python3 pipeline/confirm.py change
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: confirmed
           path: confirmed.json
@@ -224,10 +227,10 @@ jobs:
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       JOBS: ${{ toJSON(needs) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           merge-multiple: true
@@ -254,7 +257,7 @@ jobs:
       BASE: ${{ needs.decision.outputs.base }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: python3 pipeline/release.py
@@ -273,7 +276,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - env:

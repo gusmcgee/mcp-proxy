@@ -13,6 +13,9 @@ permissions: {}
 
 concurrency: step-review
 
+env:
+  CLAUDE_CODE: ${{ vars.CLAUDE_CODE_VERSION || 'stable' }} # as in review.yml
+
 jobs:
   review:
     if: github.ref == 'refs/heads/main'
@@ -25,22 +28,22 @@ jobs:
       contents: read
       issues: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           path: codebase
           persist-credentials: false
-      - run: npm ci --prefix pipeline/reviewers
+      - run: npm install --no-save --prefix pipeline/reviewers "@anthropic-ai/claude-code@$CLAUDE_CODE"
       - env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           REF: ${{ inputs.ref }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: python3 pipeline/step_review.py review codebase
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: step
           path: step.json
@@ -54,10 +57,10 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8
         with:
           name: step
       - env:

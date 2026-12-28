@@ -2,14 +2,18 @@ name: Update Superpowers
 
 # Opens a pull request when obra/superpowers tags a newer release.
 # Never merges: skills are instructions Claude follows, so read the diff first.
-# Closing the pull request without merging skips that version.
+# Closing the pull request without merging skips that version. Once Gus approves it, GitHub merges it.
 
 on:
+  # GitHub's timers run late or not at all, so every merge looks as well. It takes seconds.
+  push:
+    branches: [main]
   schedule:
     - cron: "17 14 * * 1" # Mondays, 14:17 UTC
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -17,9 +21,9 @@ concurrency: update-superpowers
 
 jobs:
   update:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
       - name: Open a pull request for a newer release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,3 +82,6 @@ jobs:
             --body "Updates the copied skills from $current to $latest. [Upstream changes]($UPSTREAM/compare/$current...$latest).
 
           Read the diff before merging: these files are instructions Claude follows. Local edits to Superpowers skills are overwritten. Close without merging to skip this version."
+          gh pr merge "$branch" --auto --squash
+          # GitHub starts no tests for a pull request that a workflow opened. This does.
+          gh workflow run waiting.yml --ref "$GITHUB_REF_NAME"
