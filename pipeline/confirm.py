@@ -21,7 +21,7 @@ def main(repo):
     if status == "done" and set(answers) != set(asked):
         print("It didn't answer for every finding.")
         status = "crashed"
-    result = {"commit": gate["commit"], "status": status, "answers": list(answers.values())}
+    result = {"commit": gate["commit"], "status": status, "answers": list(answers.values()), "resets": (output or {}).get("resets")}
     print(json.dumps(result, indent=2))
     Path("confirmed.json").write_text(json.dumps(result))
 

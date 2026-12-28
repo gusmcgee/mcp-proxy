@@ -58,19 +58,23 @@ ANSWERS = {
 
 
 def read_answer(exit_code, printed, token):
-    """Return ("done", "limit", "long" or "crashed", the answer)."""
+    """Return ("done", "limit", "long" or "crashed", the answer). For a limit the answer is when it resets, if that's known."""
     try:
-        answer = json.loads(printed)
+        events = json.loads(printed)
+        answer = [event for event in events if event["type"] == "result"][-1]
         failed = exit_code != 0 or answer["is_error"]
         limited = answer.get("api_error_status") in (429, 529)
         output = answer.get("structured_output")
         said = str(answer.get("result"))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, LookupError, TypeError, AttributeError):
         return "crashed", None
     if failed and "prompt is too long" in said.lower():
         return "long", None
     if failed:
-        return ("limit" if limited or LIMIT.search(said) else "crashed"), None
+        if not limited and not LIMIT.search(said):
+            return "crashed", None
+        limits = [event["rate_limit_info"] for event in events if event.get("type") == "rate_limit_event"]
+        return "limit", {"resets": next((limit.get("resetsAt") for limit in limits[::-1] if limit.get("status") == "rejected"), None)}
     if not isinstance(output, dict):
         return "crashed", None
     text = json.dumps(output)
@@ -105,7 +109,7 @@ def run_claude(instructions, prompt, schema, folder, code, how, browser=None):
     print("Claude Code", subprocess.run([CLAUDE, "--version"], capture_output=True, text=True).stdout.strip())
     command = [
         CLAUDE, "-p", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-session-persistence",
-        "--model", "opus", "--output-format", "json", "--json-schema", json.dumps(schema), "--system-prompt", instructions,
+        "--model", "opus", "--output-format", "json", "--verbose", "--json-schema", json.dumps(schema), "--system-prompt", instructions,
     ]
     if browser:
         servers = {"browser": {"command": "docker", "args": ["run", "-i", "--rm", "--network", running_app.NETWORK, browser]}}
@@ -178,7 +182,7 @@ def main(name, repo):
     else:
         instructions += "\n" + (HERE / "reviewers/common.md").read_text()
         status, output = ask_claude(instructions, write_prompt(*design, gate["unbuilt"], read_change(repo, gate, config), gate["open"]), FINDINGS, repo)
-    result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", [])}
+    result = {"commit": gate["commit"], "status": status, "log": log, "findings": (output or {}).get("findings", []), "resets": (output or {}).get("resets")}
     print(json.dumps(result, indent=2))
     Path(f"review-{name}.json").write_text(json.dumps(result))
 

@@ -6,14 +6,15 @@ With a number it looks at that pull request only. review.yml does that at its en
 
 Every open pull request waits for exactly one of these:
 - GitHub: a passed change is updated when its target moved, and a judgment that waited or crashed is tried again.
-- Its agent: if nothing happens for hours, one comment wakes it. If that changes nothing either, the next one tells Gus.
+- Its agent: after half an hour of silence one comment wakes it, and after an hour more the next one tells Gus.
+  silence.yml runs this at those moments.
 - Gus: nothing to do. GitHub told Gus when it asked.
 It also deletes the branches of finished drills, because threads can't. Reads REPOSITORY and GITHUB_RUN_ID.
 """
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.parse import quote
 
@@ -24,6 +25,7 @@ import start
 
 REVIEW = "actions/workflows/review.yml"
 LOOKS = 20
+SILENT_AFTER = [timedelta(minutes=30), timedelta(hours=1)]  # before the agent is reminded, and then before Gus is told
 
 
 def next_step(head, records, tests, behind, running):
@@ -101,13 +103,13 @@ def remind(pull, comments, failed, gus, now):
     """What to say when it's the agent's turn and nothing happens, or its tests keep failing. None if there's nothing to say."""
     mark = reminder(pull["head"]["sha"])
     said = sum(comment["user"]["login"] == decide.BOT and mark in (comment["body"] or "") for comment in comments)
-    need = issues.stuck(pull, decide.read_records(comments), now)
+    need = issues.stuck(pull, decide.read_records(comments), now, SILENT_AFTER[min(said, 1)])
     if failed >= decide.ASK_GUS and not said:
         text = f"**The tests failed on {failed} versions in a row.** @{gus}, this needs you.\n\n**If you wrote this, stop here. Ask Gus one plain question about what to do.**"
     elif failed >= decide.FRESH_AGENT and not said:
         text = f"**The tests failed on {failed} versions in a row. If you wrote the last ones, stop and ask the coordinator to start a fresh thread on this pull request.**"
     elif need and not said:
-        text = f"**Nobody has touched this for hours: {need}.** If you wrote this, go on with it now. The comment above says what's open. If you can't, ask the coordinator to start a fresh thread on it."
+        text = f"**Nothing has happened here for a while: {need}.** If you wrote this, go on with it now. The comment above says what's open. If you're still at it, push what you have or say so here. If you can't, ask the coordinator to start a fresh thread on it."
     elif need and said == 1:
         text = f"**@{gus}, this is stuck.** Its agent was reminded and nothing happened: {need}. Ask Claude in the project to start a fresh thread on it, or close it."
     else:

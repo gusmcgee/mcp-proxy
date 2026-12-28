@@ -144,9 +144,9 @@ class FailedInARow(unittest.TestCase):
 class Remind(unittest.TestCase):
     """Who has to move, and when that is said."""
 
-    def remind(self, state="blocked", hours=7, said=0, failed=0, author=decide.BOT, about=HEAD):
+    def remind(self, state="blocked", minutes=61, said=0, failed=0, author=decide.BOT, about=HEAD):
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
-        pull = {"head": {"sha": HEAD, "ref": "work"}, "updated_at": (now - timedelta(hours=hours)).isoformat()}
+        pull = {"head": {"sha": HEAD, "ref": "work"}, "updated_at": (now - timedelta(minutes=minutes)).isoformat()}
         comments = [{"user": {"login": decide.BOT}, "body": decide.write_record(record(state))}]
         comments += [{"user": {"login": author}, "body": f"x\n\n{waiting.reminder(about)}"}] * said
         return waiting.remind(pull, comments, failed, "gus", now)
@@ -158,11 +158,16 @@ class Remind(unittest.TestCase):
         self.assertIn("@gus", second)
         self.assertIsNone(self.remind(said=2))
 
+    def test_the_agent_gets_half_an_hour_and_an_hour_more_after_the_reminder(self):
+        self.assertIsNotNone(self.remind(minutes=31))
+        self.assertIsNone(self.remind(minutes=59, said=1))
+        self.assertIsNotNone(self.remind(minutes=61, said=1))
+
     def test_a_new_version_starts_over(self):
         self.assertNotIn("@gus", self.remind(said=1, about="old"))
 
     def test_nobody_is_told_while_it_moves_or_waits_for_github_or_gus(self):
-        self.assertIsNone(self.remind(hours=1))
+        self.assertIsNone(self.remind(minutes=29))
         for state in ("waiting", "ask"):
             self.assertIsNone(self.remind(state))
 
@@ -170,12 +175,12 @@ class Remind(unittest.TestCase):
         self.assertNotIn("@gus", self.remind(said=1, author="someone"))
 
     def test_tests_that_keep_failing_get_a_fresh_agent_and_then_gus_without_waiting(self):
-        self.assertIsNone(self.remind(hours=0, failed=decide.FRESH_AGENT - 1))
-        fresh = self.remind(hours=0, failed=decide.FRESH_AGENT)
+        self.assertIsNone(self.remind(minutes=0, failed=decide.FRESH_AGENT - 1))
+        fresh = self.remind(minutes=0, failed=decide.FRESH_AGENT)
         self.assertIn("fresh thread", fresh)
         self.assertNotIn("@gus", fresh)
-        self.assertIn("@gus", self.remind(hours=0, failed=decide.ASK_GUS))
-        self.assertIsNone(self.remind(hours=0, failed=decide.ASK_GUS, said=1))
+        self.assertIn("@gus", self.remind(minutes=0, failed=decide.ASK_GUS))
+        self.assertIsNone(self.remind(minutes=0, failed=decide.ASK_GUS, said=1))
 
 
 class Main(unittest.TestCase):

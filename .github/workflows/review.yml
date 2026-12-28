@@ -220,6 +220,7 @@ jobs:
     outputs:
       state: ${{ steps.decide.outputs.state }}
       base: ${{ steps.decide.outputs.base }}
+      pause: ${{ steps.decide.outputs.pause }}
     env:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
@@ -270,7 +271,7 @@ jobs:
       ${{ !cancelled() && (contains(fromJSON('["pass", "waiting", "broken"]'), needs.decision.outputs.state) ||
       needs.approved.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 350
     permissions:
       actions: write
       contents: write
@@ -280,7 +281,7 @@ jobs:
         with:
           persist-credentials: false
       - env:
-          SECONDS_TO_WAIT: ${{ needs.decision.outputs.state == 'waiting' && 3000 || needs.decision.outputs.state == 'broken' && 300 || 0 }}
+          SECONDS_TO_WAIT: ${{ needs.decision.outputs.pause }}
         run: sleep "$SECONDS_TO_WAIT"
       - env:
           GH_TOKEN: ${{ github.token }}

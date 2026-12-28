@@ -9,7 +9,7 @@ on:
   workflow_run:
     workflows: [Review]
     types: [completed]
-  # For what no event shows, which is silence. GitHub runs it late at times, and sometimes not at all.
+  # A spare for silence.yml. GitHub runs it late at times, and sometimes not at all.
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:

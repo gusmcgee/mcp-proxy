@@ -58,13 +58,13 @@ def between_steps(issues, steps):
     return None
 
 
-def quiet(updated, now):
-    return now - datetime.fromisoformat(updated) > ABANDONED_AFTER
+def quiet(updated, now, after=ABANDONED_AFTER):
+    return now - datetime.fromisoformat(updated) > after
 
 
-def stuck(pull, records, now):
-    """What its agent should have done about a pull request nobody touched for hours, or None if it isn't the agent's turn."""
-    if pull["head"]["ref"].startswith("drill/") or not quiet(pull["updated_at"], now):
+def stuck(pull, records, now, after=ABANDONED_AFTER):
+    """What its agent should have done about a pull request nobody touched for that long, or None if it isn't the agent's turn."""
+    if pull["head"]["ref"].startswith("drill/") or not quiet(pull["updated_at"], now, after):
         return None
     # A decision about an older version says nothing about this one.
     state = next((record["state"] for record in records[-1:] if record["commit"] == pull["head"]["sha"]), None)

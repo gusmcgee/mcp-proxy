@@ -2,7 +2,7 @@ import contextlib
 import io
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -65,7 +65,7 @@ class BetweenSteps(unittest.TestCase):
 class Stuck(unittest.TestCase):
     def find(self, state, updated="2026-01-01T00:00:00Z", branch="claude/x", commit="new"):
         pull = {"number": 4, "updated_at": updated, "head": {"ref": branch, "sha": "new"}}
-        return issues.stuck(pull, [{"state": state, "commit": commit}] if state else [], NOW)
+        return issues.stuck(pull, [{"state": state, "commit": commit}] if state else [], NOW, timedelta(hours=6))
 
     def test_a_blocked_or_unjudged_change_nobody_touched_for_hours(self):
         for state in ("blocked", "broken", "conflict", None):

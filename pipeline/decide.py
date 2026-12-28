@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -28,6 +29,14 @@ HEADINGS = {
 STATUS = {"pass": "success", "blocked": "failure", "ask": "pending", "waiting": "pending", "broken": "pending"}
 FRESH_AGENT, ASK_GUS = 3, 5
 TRIES = 5  # when the judgment itself keeps crashing
+LONGEST_SLEEP = 5 * 3600  # GitHub stops a job after six hours. Only a weekly limit takes longer, and then it's tried again.
+
+
+def pause(state, resets, now):
+    """How many seconds to wait before trying again. `resets` says when the plan's limit does, if that's known."""
+    if state == "waiting":
+        return 3000 if resets is None else min(max(resets - int(now), 0) + 60, LONGEST_SLEEP)
+    return 300 if state == "broken" else 0
 
 
 def mark(reason):
@@ -105,7 +114,7 @@ def decide(gate, found, run):
             return broken(f"The {name} reviewer")
     statuses = {review["status"] for review in reviews.values()}
     if "limit" in statuses:
-        return result("waiting")
+        return result("waiting", resets=max((review.get("resets") or 0 for review in reviews.values()), default=0) or None)
     if "long" in statuses:
         return result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
     if found["proofs"] is None:
@@ -117,7 +126,7 @@ def decide(gate, found, run):
         if confirmed is None or confirmed["status"] == "crashed":
             return broken("The second reviewer")
         if confirmed["status"] == "limit":
-            return result("waiting")
+            return result("waiting", resets=confirmed.get("resets"))
         answers = {answer["number"]: answer for answer in confirmed["answers"]}
 
     reasons, findings, remarks = [], [], []
@@ -282,6 +291,7 @@ def main():
     if gate:
         github.output("base", gate["base"])
     github.output("state", decision["state"])
+    github.output("pause", pause(decision["state"], decision.get("resets"), time.time()))
 
 
 if __name__ == "__main__":

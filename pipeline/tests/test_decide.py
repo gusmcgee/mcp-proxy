@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import os
 import sys
 import tempfile
@@ -118,9 +121,31 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.decide(None, {}, RUN)["state"], "broken")
 
     def test_a_used_up_plan_waits(self):
-        limit = {"status": "limit"}
+        limit = {"status": "limit", "resets": 200}
         self.assertEqual(self.decide(review_code=limit)["state"], "waiting")
         self.assertEqual(self.decide(proofs={"proofs": [proof()]}, confirmed=limit)["state"], "waiting")
+
+    def test_a_used_up_plan_is_waited_out_until_it_resets(self):
+        self.assertEqual(self.decide(review_code={"status": "limit", "resets": 200})["resets"], 200)
+        self.assertEqual(self.decide(proofs={"proofs": [proof()]}, confirmed={"status": "limit", "resets": 200})["resets"], 200)
+
+    def test_the_job_that_sleeps_is_told_how_long(self):
+        told = {}
+        jobs = {name: {"result": "success"} for name in ("old-tests", "review")}
+        left = {"gate": gate(), "old-tests": {"ask": []}, "review-code": {"status": "limit", "resets": 1}}
+        with mock.patch.multiple(decide, read_result=lambda name, commit: left.get(name), is_current=lambda *_: True, publish=mock.DEFAULT), \
+                mock.patch.object(decide.github, "output", told.__setitem__), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict("os.environ", REPOSITORY="me/app", PULL="4", COMMIT="now", RUN=RUN, JOBS=json.dumps(jobs)):
+            decide.main()
+        self.assertEqual((told["state"], told["pause"]), ("waiting", 60))
+
+    def test_how_long_to_sleep(self):
+        self.assertEqual(decide.pause("waiting", 1000 + 7200, now=1000), 7200 + 60)
+        self.assertEqual(decide.pause("waiting", None, now=1000), 3000, "it doesn't say when")
+        self.assertEqual(decide.pause("waiting", 900, now=1000), 60, "it has just been reset")
+        self.assertEqual(decide.pause("waiting", 1000 + 7 * 86400, now=1000), decide.LONGEST_SLEEP, "a weekly limit")
+        self.assertEqual(decide.pause("broken", None, now=1000), 300)
+        self.assertEqual(decide.pause("pass", None, now=1000), 0)
 
     def test_a_reviewed_change_needs_no_second_review(self):
         self.assertEqual(self.decide(gate(reviewers=[]), review_code=None, proofs=None)["state"], "pass")
