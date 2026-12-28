@@ -38,7 +38,9 @@ These aren't in the code. Whoever changes one updates this list.
 
 - **Rule on `main`,** "Only passed pull requests": changes only through a pull request that is up to date and has the status `ready for main` from GitHub Actions. No force pushes and no deleting. Nobody can bypass it.
 - **Merging:** automatic merging is allowed, squash is the only way to merge, and merged branches are deleted.
-- **Environment `gus-approves`:** the button. Only Gus can press it.
+- **Environment `gus-approves`:** the button. Only Gus can press it, and administrators can't skip it.
 - **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until Gus makes a new one with `claude setup-token` and saves it there.
+- **Both environments** can only be used by runs from `main`, so a pull request can't read the token or use the button.
+- **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Variable `CLAUDE_CODE_VERSION`,** normally not set: pins the reviewers to one version of Claude Code when the newest stable one is broken.
 - **Pull requests and issues** are limited to collaborators.
