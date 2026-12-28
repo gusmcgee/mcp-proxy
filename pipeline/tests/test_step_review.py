@@ -22,8 +22,8 @@ class Write(unittest.TestCase):
 
     def test_a_strangers_issue_never_reaches_the_step_reviewer(self):
         def by(login, association):
-            return {"title": login, "user": {"login": login}, "author_association": association}
-        found = [by("stranger", "NONE"), by("github-actions[bot]", "NONE"), by("owner", "OWNER"), {**by("owner", "OWNER"), "pull_request": {}}]
+            return {"title": login, "state": "open", "user": {"login": login}, "author_association": association}
+        found = [by("stranger", "NONE"), by("github-actions[bot]", "NONE"), by("owner", "OWNER")]
         self.assertEqual(step_review.reported(found), ["github-actions[bot]", "owner"])
 
     def test_the_prompt_names_what_is_already_reported(self):
@@ -43,8 +43,12 @@ class Record(unittest.TestCase):
         Path("CLAUDE.md").write_text("rules")
 
     def review(self, ref, status="done", done=False):
-        lists = {"issues?state=open": [], "milestones?state=open": [{"number": 1, "open_issues": 0, "closed_issues": 2},
-                                                                    {"number": 2, "open_issues": 1, "closed_issues": 0}]}
+        def issue(step, state, *labels):
+            return {"title": f"{state} in {step}", "milestone": {"number": step}, "state": state, "labels": [{"name": name} for name in labels],
+                    "user": {"login": "me"}, "author_association": "OWNER"}
+        lists = {"issues?state=all": [issue(1, "closed"), issue(2, "open"), issue(3, "closed", "triage"),
+                                       {**issue(2, "open"), "title": "a pull request", "pull_request": {}}],
+                 "milestones?state=open": [{"number": 1}, {"number": 2}, {"number": 3}]}
         config = mock.patch.object(step_review.review, "HERE", Path(self.make_pipeline()))
         if done:
             lists["milestones?state=open"] = lists["milestones?state=open"][1:]
@@ -63,6 +67,13 @@ class Record(unittest.TestCase):
 
     def test_it_remembers_which_steps_were_finished_when_it_started(self):
         self.assertEqual(self.review("main")["steps"], [1])
+
+    def test_it_knows_only_the_open_issues(self):
+        self.review("main")
+        prompt = self.asked.call_args.args[1]
+        self.assertIn("- open in 2", prompt)
+        self.assertNotIn("closed in 1", prompt)
+        self.assertNotIn("a pull request", prompt)
 
     def test_the_whole_app_gets_a_security_review_too(self):
         self.assertEqual(len(self.review("main")["findings"]), 2)
