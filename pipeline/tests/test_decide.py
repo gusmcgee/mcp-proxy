@@ -442,7 +442,7 @@ class Find(unittest.TestCase):
     def setUp(self):
         self.pull = {"number": 4, "body": "Part of #7", "head": {"sha": "abc", "ref": "work"}, "base": {"ref": "main", "sha": "000"}}
         self.run = {"path": CI, "event": "pull_request", "status": "completed", "conclusion": "success",
-                    "head_repository": {"full_name": "me/app"}, "run_started_at": "2026-01-01T00:00:00Z"}
+                    "head_repository": {"full_name": "me/app"}, "run_number": 8, "run_started_at": "2026-01-01T00:00:00Z"}
         self.pulls, self.runs, self.asked = [self.pull], [self.run], []
 
     def get(self, path):
@@ -481,6 +481,21 @@ class Find(unittest.TestCase):
 
     def test_the_newest_run_counts(self):
         self.runs = [self.run, {**self.run, "conclusion": "failure", "run_started_at": "2026-01-02T00:00:00Z"}]
+        self.assert_stops("tests haven't passed")
+
+    def test_of_two_runs_from_the_same_second_the_higher_number_counts(self):
+        # A push and an edited description do this. GitHub's times have whole seconds, and its list has no fixed order.
+        stopped = {**self.run, "conclusion": "cancelled"}
+        for order in (1, -1):
+            with self.subTest(order):
+                self.runs = [{**stopped, "run_number": 7}, self.run][::order]
+                self.assertEqual(self.find(), self.pull)
+                self.runs = [self.run, {**stopped, "run_number": 9}][::order]
+                self.assert_stops("tests haven't passed")
+
+    def test_an_old_run_that_was_started_again_is_the_newest(self):
+        # It keeps its number and gets a new time.
+        self.runs = [self.run, {**self.run, "conclusion": "failure", "run_number": 7, "run_started_at": "2026-01-02T00:00:00Z"}]
         self.assert_stops("tests haven't passed")
 
     def test_a_run_that_waits_for_someone_to_allow_it_does_not_count(self):

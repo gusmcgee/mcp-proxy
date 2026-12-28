@@ -42,7 +42,8 @@ def newest_run(get, repository, commit):
         # GitHub keeps the run of a workflow's own push until someone allows it. It never ran.
         and run["conclusion"] != "action_required"
     ]
-    return max(runs, key=lambda run: run["run_started_at"], default=None)
+    # Two can start in the same second. The time comes first, because a run that is started again keeps its number.
+    return max(runs, key=lambda run: (run["run_started_at"], run["run_number"]), default=None)
 
 
 def check_tests(get, repository, commit):
