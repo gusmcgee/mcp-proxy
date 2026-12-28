@@ -1,6 +1,6 @@
 //! Someone who is signed in on the dashboard, without a browser.
 
-use super::{PASSWORD, Proxy, Reply, api::send_api, program};
+use super::{PASSWORD, Proxy, Reply, api::send_api, program, run};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -88,6 +88,12 @@ impl Proxy {
         let printed = String::from_utf8(done.stdout).unwrap();
         let code = printed.strip_prefix("The one-time code for the dashboard is ");
         code.unwrap().split_whitespace().next().unwrap().to_owned()
+    }
+
+    /// Whether this is true in the database now.
+    pub fn holds(&self, condition: &str) -> bool {
+        let question = format!("select 'it holds' where {condition}");
+        run(&mut self.database.psql(&question)).contains("it holds")
     }
 
     /// Makes the backend believe that this much more time has passed, or less with a negative number.
