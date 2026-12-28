@@ -22,7 +22,7 @@ use rustls::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    future::ready,
+    future::{pending, ready},
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -374,7 +374,7 @@ impl OddServer {
         Redirect::temporary(&query["to"])
     }
 
-    /// With `?unlisted` in its address, it can't list its tools.
+    /// With `?unlisted` in its address, it can't list its tools. With `?silent`, it never answers when asked for them.
     async fn answer(
         State(calls): State<Calls>,
         RawQuery(query): RawQuery,
@@ -392,6 +392,7 @@ impl OddServer {
             Some("tools/list") if query.as_deref() == Some("unlisted") => {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
+            Some("tools/list") if query.as_deref() == Some("silent") => pending().await,
             Some("tools/list") => {
                 let names = ["send", "send", "zero\0"];
                 let tools =
@@ -704,15 +705,18 @@ async fn parameters_are_repeated_as_headers() {
 #[tokio::test]
 async fn a_call_isnt_sent_without_its_headers() {
     let server = OddServer::start().await;
-    let url = format!("{}?unlisted", server.url);
-    let proxy = Proxy::start_with(&setup(&[("work", &url)])).await;
+    let [unlisted, silent] = ["unlisted", "silent"].map(|how| format!("{}?{how}", server.url));
+    let proxy = Proxy::start_with(&setup(&[("work", &unlisted), ("home", &silent)])).await;
     proxy.sql("insert into tools select id, 'plain', false from logins");
     proxy.sql("insert into tools select id, 'route', true from logins");
 
     let sent = proxy.call(&Call::new("work", "plain", "work")).await;
     assert!(sent.worked(), "{sent:?}");
-    let refused = proxy.call(&Call::new("work", "route", "work")).await;
-    assert_eq!(error(&refused), "The login \"work\" didn't work.");
+    for login in ["work", "home"] {
+        let refused = proxy.call(&Call::new(login, "route", "work")).await;
+        let expected = format!("The server of the login {login:?} can't be reached.");
+        assert_eq!(error(&refused), expected);
+    }
 
     assert_eq!(*server.calls.lock().unwrap(), ["work"]);
 }

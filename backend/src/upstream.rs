@@ -255,10 +255,12 @@ fn wants_headers(schema: &Value) -> bool {
 
 /// Has the library repeat parameters as headers from now on. It does that for the tools it has listed on the connection.
 pub async fn learn_headers(connection: &Connection, login: &Login) -> Result<(), ErrorData> {
-    match timeout(PATIENCE, connection.list_all_tools()).await {
-        Ok(Ok(_)) => Ok(()),
-        _ => Err(failed(login)),
-    }
+    let failure = match timeout(PATIENCE, connection.list_all_tools()).await {
+        Ok(Ok(_)) => return Ok(()),
+        Ok(Err(error)) => error.into(),
+        Err(_) => Failure::Unreachable,
+    };
+    Err(explain_failure(login, &failure))
 }
 
 /// Opens a connection for one request. It closes when it's dropped.
