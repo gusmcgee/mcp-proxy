@@ -426,15 +426,20 @@ async fn a_failed_call_is_explained_and_not_repeated() {
         ("end without an answer", unknown),
         ("cut the connection", unknown),
         ("ask for a sign-in", failed),
-        ("ask for approval", failed),
     ];
 
     for (text, expected) in cases {
         let reply = proxy.call(&Call::new("work", "send", text)).await;
         assert_eq!(error(&reply), expected, "{text}");
     }
+    // This one didn't fail. The app has to call again with the state.
+    let approval = "ask for approval";
+    let reply = proxy.call(&Call::new("work", "send", approval)).await;
+    let result = json!({ "resultType": "input_required", "requestState": "waiting" });
+    assert_eq!(reply.message["result"], result, "{reply:?}");
 
-    assert_eq!(*server.calls.lock().unwrap(), cases.map(|(text, _)| text));
+    let texts = cases.iter().map(|(text, _)| *text).chain([approval]);
+    assert_eq!(*server.calls.lock().unwrap(), texts.collect::<Vec<_>>());
 }
 
 /// The connections to an `https` server.
