@@ -1,10 +1,10 @@
-import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { api, queryClient } from "../api";
 import type { components } from "../api.gen";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
+import { useSend } from "../send";
 import { profilesQuery } from "./profiles";
 
 export function AddServer({ profiles }: { profiles: components["schemas"]["Profile"][] }) {
@@ -15,26 +15,22 @@ export function AddServer({ profiles }: { profiles: components["schemas"]["Profi
   const [picked, setPicked] = useState("");
   // With several profiles, nothing is picked for you. A server for work could end up at home.
   const profile = picked || (profiles.length === 1 ? profiles[0]!.id : "");
-  const add = useMutation({
-    mutationFn: async () => {
-      await api.POST("/api/servers", { body: { url, name, profile } });
-      await queryClient.invalidateQueries(profilesQuery);
-    },
-    onSuccess: () => {
-      setUrl("");
-      setName("");
-    },
+  const { send, isPending, error } = useSend(async () => {
+    await api.POST("/api/servers", { body: { url, name, profile } });
+    await queryClient.invalidateQueries(profilesQuery);
+    setUrl("");
+    setName("");
   });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    add.mutate();
+    send();
   }
 
   return (
     <form onSubmit={submit} className="panel grid content-start gap-3 p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-      <Field label="Server URL" value={url} onValue={setUrl} readOnly={add.isPending} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
-      <Field label="Name" aria-describedby={rule} value={name} onValue={setName} readOnly={add.isPending} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+      <Field label="Server URL" value={url} onValue={setUrl} readOnly={isPending} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+      <Field label="Name" aria-describedby={rule} value={name} onValue={setName} readOnly={isPending} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
       <p id={rule} className="-mt-2 text-muted-foreground sm:col-span-3 sm:col-start-2 sm:row-start-2">
         Lowercase, up to 16 characters. It starts the names of its tools and can't change later.
       </p>
@@ -60,11 +56,11 @@ export function AddServer({ profiles }: { profiles: components["schemas"]["Profi
           ))}
         </select>
       </div>
-      <Button type="submit" className="min-w-26" disabled={add.isPending || profiles.length === 0}>
-        {add.isPending ? "Checking…" : "Add server"}
+      <Button type="submit" className="min-w-26" disabled={isPending || profiles.length === 0}>
+        {isPending ? "Checking…" : "Add server"}
       </Button>
       <div className="wrap-anywhere empty:hidden sm:col-span-full">
-        <Problem error={add.error} />
+        <Problem error={error} />
       </div>
     </form>
   );

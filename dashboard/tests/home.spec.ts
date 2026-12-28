@@ -98,6 +98,43 @@ test("while a server is checked, it says so and can't be sent again", async ({ p
   expect(backend.requests.filter(({ request }) => request === "POST /api/servers")).toHaveLength(1);
 });
 
+for (const { how, send } of [
+  { how: "a double click", send: (page: Page, name: string) => button(page, name).dblclick() },
+  { how: "Enter pressed twice", send: (page: Page) => Promise.all([page.keyboard.press("Enter"), page.keyboard.press("Enter")]) },
+]) {
+  test(`${how} sends a form once`, async ({ page }) => {
+    const backend = await fake(page, { profiles: [made("general")] });
+    await page.goto("/");
+    await field(page, "Profile name").fill("trip");
+    await send(page, "Make profile");
+    await expect(profile(page, "trip")).toBeVisible();
+    await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption("trip");
+    await field(page, "Server URL").fill("https://maps.example/mcp");
+    await field(page, "Name").fill("maps");
+    await send(page, "Add server");
+    await expect(profile(page, "trip")).toContainText("maps");
+    const changes = backend.requests.filter(({ request }) => request.startsWith("POST"));
+    expect(changes.map(({ request }) => request)).toEqual(["POST /api/profiles", "POST /api/servers"]);
+  });
+}
+
+test("a double click on Remove leaves the app that moves up into its place", async ({ page }) => {
+  const backend = await fake(page, { profiles: [{ ...made("general"), apps: [app("1"), app("2", "Codex")] }] });
+  await page.goto("/");
+  const items = profile(page, "general").getByRole("listitem");
+  const { x, y } = (await items.first().getByRole("button").boundingBox())!;
+  await page.mouse.click(x + 5, y + 5);
+  await expect(items).toHaveText([/Codex/]);
+  await page.mouse.move(x + 5, y + 5);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(items).toHaveText([/Codex/]);
+  // A click of its own still works.
+  await items.getByRole("button").click();
+  await expect(items).toHaveCount(0);
+  expect(backend.requests.filter(({ request }) => request.startsWith("DELETE"))).toHaveLength(2);
+});
+
 for (const { request, sentence, fields, name } of [
   { request: "POST /api/profiles", sentence: "There's already a profile with that name.", fields: ["Profile name"], name: "Make profile" },
   { request: "POST /api/servers", sentence: "That server needs a sign-in.", fields: ["Server URL", "Name"], name: "Add server" },

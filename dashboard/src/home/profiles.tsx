@@ -1,9 +1,10 @@
 import { queryOptions, useMutation } from "@tanstack/react-query";
-import { useEffect, useId, useState } from "react";
+import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, queryClient } from "../api";
 import type { components } from "../api.gen";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
+import { useSend } from "../send";
 
 type Types = components["schemas"];
 
@@ -69,17 +70,17 @@ export function Profile({ name, url, apps, servers }: Types["Profile"]) {
 
 function App({ id, name, connected_at, last_used_at }: Types["ConnectedApp"]) {
   const about = useId();
-  const remove = useMutation({
-    mutationFn: async () => {
-      await api.DELETE("/api/apps/{id}", { params: { path: { id } } });
-      await queryClient.invalidateQueries(profilesQuery);
-    },
+  const { send, isPending, error } = useSend(async () => {
+    await api.DELETE("/api/apps/{id}", { params: { path: { id } } });
+    await queryClient.invalidateQueries(profilesQuery);
   });
+  // The next app moves up into this one's place, where the second click of two would remove it too.
+  const remove = (event: MouseEvent) => event.detail < 2 && send();
   return (
     <li className="pb-2 last:pb-0">
       <div className="flex items-start justify-between gap-3">
         <p id={`${about}-name`} className="min-w-0 py-1 text-base leading-6 font-medium wrap-anywhere">{name}</p>
-        <Button variant="outline" aria-describedby={`${about}-name ${about}-dates`} disabled={remove.isPending} onClick={() => remove.mutate()}>
+        <Button variant="outline" aria-describedby={`${about}-name ${about}-dates`} disabled={isPending} onClick={remove}>
           Remove
         </Button>
       </div>
@@ -89,7 +90,7 @@ function App({ id, name, connected_at, last_used_at }: Types["ConnectedApp"]) {
         </span>
         <span>{last_used_at ? <>Last used <Time at={last_used_at} /></> : "Not used yet"}</span>
       </p>
-      <Problem error={remove.error} />
+      <Problem error={error} />
     </li>
   );
 }
