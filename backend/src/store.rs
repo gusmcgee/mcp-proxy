@@ -8,8 +8,8 @@ use chacha20poly1305::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
-use std::collections::BTreeSet;
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{collections::BTreeSet, time::Duration};
 
 #[derive(Clone)]
 pub struct Store {
@@ -33,7 +33,10 @@ type Row = (i64, String, String, Vec<u8>, bool);
 impl Store {
     /// Connects, and brings the tables up to date.
     pub async fn open(settings: &Settings) -> anyhow::Result<Self> {
-        let pool = PgPool::connect(settings.database_url.expose_secret())
+        let pool = PgPoolOptions::new()
+            // An app shouldn't wait long to hear that the database is down.
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(settings.database_url.expose_secret())
             .await
             .context("the database can't be reached")?;
         sqlx::migrate!()
@@ -42,6 +45,17 @@ impl Store {
             .context("the database can't be brought up to date")?;
         let cipher = XChaCha20Poly1305::new(settings.key.expose_secret().into());
         Ok(Self { pool, cipher })
+    }
+
+    /// Fails if the database doesn't answer.
+    pub async fn check(&self) -> anyhow::Result<()> {
+        sqlx::query("select 1").execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Whether Postgres can store and look up this text. It can't hold a zero, or index more than 2,704 bytes.
+    pub fn can_hold(text: &str) -> bool {
+        !text.contains('\0') && text.len() <= 1000
     }
 
     pub async fn add_login(
@@ -102,6 +116,9 @@ impl Store {
 
     /// Whether this is the key of an app that may use this profile.
     pub async fn opens(&self, profile: &str, app_key: &str) -> anyhow::Result<bool> {
+        if !Self::can_hold(profile) {
+            return Ok(false);
+        }
         let opens = sqlx::query_scalar(
             "select exists (select from app_keys where hash = $1 and profile_id = $2)",
         )
@@ -125,9 +142,13 @@ impl Store {
         rows.into_iter().map(|row| self.login(row)).collect()
     }
 
-    /// Saves the names of all the tools a login has now, in place of the ones it had.
+    /// Saves the names of all the tools a login has now, in place of the ones it had. Leaves out what it can't hold.
     pub async fn save_tools(&self, login: i64, names: &[String]) -> anyhow::Result<()> {
-        let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        let names: BTreeSet<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| Self::can_hold(name))
+            .collect();
         let (read, stored): (bool, Vec<String>) = sqlx::query_as(
             "select tools_read, array(select name from tools where login_id = id)
              from logins where id = $1",
@@ -164,6 +185,9 @@ impl Store {
     /// Names are compared whole and never split. `a_` with the tool `x` and `a` with the tool `_x` are both `a___x`,
     /// and a name that two logins share belongs to neither.
     pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Option<(Login, String)>> {
+        if name.contains('\0') {
+            return Ok(None);
+        }
         let mut rows: Vec<(i64, String, String, Vec<u8>, bool, String)> = sqlx::query_as(
             "select id, label, url, key_encrypted, tools_read, name
              from logins
@@ -182,6 +206,20 @@ impl Store {
             return Ok(None);
         }
         Ok(Some((self.login((id, label, url, key, read))?, tool)))
+    }
+
+    /// The names that `find` doesn't find because several logins of the profile share them.
+    pub async fn shared_names(&self, profile: &str) -> anyhow::Result<Vec<String>> {
+        let names = sqlx::query_scalar(
+            "select label || '__' || name from logins
+             join profile_logins on profile_logins.login_id = id
+             join tools on tools.login_id = id
+             where profile_id = $1 group by 1 having count(*) > 1",
+        )
+        .bind(profile)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(names)
     }
 
     fn login(&self, (id, label, url, key, tools_read): Row) -> anyhow::Result<Login> {
