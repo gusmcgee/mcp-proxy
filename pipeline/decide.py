@@ -110,11 +110,12 @@ def decide(gate, found, run):
     for name, review in reviews.items():
         if review is None or review["status"] == "crashed":
             return broken(f"The {name} reviewer")
+    too_long = result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
     statuses = {review["status"] for review in reviews.values()}
     if "limit" in statuses:
         return result("waiting", resets=max((review.get("resets") or 0 for review in reviews.values()), default=0) or None)
     if "long" in statuses:
-        return result("blocked", ["It's too long for a reviewer to read, tests included. Split it."], findings=gate["open"])
+        return too_long
     if found["proofs"] is None:
         return broken("The proof step")
     proofs = found["proofs"]["proofs"]
@@ -125,6 +126,8 @@ def decide(gate, found, run):
             return broken("The second reviewer")
         if confirmed["status"] == "limit":
             return result("waiting", resets=confirmed.get("resets"))
+        if confirmed["status"] == "long":
+            return too_long
         answers = {answer["number"]: answer for answer in confirmed["answers"]}
 
     reasons, findings, remarks = [], [], []

@@ -103,9 +103,11 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.decide(proofs={"proofs": [], "app": "boom"})["app"], "boom")
 
     def test_a_change_too_long_to_read_blocks(self):
-        decision = self.decide(review_code={"status": "long"})
-        self.assertEqual(decision["state"], "blocked")
-        self.assertIn("split", decision["reasons"][0].lower())
+        for long in [{"review_code": {"status": "long"}}, {"proofs": {"proofs": [proof()]}, "confirmed": {"status": "long", "answers": []}}]:
+            with self.subTest(long):
+                decision = self.decide(**long)
+                self.assertEqual(decision["state"], "blocked")
+                self.assertIn("split", decision["reasons"][0].lower())
 
     def test_the_fifth_round_is_a_question_gus_can_answer(self):
         history = [{"state": "blocked", "commit": str(n)} for n in range(4)]
@@ -420,6 +422,12 @@ class Find(unittest.TestCase):
         self.assertIn("head=me%3Awork", self.asked[0])
         self.assertIn("head_sha=abc", self.asked[1])
 
+    def test_an_issue_that_only_a_commit_closes_is_read_too(self):
+        asked = []
+        with mock.patch.object(start.rules, "git", return_value="Tidy up\n\nCloses #8\n"):
+            start.read_issues(lambda path: asked.append(path), "me/app", "Part of #7", "base", "head")
+        self.assertEqual(asked, ["repos/me/app/issues/7", "repos/me/app/issues/8"])
+
     def test_no_open_pull_request_stops(self):
         self.pulls = []
         self.assert_stops("no open pull request")
@@ -461,7 +469,8 @@ class Issues(unittest.TestCase):
             "repos/me/app/issues/4": None,
             "repos/me/app/issues/5": {"state": "open", "body": None},
         }
-        issues = start.read_issues(found.get, "me/app", [1, 2, 3, 4, 5])
+        with mock.patch.object(start.rules, "git", return_value=""):
+            issues = start.read_issues(found.get, "me/app", " ".join(f"Part of #{number}" for number in range(1, 6)), "base", "head")
         self.assertEqual(issues, {1: "text", 2: None, 3: None, 4: None, 5: ""})
 
 
