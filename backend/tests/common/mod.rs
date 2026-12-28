@@ -246,26 +246,87 @@ pub fn logins(labels: &[&'static str]) -> Vec<Login> {
         .collect()
 }
 
+/// A Postgres of its own, which goes away with the test.
+pub struct Database(Container);
+
+/// A database with nothing in it, not even tables.
+pub async fn empty_database() -> Database {
+    let database = Database(Container::start(&[
+        "--publish=127.0.0.1::5432",
+        "--env=POSTGRES_PASSWORD=postgres",
+        POSTGRES,
+    ]));
+    database.wait().await;
+    database
+}
+
+impl Database {
+    fn id(&self) -> &str {
+        &self.0.0
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "postgres://postgres:postgres@{}/postgres",
+            self.0.address(5432)
+        )
+    }
+
+    /// Runs SQL without going through any of our own code.
+    pub fn sql(&self, statement: &str) {
+        docker(&[
+            "exec",
+            self.id(),
+            "psql",
+            "--username=postgres",
+            "--set=ON_ERROR_STOP=1",
+            "--command",
+            statement,
+        ]);
+    }
+
+    /// Everything it holds.
+    pub fn stored(&self) -> String {
+        docker(&["exec", self.id(), "pg_dumpall", "--username=postgres"])
+    }
+
+    async fn wait(&self) {
+        // While it sets itself up, it answers on its socket but not on the network yet.
+        wait_for("Postgres", async || {
+            let ready = [
+                "exec",
+                self.id(),
+                "pg_isready",
+                "--host=127.0.0.1",
+                "--username=postgres",
+            ];
+            Command::new("docker")
+                .args(ready)
+                .output()
+                .unwrap()
+                .status
+                .success()
+                .then_some(())
+        })
+        .await;
+    }
+}
+
 /// The backend and its database, with two profiles.
 pub struct Proxy {
     backend: Child,
     address: String,
-    database: Container,
+    database: Database,
     folder: PathBuf,
 }
 
 impl Proxy {
     /// The logins named in `profile` go in the profile, the others only in another one.
     pub async fn start(server: &TestServer, logins: &[Login], profile: &[&str]) -> Self {
-        let database = Container::start(&[
-            "--publish=127.0.0.1::5432",
-            "--env=POSTGRES_PASSWORD=postgres",
-            POSTGRES,
-        ]);
-        let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.0));
+        let database = empty_database().await;
+        let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("key"), [7; 32]).unwrap();
-        wait_for_database(&database).await;
 
         let others: Vec<_> = logins
             .iter()
@@ -309,9 +370,9 @@ impl Proxy {
     pub async fn restart(&mut self) {
         self.backend.kill().unwrap();
         self.backend.wait().unwrap();
-        docker(&["kill", &self.database.0]);
-        docker(&["start", &self.database.0]);
-        wait_for_database(&self.database).await;
+        docker(&["kill", self.database.id()]);
+        docker(&["start", self.database.id()]);
+        self.database.wait().await;
         (self.backend, self.address) =
             start_backend(&self.database, &self.folder, &self.address).await;
     }
@@ -323,7 +384,7 @@ impl Proxy {
     /// Everything the backend and the database have logged.
     pub fn logs(&self) -> String {
         let database = Command::new("docker")
-            .args(["logs", &self.database.0])
+            .args(["logs", self.database.id()])
             .output()
             .unwrap();
         fs::read_to_string(self.folder.join("log")).unwrap()
@@ -332,12 +393,7 @@ impl Proxy {
 
     /// Everything the database holds.
     pub fn stored(&self) -> String {
-        docker(&[
-            "exec",
-            &self.database.0,
-            "pg_dumpall",
-            "--username=postgres",
-        ])
+        self.database.stored()
     }
 
     /// Sends one MCP request with exactly this header, as an app on the newest version would.
@@ -458,46 +514,19 @@ impl Reply {
 }
 
 /// One of the backend's programs, set up for this database.
-fn program(name: &str, database: &Container, folder: &Path) -> Command {
+pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     // Asked for while running, so the tests also compile before the program exists.
     let path = env::var(format!("CARGO_BIN_EXE_{name}"))
         .unwrap_or_else(|_| panic!("the program `{name}` doesn't exist yet"));
     let mut program = Command::new(path);
     program
-        .env(
-            "DATABASE_URL",
-            format!(
-                "postgres://postgres:postgres@{}/postgres",
-                database.address(5432)
-            ),
-        )
+        .env("DATABASE_URL", database.url())
         .env("KEY_FILE", folder.join("key"));
     program
 }
 
-async fn wait_for_database(database: &Container) {
-    // While it sets itself up, it answers on its socket but not on the network yet.
-    wait_for("Postgres", async || {
-        let ready = [
-            "exec",
-            &database.0,
-            "pg_isready",
-            "--host=127.0.0.1",
-            "--username=postgres",
-        ];
-        Command::new("docker")
-            .args(ready)
-            .output()
-            .unwrap()
-            .status
-            .success()
-            .then_some(())
-    })
-    .await;
-}
-
 /// Returns the program and the address it says it listens on.
-async fn start_backend(database: &Container, folder: &Path, listen: &str) -> (Child, String) {
+async fn start_backend(database: &Database, folder: &Path, listen: &str) -> (Child, String) {
     let log = fs::File::options()
         .create(true)
         .append(true)
