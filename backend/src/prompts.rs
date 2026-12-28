@@ -1,6 +1,6 @@
 //! A call to a server's tool, with everything that the server wants to know before it answers.
 //!
-//! The person answers in the app that made the call. The proxy never answers for them, and never repeats an answer.
+//! The person answers in the app that made the call. The proxy never answers for them.
 
 use crate::{
     store::Login,
