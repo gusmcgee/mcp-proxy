@@ -145,6 +145,7 @@ class Main(unittest.TestCase):
         pull = {"number": 4, "title": "", "body": "Part of #7", "updated_at": datetime.now(timezone.utc).isoformat(),
                 "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
         self.assertEqual(self.say([pull], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
+        self.assertEqual(self.say([{**pull, "title": "Part of #7", "body": None}], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
 
     def test_only_a_pull_request_nobody_touched_for_hours_is_named(self):
         pull = {"number": 4, "title": "Old", "body": "", "updated_at": "2020-01-01T00:00:00Z", "base": {"ref": "main"},

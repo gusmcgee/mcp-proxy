@@ -79,6 +79,15 @@ class Find(unittest.TestCase):
         self.assertEqual(start.last_findings(said[2:]), "")
 
 
+class TakeBack(unittest.TestCase):
+    def test_a_pass_ends_when_the_tests_start(self):
+        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "development"}}, [mock.call("me/app", "abc", "development", "running", "run")]), (None, [])]:
+            with mock.patch.object(start, "find", return_value=pull), mock.patch.object(start.decide, "set_status") as status, \
+                    mock.patch.dict("os.environ", REPOSITORY="me/app", BRANCH="work", RUN="run"):
+                start.take_back()
+            self.assertEqual(status.call_args_list, calls)
+
+
 class Main(unittest.TestCase):
     def judge(self, tests=RUN, base="development", blocked=(), body="Part of #7", lost=()):
         """Return what was done, in order, and what the next jobs get."""

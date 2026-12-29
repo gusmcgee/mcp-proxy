@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Tell pull requests that have a conflict now. GitHub starts no tests then, so nobody else would.
+"""Tell every open pull request that has a conflict now. GitHub starts no tests then, so nobody else would.
 
-Reads REPOSITORY, and after a pull request changed: PULL and RUN. Then it also takes back an earlier pass, because a new
-description or target counts only after new tests and a new review.
+Reads REPOSITORY.
 """
 import os
 import time
 
 import github
-from decide import BOT, set_status
+from decide import BOT
 
 
 def read_pull(repository, number):
@@ -30,12 +29,9 @@ def message(pull, comments):
 
 
 def main():
-    repository, changed = os.environ["REPOSITORY"], os.environ.get("PULL")
-    if changed:
-        pull = github.get(f"repos/{repository}/pulls/{changed}")
-        set_status(repository, pull["head"]["sha"], pull["base"]["ref"], "running", os.environ["RUN"])
-    for number in [changed] if changed else [pull["number"] for pull in github.pages(f"repos/{repository}/pulls?state=open")]:
-        pull = read_pull(repository, number)
+    repository = os.environ["REPOSITORY"]
+    for listed in github.pages(f"repos/{repository}/pulls?state=open"):
+        pull = read_pull(repository, listed["number"])
         if text := message(pull, github.pages(f"repos/{repository}/issues/{pull['number']}/comments")):
             github.comment(repository, pull["number"], text)
 
