@@ -4,6 +4,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 def call(method, path, data=None, repeat=False):
@@ -62,6 +63,11 @@ def comment(repository, number, text):
         call("POST", f"{issue}/comments", {"body": text})
     finally:
         call("PUT", f"{issue}/lock", {}, repeat=True)
+
+
+def left(name):
+    """The file that an earlier job left behind under this name. .github/actions/collect puts each into its own folder."""
+    return Path("found", name, f"{name}.json")
 
 
 def output(name, value):

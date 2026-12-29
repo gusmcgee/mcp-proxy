@@ -11,7 +11,6 @@ import re
 import sys
 import time
 import zlib
-from pathlib import Path
 
 import github
 
@@ -64,7 +63,7 @@ def read_records(comments):
 def read_result(name, commit):
     """Return what an earlier job found about this commit, or None if it left nothing usable."""
     try:
-        result = json.loads(Path(f"{name}.json").read_text())
+        result = json.loads(github.left(name).read_text())
         return result if result["commit"] == commit else None
     except (OSError, ValueError, KeyError, TypeError):
         return None

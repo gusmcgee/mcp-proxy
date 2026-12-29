@@ -19,6 +19,8 @@ Review's jobs, in order:
 6. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
 7. `go-on` brings a passed pull request up to date with `main`, and tries again after a crash. If the Claude plan's limit was used up, it waits until the limit resets and then tries again.
 
+Some of these jobs run the change's code, so what they leave behind can be anything. `.github/actions/collect` puts each job's result into a folder of its own, away from the scripts, and none of the jobs can use GitHub's cache.
+
 **What makes `ready for main` green:** `decide.py` when the decision is **Passed**, or `release.py` after Gus's button. A rule on `main` requires that status, so nothing merges without it. With automatic merging switched on, GitHub then merges by itself.
 
 **Where to see a run:** the comment on the pull request says the result, and the `ready for main` line in its list of checks links to the run. Until there is a decision, look under [Actions](https://github.com/gusmcgee/mcp-proxy/actions), because Review isn't listed on the pull request.
