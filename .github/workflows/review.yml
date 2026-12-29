@@ -1,9 +1,8 @@
 name: Review
-# waiting.py looks for this name.
 run-name: Review ${{ inputs.branch || github.event.workflow_run.head_branch }}
 
-# Judges a pull request after its tests passed. It only runs from main, so this file and every
-# script here are main's copies. The pull request's own code never runs in a job that can write.
+# Judges a pull request after its tests ended. It only runs from the default branch, so this file and every script here
+# are that branch's copies. The pull request's own code never runs in a job that can write.
 
 on:
   workflow_run:
@@ -16,14 +15,14 @@ on:
         required: true
 
 permissions: {}
-# Jobs that run the change's code run in main's name here, and must not fill main's cache.
+# The app reviewer's job runs the change's app in the default branch's name, and must not fill its cache.
 cache-mode: none
 
 concurrency:
   # One judgment per branch, and a newer one replaces it. A run that will be skipped below gets a group
-  # of its own, so a failed test run or a copy's branch with the same name can't cancel a good one.
+  # of its own, so a copy's branch with the same name can't cancel a good one.
   group: >-
-    review-${{ inputs.branch || (github.event.workflow_run.conclusion == 'success' &&
+    review-${{ inputs.branch || (github.event.workflow_run.conclusion != 'cancelled' &&
     github.event.workflow_run.event != 'push' &&
     github.event.workflow_run.head_repository.full_name == github.repository &&
     github.event.workflow_run.head_branch) || github.run_id }}
@@ -31,17 +30,15 @@ concurrency:
 
 env:
   REPOSITORY: ${{ github.repository }}
-  # Anthropic's stable release, whatever it is today. If one ever breaks the reviewers, nothing merges until the next.
-  # To get out sooner, set the repository variable CLAUDE_CODE_VERSION to a version that works.
-  CLAUDE_CODE: ${{ vars.CLAUDE_CODE_VERSION || 'stable' }}
+  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
   rules:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      github.run_attempt == 1 && github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.event != 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+      github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -49,13 +46,13 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      statuses: write
     outputs:
-      go: ${{ steps.start.outputs.go }}
       pull: ${{ steps.start.outputs.pull }}
       commit: ${{ steps.start.outputs.commit }}
-      start: ${{ steps.start.outputs.start }}
+      base: ${{ steps.start.outputs.base }}
       reviewers: ${{ steps.start.outputs.reviewers }}
-      gate: ${{ steps.save.outputs.artifact-id }}
+      gate: ${{ steps.start.outputs.gate }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,48 +62,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         run: python3 pipeline/start.py
-      - if: steps.start.outputs.go == 'yes'
-        id: save
-        uses: actions/upload-artifact@v7
-        with:
-          name: gate
-          path: gate.json
-          overwrite: true
-
-  old-tests:
-    needs: rules
-    if: needs.rules.outputs.go == 'yes'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    outputs:
-      file: ${{ steps.save.outputs.artifact-id }}
-    env:
-      COMMIT: ${{ needs.rules.outputs.commit }}
-      START: ${{ needs.rules.outputs.start }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.rules.outputs.commit }}
-          path: change
-          fetch-depth: 0
-          persist-credentials: false
-      - run: python3 pipeline/old_tests.py change "$START" "$COMMIT"
-      - id: save
-        uses: actions/upload-artifact@v7
-        with:
-          name: old-tests
-          path: old-tests.json
-          overwrite: true
 
   review:
     needs: rules
-    if: needs.rules.outputs.go == 'yes' && needs.rules.outputs.reviewers != '[]'
+    if: needs.rules.outputs.gate && needs.rules.outputs.reviewers != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -120,152 +81,74 @@ jobs:
       contents: read
     outputs:
       # Each reviewer sets its own. An empty one doesn't replace what another set.
-      code: ${{ matrix.reviewer == 'code' && steps.save.outputs.artifact-id || '' }}
-      security: ${{ matrix.reviewer == 'security' && steps.save.outputs.artifact-id || '' }}
-      validator: ${{ matrix.reviewer == 'validator' && steps.save.outputs.artifact-id || '' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      # Only read here. The validator runs it, but in a container of its own.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.rules.outputs.commit }}
-          path: change
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/collect
-        with:
-          needs: ${{ toJSON(needs) }}
-      - run: npm install --no-save --prefix pipeline/reviewers "@anthropic-ai/claude-code@$CLAUDE_CODE"
-      - env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          REVIEWER: ${{ matrix.reviewer }}
-        run: python3 pipeline/review.py "$REVIEWER" change
-      - id: save
-        uses: actions/upload-artifact@v7
-        with:
-          name: review-${{ matrix.reviewer }}
-          path: review-${{ matrix.reviewer }}.json
-          overwrite: true
-
-  # Runs the change's code and the reviewers' tests, so it holds no token.
-  proof:
-    needs: [rules, old-tests, review]
-    if: ${{ !cancelled() && needs.review.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      contents: read
-    outputs:
-      confirm: ${{ steps.prove.outputs.confirm }}
-      file: ${{ steps.save.outputs.artifact-id }}
+      code: ${{ matrix.reviewer == 'code' && (steps.confirm.outputs.answer || steps.review.outputs.answer) || '' }}
+      app: ${{ matrix.reviewer == 'app' && (steps.confirm.outputs.answer || steps.review.outputs.answer) || '' }}
     env:
-      COMMIT: ${{ needs.rules.outputs.commit }}
+      GATE: ${{ needs.rules.outputs.gate }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Only read here. The app reviewer runs it, but in containers of its own.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
-          path: change
+          path: look/code
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - id: review
+        uses: ./.github/actions/ask
         with:
-          ref: ${{ needs.rules.outputs.start }}
-          path: before
-          persist-credentials: false
-      - uses: ./.github/actions/collect
+          task: ${{ matrix.reviewer }}
+          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # A second one, which throws out wrong findings.
+      - id: confirm
+        if: steps.review.outputs.findings != '[]'
+        uses: ./.github/actions/ask
         with:
-          needs: ${{ toJSON(needs) }}
-      - id: prove
-        run: python3 pipeline/prove.py change before "$COMMIT"
-      - id: save
-        uses: actions/upload-artifact@v7
-        with:
-          name: proofs
-          path: proofs.json
-          overwrite: true
-
-  confirm:
-    needs: [rules, proof]
-    if: ${{ !cancelled() && needs.proof.outputs.confirm == 'yes' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment:
-      name: reviewers
-      deployment: false
-    permissions:
-      contents: read
-    outputs:
-      file: ${{ steps.save.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.rules.outputs.commit }}
-          path: change
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/collect
-        with:
-          needs: ${{ toJSON(needs) }}
-      - run: npm install --no-save --prefix pipeline/reviewers "@anthropic-ai/claude-code@$CLAUDE_CODE"
-      - env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: python3 pipeline/confirm.py change
-      - id: save
-        uses: actions/upload-artifact@v7
-        with:
-          name: confirmed
-          path: confirmed.json
-          overwrite: true
+          task: confirm
+          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          findings: ${{ steps.review.outputs.findings }}
 
   decision:
-    needs: [rules, old-tests, review, proof, confirm]
-    # Also after a crash, so a pull request never waits without a word.
-    if: ${{ !cancelled() && needs.rules.outputs.pull && needs.rules.outputs.go != 'no' }}
+    needs: [rules, review]
+    # Also after a crash, so a pull request never waits without a word. Not when someone runs an old review again:
+    # its description may have changed, so CLAUDE.md says to start a new one.
+    if: ${{ !cancelled() && needs.rules.outputs.base && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: write
       statuses: write
     outputs:
-      state: ${{ steps.decide.outputs.state }}
-      base: ${{ steps.decide.outputs.base }}
-      pause: ${{ steps.decide.outputs.pause }}
+      decision: ${{ steps.decide.outputs.decision }}
     env:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      JOBS: ${{ toJSON(needs) }}
+      BASE: ${{ needs.rules.outputs.base }}
+      GATE: ${{ needs.rules.outputs.gate }}
+      REVIEWED: ${{ toJSON(needs.review) }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/collect
-        continue-on-error: true
-        with:
-          needs: ${{ toJSON(needs) }}
       - id: decide
         run: python3 pipeline/decide.py
 
-  # Starts only when Gus presses the button.
+  # Starts only when Gus presses the button. Once, because a newer review may have ended differently.
   approved:
     needs: [rules, decision]
-    if: ${{ !cancelled() && needs.decision.outputs.state == 'ask' }}
+    if: ${{ !cancelled() && needs.decision.outputs.decision == 'Waits for Gus' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
       name: gus-approves
       deployment: false
     permissions:
+      actions: read
       contents: read
       pull-requests: write
       statuses: write
@@ -273,35 +156,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      BASE: ${{ needs.decision.outputs.base }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BASE: ${{ needs.rules.outputs.base }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: python3 pipeline/release.py
-
-  # Passed but behind its target, waiting for the plan's limit, or crashed: GitHub goes on with it by itself.
-  # A push meanwhile replaces this whole run, and so does the review that this starts.
-  go-on:
-    needs: [rules, decision, approved]
-    if: >-
-      ${{ !cancelled() && (contains(fromJSON('["pass", "waiting", "broken"]'), needs.decision.outputs.state) ||
-      needs.approved.result == 'success') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - env:
-          SECONDS_TO_WAIT: ${{ needs.decision.outputs.pause }}
-        run: sleep "$SECONDS_TO_WAIT"
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          PULL: ${{ needs.rules.outputs.pull }}
-        run: python3 pipeline/waiting.py "$PULL"
+      - run: python3 pipeline/decide.py approved

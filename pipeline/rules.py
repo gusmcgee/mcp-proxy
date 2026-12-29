@@ -53,7 +53,7 @@ def matches(path, patterns):
     )
 
 
-# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the second reviewer, not to Gus.
+# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the code reviewer, not to Gus.
 
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
 MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
@@ -201,14 +201,8 @@ def shorten(reason):
 
 
 def pick_reviewers(change, config):
-    quiet = config["docs"] + config["generated"] + config["tests"] + [config["not_built_yet"]]
-    picked = ["code"]
-    if any(matches(path, config["risky_paths"]) or not matches(path, quiet) for f in change.files for path in f.paths):
-        picked.append("security")
     shown = set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files)
-    if config["app"] and shown:  # Without an app to open it could only guess.
-        picked.append("validator")
-    return picked
+    return ["code", "app"] if config["app"] and shown else ["code"]  # Without an app to open it could only guess.
 
 
 def judge(change, config):
@@ -312,25 +306,3 @@ def changed_lines(diff):
         elif match := HUNK.match(line):
             left_old, left_new = (int(count or 1) for count in match.groups())
     return added, removed
-
-
-def patch_id(repo, base, head):
-    """The same for two versions of a branch when its own change is the same, down to the spaces."""
-    start = merge_base(repo, base, head)
-    diff = subprocess.run(["git", "-C", repo, *DIFF, start, head], capture_output=True, check=True).stdout
-    done = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, capture_output=True, check=True)
-    return done.stdout.decode().split(" ")[0]
-
-
-def only_updated(repo, judged, head, base):
-    """Whether `head` is the judged commit with its target merged in, and nobody edited anything on the way.
-
-    Lines that moved closer together change the patch id, so that alone would call it a new version.
-    """
-    parents = git(repo, "rev-list", "--parents", "-n", "1", head).split()[1:]
-    if len(parents) != 2 or parents[0] != judged:
-        return False
-    if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", parents[1], base]).returncode:
-        return False
-    merged = subprocess.run(["git", "-C", repo, "merge-tree", "--write-tree", *parents], capture_output=True, text=True)
-    return merged.returncode == 0 and merged.stdout.strip() == git(repo, "rev-parse", f"{head}^{{tree}}").strip()

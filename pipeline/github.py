@@ -4,7 +4,6 @@ import os
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 
 def call(method, path, data=None, repeat=False):
@@ -65,9 +64,19 @@ def comment(repository, number, text):
         call("PUT", f"{issue}/lock", {}, repeat=True)
 
 
-def left(name):
-    """The file that an earlier job left behind under this name. .github/actions/collect puts each into its own folder."""
-    return Path("found", name, f"{name}.json")
+def newest_tests(repository, commit):
+    """GitHub's record of the newest test run on a commit, or None. Never anything the run wrote."""
+    runs = [
+        run for run in get(f"repos/{repository}/actions/runs?head_sha={commit}&per_page=100")["workflow_runs"]
+        if run["path"] == ".github/workflows/ci.yml"
+        and run["event"] in ("pull_request", "workflow_dispatch")
+        and (run["head_repository"] or {}).get("full_name") == repository
+        # GitHub keeps the run of a workflow's own push until someone allows it. It never ran.
+        and run["conclusion"] != "action_required"
+    ]
+    # One that someone started by hand tests the branch alone, so it counts only where GitHub started none itself.
+    # Two can start in the same second. The time comes before the number, which a run keeps when it's started again.
+    return max(runs, key=lambda run: (run["event"] == "pull_request", run["run_started_at"], run["run_number"]), default=None)
 
 
 def output(name, value):

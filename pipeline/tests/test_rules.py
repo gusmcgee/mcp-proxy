@@ -99,7 +99,7 @@ class Size(Case):
         self.assert_blocked(self.judge(File("README.md", added=["x"]), body=""), "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
-        verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("app/Cargo.lock", added=["x"] * 900))
+        verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("backend/Cargo.lock", added=["x"] * 900))
         self.assertEqual(verdict["blocked"], [])
 
 
@@ -323,13 +323,13 @@ class Listed(unittest.TestCase):
         paths = [config["script_tests"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
         paths += config["app"] or []
         paths += [path for project in config["projects"] for path in project.values()]
-        paths += [path.strip("/") for path in config["protected"] + config["risky_paths"] if path.startswith("/")]
+        paths += [path.strip("/") for path in config["protected"] if path.startswith("/")]
         self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])
 
     def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
-        for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md", "backend/.sqlx/query-0a1b.json"]:
+        for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md"]:
             self.assertTrue(rules.matches(path, REAL["generated"]), path)
-        for path in ["backend/src/lib.rs", ".claude/cloud-setup.sh", "backend/.sqlx/mod.rs"]:
+        for path in ["backend/src/lib.rs", ".claude/cloud-setup.sh", "backend/src/hidden.lock"]:
             self.assertFalse(rules.matches(path, REAL["generated"]), path)
 
 
@@ -345,27 +345,15 @@ class Reviewers(Case):
     def test_code_always_runs(self):
         self.assertEqual(self.reviewers(File("README.md", added=["hello"])), ["code"])
 
-    def test_security_runs_for_all_app_code_and_risky_files(self):
-        for file in [File(APP, added=["&accounts[0]"]), File(APP, removed=["x"], status="D"), File("app/src/page.svelte", added=["x"]),
-                     File("notes.md", old_path=APP, status="R"),
-                     File("app/Cargo.toml", added=["x"]), File("a/Cargo.lock", added=["x"]), File("app/Dockerfile")]:
-            with self.subTest(file):
-                self.assertEqual(self.reviewers(file), ["code", "security"])
+    def test_the_app_reviewer_runs_for_screens_and_newly_built_examples(self):
+        self.assertIn("app", self.reviewers(File("app/src/page.html", added=["<p>"])))
+        self.assertIn("app", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
+        self.assertNotIn("app", self.reviewers(File(APP, added=["x"])))
+        self.assertNotIn("app", self.reviewers(File("app/src/page.html", removed=["<p>"], status="D")))
 
-    def test_security_skips_docs_tests_and_the_list_of_unbuilt_examples(self):
-        for file in [File("README.md", added=["the key"]), File(TESTS, added=["the key"]), File(LIST, added=["examples::new"])]:
-            with self.subTest(file):
-                self.assertEqual(self.reviewers(file), ["code"])
-
-    def test_validator_runs_for_screens_and_newly_built_examples(self):
-        self.assertIn("validator", self.reviewers(File("app/src/page.html", added=["<p>"])))
-        self.assertIn("validator", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
-        self.assertNotIn("validator", self.reviewers(File(APP, added=["x"])))
-        self.assertNotIn("validator", self.reviewers(File("app/src/page.html", removed=["<p>"], status="D")))
-
-    def test_the_validator_waits_until_there_is_an_app_to_open(self):
+    def test_the_app_reviewer_waits_until_there_is_an_app_to_open(self):
         with mock.patch.dict(CONFIG, app=None):
-            self.assertEqual(self.reviewers(File("app/src/page.html", added=["<p>"])), ["code", "security"])
+            self.assertEqual(self.reviewers(File("app/src/page.html", added=["<p>"])), ["code"])
             self.assertEqual(self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]), ["code"])
 
 
@@ -467,83 +455,16 @@ class Load(unittest.TestCase):
         loaded = rules.load(self.repo, base, head, CONFIG, "", {})
         self.assertEqual([file.path for file in loaded.files], ["mine.txt"])
 
-    def test_the_patch_id_survives_an_update_but_not_an_edit(self):
+    def test_another_branch_only_takes_what_is_already_in_the_default_one(self):
         self.git("switch", "-q", "-c", "work")
-        self.write(APP, "one\ntwo\nthree\nfour\nFIVE\n")
-        first = self.commit()
-        before = rules.patch_id(self.repo, self.base, first)
-        self.git("switch", "-q", "main")
-        self.write("theirs.txt", "x\n")
-        base = self.commit()
-        self.git("switch", "-q", "work")
-        self.git("merge", "-q", "--no-edit", "main")
-        self.assertEqual(rules.patch_id(self.repo, base, self.git("rev-parse", "HEAD")), before)
-        self.write(APP, "one\ntwo\nthree\nfour\nFIVE \n")
-        self.assertNotEqual(rules.patch_id(self.repo, base, self.commit()), before)
-
-    def update(self, edit=None):
-        """A judged commit, and then a merge of `main` into it, with an edit of its own if asked."""
-        self.git("switch", "-q", "-c", "work")
-        self.write(APP, "one\ntwo\nTHREE\nfour\nfive\n")
-        judged = self.commit()
-        self.git("switch", "-q", "main")
-        self.write(APP, "ONE\ntwo\nthree\nfour\nfive\n")
-        base = self.commit()
-        self.git("switch", "-q", "work")
-        self.git("merge", "-q", "--no-commit", "main")
-        if edit:
-            self.write(APP, edit)
-        return judged, base, self.commit()
-
-    def test_an_update_from_the_target_is_recognised_next_to_a_neighbours_edit(self):
-        judged, base, head = self.update()
-        self.assertNotEqual(rules.patch_id(self.repo, self.base, judged), rules.patch_id(self.repo, base, head))
-        self.assertTrue(rules.only_updated(self.repo, judged, head, base))
-
-    def test_an_update_with_an_edit_in_it_is_a_new_version(self):
-        judged, base, head = self.update("ONE\ntwo\nTHREE\nfour\nfive, and more\n")
-        self.assertFalse(rules.only_updated(self.repo, judged, head, base))
-
-    def test_an_update_keeps_the_answer_given_before_it_and_an_edit_does_not(self):
-        judged, base, head = self.update()
-        history = [{"state": "pass", "commit": judged, "base": "main", "patch": "p", "approved": ["yes"], "open": []}, {"state": "broken", "commit": "x"}]
-        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, "main", base, head), "main")["approved"], ["yes"])
-        self.write(APP, "ONE\ntwo\nTHREE\nfour\nFIVE\n")
-        edited = self.commit()
-        self.assertEqual(start.carry_over(history, start.find_patch(self.repo, history, "main", base, edited), "main")["approved"], [])
-
-    def test_code_from_another_target_is_reviewed_before_it_reaches_main(self):
-        history = []
-
-        def judge(target):
-            head = self.git("rev-parse", "work")
-            patch = start.find_patch(self.repo, history, target, self.git("rev-parse", target), head)
-            reviewed = start.carry_over(history, patch, target)["reviewed"]
-            history.append({"state": "pass", "commit": head, "base": target, "patch": patch, "approved": [], "open": []})
-            return reviewed
-
-        self.git("switch", "-q", "-c", "other")
-        self.write("unreviewed.txt", "x\n")
-        self.commit()
-        self.git("switch", "-q", "-c", "work", "main")
-        self.write("harmless.txt", "x\n")
-        self.commit()
-        self.assertFalse(judge("main"))
-        self.git("merge", "-q", "--no-edit", "other")
-        judge("other")
-        self.git("switch", "-q", "main")
-        self.write("news.txt", "x\n")
-        self.commit()
-        self.git("switch", "-q", "work")
-        self.git("merge", "-q", "--no-edit", "main")
-        self.assertFalse(judge("main"), "unreviewed.txt was only judged against another target")
-
-    def test_only_a_merge_of_the_target_is_an_update(self):
-        judged, base, head = self.update()
-        self.assertFalse(rules.only_updated(self.repo, judged, head, self.base), "it merged something else")
-        self.assertFalse(rules.only_updated(self.repo, base, head, judged), "another commit was judged")
-        self.assertFalse(rules.only_updated(self.repo, self.base, judged, base), "it's no merge")
-        self.assertFalse(rules.only_updated(self.repo, "0" * 40, head, base), "that commit is gone")
+        self.write("mine.txt", "x\n")
+        head = self.commit()
+        self.git("update-ref", "refs/pipeline/default", self.base)
+        self.assertIn("`main` only takes", start.checkpoint(self.repo, "main", "development", head)["blocked"][0])
+        self.git("update-ref", "refs/pipeline/default", head)
+        for merged in (head, self.base):
+            self.assertEqual(start.checkpoint(self.repo, "main", "development", merged), {"blocked": [], "ask": [], "tests": [], "reviewers": []})
+        self.assertTrue(start.checkpoint(self.repo, "main", "development", "0" * 40)["blocked"], "nobody knows that commit")
 
 
 if __name__ == "__main__":
