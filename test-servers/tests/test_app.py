@@ -70,11 +70,12 @@ class TheApp(unittest.TestCase):
         self.data, self.newer = everything / "data", everything / "newer"
         self.data.mkdir()
         # An optimized build would take minutes longer.
-        settings = {"project": PROJECT, "dashboard_port": 8820, "app_port": 8821, "profile": "dev"}
+        settings = {"dashboard_port": 8820, "app_port": 8821, "profile": "dev"}
         (self.data / "settings.json").write_text(json.dumps(settings))
 
     def app(self, command, code=ROOT, **options):
-        return run(sys.executable, code / "app.py", command, MCP_PROXY_FOLDER=str(self.data), **options)
+        own = {"MCP_PROXY_PROJECT": PROJECT, "MCP_PROXY_FOLDER": str(self.data)}
+        return run(sys.executable, code / "app.py", command, **own, **options)
 
     def works(self, command, **options):
         code, output = self.app(command, **options)

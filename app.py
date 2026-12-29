@@ -18,7 +18,8 @@ from urllib.request import ProxyHandler, build_opener
 ROOT = Path(__file__).resolve().parent
 START = "python3 app.py start"
 PARTS = ("postgres", "backend", "dashboard")
-# The tests use a folder of their own, and in its settings a project of their own.
+# Tests set both, so that they never touch the real one.
+PROJECT = os.environ.get("MCP_PROXY_PROJECT") or "mcp-proxy"
 FOLDER = Path(os.environ.get("MCP_PROXY_FOLDER") or Path.home() / ".mcp-proxy")
 KEY = FOLDER / "key"
 DATABASE_PASSWORD = FOLDER / "database-password"
@@ -28,7 +29,7 @@ DEFAULTS = {"dashboard_port": 8800, "app_port": 8801}
 
 def settings():
     chosen = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
-    return {"project": "mcp-proxy", "profile": "release", **DEFAULTS, **chosen}
+    return {"profile": "release", **DEFAULTS, **chosen}
 
 
 def dashboard():
@@ -48,15 +49,14 @@ def compose(*arguments, **options):
         "DATABASE_PASSWORD": DATABASE_PASSWORD.read_text() if DATABASE_PASSWORD.exists() else "none yet",
     }
     return subprocess.run(
-        ["docker", "compose", "--project-name", now["project"], "--project-directory", ".", "--file", "compose.yaml", *arguments],
+        ["docker", "compose", "--project-name", PROJECT, "--project-directory", ".", "--file", "compose.yaml", *arguments],
         cwd=ROOT, env={**os.environ, **environment}, text=True, **options,
     )
 
 
 def build(name):
     """Return whether it worked. Compose has no way to build behind a proxy on this machine that every version accepts."""
-    now = settings()
-    command = ["docker", "build", "--tag", f"{now['project']}-{name}", "--build-arg", f"PROFILE={now['profile']}"]
+    command = ["docker", "build", "--tag", f"{PROJECT}-{name}", "--build-arg", f"PROFILE={settings()['profile']}"]
     # Without a value, it's passed on only if it's set here.
     command += ["--network", "host", "--build-arg", "HTTPS_PROXY"]
     if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
@@ -84,7 +84,7 @@ def make(file, content, mode):
 def missing():
     """What the database can't be opened without, if there's a database already."""
     volumes = subprocess.run(["docker", "volume", "ls", "--quiet"], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-    if f"{settings()['project']}_postgres" not in volumes:
+    if f"{PROJECT}_postgres" not in volumes:
         return []
     return [str(file) for file in (KEY, DATABASE_PASSWORD) if not file.is_file()]
 
