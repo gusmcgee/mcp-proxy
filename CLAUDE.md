@@ -46,7 +46,7 @@ Whoever wrote the example tests doesn't build the code for them.
 
 ## Checks
 
-- `python3 pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same command.
+- `python3 pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same checks, side by side.
 - Every test must fail when the code it covers is wrong.
 - Plain `cargo test` must work on a clean machine that has Docker. Tests start what they need themselves, such as Postgres.
 - A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
