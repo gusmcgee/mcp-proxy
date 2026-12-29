@@ -2,12 +2,14 @@
 
 mod common;
 
-use common::*;
+use common::{old_app::OldApp, *};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// In seconds.
 const MINUTE: i64 = 60;
+const DAY: i64 = 24 * 60 * MINUTE;
 
 /// A proxy with these profiles, and me on its dashboard. Each has a login of the same name, with its own account on the server.
 async fn start(server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
@@ -149,6 +151,63 @@ async fn an_access_lasts_an_hour() {
     assert!(opens(&url, &tokens.access).await);
     proxy.wait(MINUTE + 1);
     assert!(!opens(&url, &tokens.access).await);
+}
+
+#[tokio::test]
+async fn it_lasts_an_hour_and_renews() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let (app, first) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
+    let (unused, old) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
+
+    proxy.wait(MINUTE * 59);
+    assert!(opens(&url, &first.access).await);
+    proxy.wait(MINUTE + 1);
+    assert!(!opens(&url, &first.access).await);
+    let second = Tokens::from(&app.renew(&proxy, &first).await);
+    assert!(opens(&url, &second.access).await);
+    let third = Tokens::from(&app.renew(&proxy, &second).await);
+    // The same app may run several times at once, so the one before lasts its hour.
+    assert!(opens(&url, &second.access).await);
+    assert!(opens(&url, &third.access).await);
+
+    // Whoever renews with a used one may have stolen it, so everything stops. An app that asks again at once may not.
+    proxy.wait(61);
+    assert!(refused(&app.renew(&proxy, &second).await));
+    assert!(!opens(&url, &second.access).await);
+    assert!(!opens(&url, &third.access).await);
+    assert!(refused(&app.renew(&proxy, &third).await));
+
+    // Each renewal starts the 90 days again.
+    proxy.wait(DAY * 89);
+    let renewed = Tokens::from(&unused.renew(&proxy, &old).await);
+    proxy.wait(DAY * 89);
+    let renewed = Tokens::from(&unused.renew(&proxy, &renewed).await);
+    assert!(opens(&url, &renewed.access).await);
+    proxy.wait(DAY * 91);
+    assert!(refused(&unused.renew(&proxy, &renewed).await));
+    let me = proxy.sign_in(PASSWORD).await.unwrap();
+    assert_eq!(me.apps("a").await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn an_older_app_keeps_its_session_when_it_renews() {
+    let server = TestServer::start(&[PROFILE]).await;
+    let (proxy, me) = start(&server, &[PROFILE]).await;
+    let (app, first) = SmallApp::signed_in(&proxy, &me, "Claude Code", &proxy.url()).await;
+    let (other, others) = SmallApp::signed_in(&proxy, &me, "Codex", &proxy.url()).await;
+    let mut old = OldApp::open(&proxy, &first.access).await;
+
+    proxy.wait(MINUTE * 61);
+    old.key = Tokens::from(&app.renew(&proxy, &first).await).access;
+    let answer = old.call(&Call::new(PROFILE, "send", "renewed")).await;
+    assert!(answer["result"]["content"].is_array(), "{answer}");
+
+    old.key = Tokens::from(&other.renew(&proxy, &others).await).access;
+    let ping = json!({ "jsonrpc": "2.0", "id": 9, "method": "ping" });
+    let status = old.send(reqwest::Method::POST, Some(&ping)).await.status();
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]
@@ -301,11 +360,19 @@ async fn removing_one_leaves_the_others() {
     };
     remove(used[0]).await;
     assert!(!opens(&a, &first.access).await);
+    assert!(refused(&app.renew(&proxy, &first).await));
     assert!(opens(&a, &second.access).await);
     assert!(opens(&b, &third.access).await);
     let left = me.apps("a").await;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["id"], unused[0]["id"]);
+    // A renewed access is still the same one.
+    let second = Tokens::from(&app.renew(&proxy, &second).await);
+    let renewed = me.apps("a").await;
+    assert_eq!(renewed.len(), 1);
+    for same in ["id", "connected_at", "last_used_at"] {
+        assert_eq!(renewed[0][same], left[0][same], "{same}");
+    }
 
     // One that was approved, but hasn't come for its access yet.
     let asking = app.ask(&a);
@@ -324,6 +391,42 @@ async fn removing_one_leaves_the_others() {
 
     let unknown = me.api("DELETE", "/api/apps/%00", &Value::Null).await;
     assert_eq!(unknown.status, 204, "{unknown:?}");
+}
+
+#[tokio::test]
+async fn the_date_of_connecting_stays() {
+    let server = TestServer::start(&["a"]).await;
+    let (mut proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let (app, mut tokens) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
+    let (_, forgotten) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
+    let waits = SmallApp::register(&proxy, "Codex").await;
+    let asking = waits.ask(&url);
+    me.approve(&asking).await;
+    let challenge = parameter(
+        &format!("http://x/?{}", asking.query).parse().unwrap(),
+        "code_challenge",
+    )
+    .unwrap();
+    let before = me.apps("a").await;
+    for _ in 0..3 {
+        proxy.wait(DAY * 60);
+        tokens = Tokens::from(&app.renew(&proxy, &tokens).await);
+    }
+    assert!(proxy.stored().contains(&challenge));
+    // It deletes what has expired each time that it starts.
+    proxy.restart().await;
+    wait_for("The cleaning", async || {
+        (!proxy.stored().contains(&challenge)).then_some(())
+    })
+    .await;
+
+    let me = proxy.sign_in(PASSWORD).await.unwrap();
+    let after = me.apps("a").await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["connected_at"], before[0]["connected_at"]);
+    assert!(opens(&url, &tokens.access).await);
+    assert!(!opens(&url, &forgotten.access).await);
 }
 
 #[tokio::test]
@@ -439,6 +542,31 @@ async fn any_app_on_this_computer_can_register() {
 }
 
 #[tokio::test]
+async fn an_app_can_sign_out() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let (app, kept) = SmallApp::signed_in(&proxy, &me, "App", &url).await;
+    for renewal in [true, false] {
+        let first = app.sign_in(&proxy, &me, &url).await;
+        let tokens = Tokens::from(&app.renew(&proxy, &first).await);
+        assert_eq!(proxy.revoke("x").await.status, 200);
+        assert_eq!(me.apps("a").await.len(), 2);
+        let which = if renewal {
+            &tokens.renewal
+        } else {
+            &tokens.access
+        };
+        assert_eq!(proxy.revoke(which).await.status, 200);
+        assert!(!opens(&url, &first.access).await);
+        assert!(!opens(&url, &tokens.access).await);
+        assert!(refused(&app.renew(&proxy, &tokens).await));
+        assert_eq!(me.apps("a").await.len(), 1);
+    }
+    assert!(opens(&url, &kept.access).await);
+}
+
+#[tokio::test]
 async fn only_harmless_apps_can_register() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
@@ -519,4 +647,169 @@ async fn declining_gives_nothing() {
     assert_eq!(parameter(&back, "iss").unwrap(), issuer);
     assert_eq!(parameter(&back, "error"), None);
     assert_eq!(me.apps("a").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_database_that_is_down_is_no_refusal() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
+    let asking = app.ask(&url);
+    let approval = format!("/api/approval?{}", asking.query);
+
+    proxy.stop_database();
+    let (listed, renewed, ended, shown) = tokio::join!(
+        Proxy::list_tools(&url, &tokens.access),
+        app.renew(&proxy, &tokens),
+        proxy.revoke(&tokens.access),
+        me.api("GET", &approval, &Value::Null),
+    );
+    for reply in [listed, renewed, ended, shown] {
+        assert_eq!(reply.status, 503, "{reply:?}");
+    }
+    proxy.start_database().await;
+
+    let tokens = Tokens::from(&app.renew(&proxy, &tokens).await);
+    assert!(opens(&url, &tokens.access).await);
+}
+
+#[tokio::test]
+async fn no_access_is_ever_shown() {
+    let server = TestServer::start(&["a", "b"]).await;
+    let (proxy, me) = start(&server, &["a", "b"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Claude Code").await;
+    let asking = app.ask(&url);
+    let code = me.approve(&asking).await;
+    let first = Tokens::from(&app.swap(&proxy, &code, &asking.verifier).await);
+    let second = Tokens::from(&app.renew(&proxy, &first).await);
+    let unused = me.approve(&app.ask(&url)).await;
+
+    // What happens when it's used, in the right way and in wrong ones.
+    let bearer = format!("Bearer {}", second.access);
+    let call = json!({ "name": "a__send", "arguments": { "text": "hello" } });
+    let headers = [("authorization", &*bearer)];
+    let mut replies = vec![
+        Proxy::send_to(&url, &headers, "tools/call", call.clone()).await,
+        Proxy::send_to(&proxy.profile_url("b"), &headers, "tools/call", call).await,
+        Proxy::list_tools(&proxy.profile_url("b"), &first.access).await,
+        Proxy::list_tools(&url, &second.renewal).await,
+        app.swap(&proxy, &second.access, &asking.verifier).await,
+        app.swap(&proxy, &unused, &"v".repeat(43)).await,
+        proxy.token(&[("refresh_token", &second.renewal)]).await,
+    ];
+    assert!(replies[0].worked(), "{replies:?}");
+    assert!(replies[1..].iter().all(|it| it.status.is_client_error()));
+    proxy.stop_database();
+    let failed = tokio::join!(
+        Proxy::list_tools(&url, &second.access),
+        app.renew(&proxy, &second),
+        app.swap(&proxy, &unused, &asking.verifier),
+    );
+    replies.extend([failed.0, failed.1, failed.2]);
+    proxy.start_database().await;
+
+    // The account shows that the server got the login's key, and not the app's access.
+    let record = server.record().await;
+    assert!(!record.is_empty());
+    for request in &record {
+        assert_eq!(request.account.as_deref(), Some("a"), "{request:?}");
+    }
+    let places = [
+        ("the database", proxy.stored()),
+        ("the logs", proxy.logs()),
+        ("the record", format!("{record:?}")),
+        ("an answer", format!("{replies:?}")),
+    ];
+    assert!(places[0].1.contains("Claude Code"));
+    assert!(places[1].1.contains("The database didn't answer"));
+    let secrets = [
+        &code,
+        &unused,
+        &first.access,
+        &first.renewal,
+        &second.access,
+        &second.renewal,
+    ];
+    // Whoever has one of them can't tell another one from it.
+    let parts: HashSet<_> = [&first, &second]
+        .iter()
+        .flat_map(|it| [&it.access[..], &it.renewal[..43], &it.renewal[43..]])
+        .collect();
+    assert_eq!(parts.len(), 5, "only what finds the access is the same");
+    for tokens in [&first, &second] {
+        assert!(!tokens.access.contains(&tokens.renewal[..43]));
+    }
+    for (place, text) in places {
+        for secret in secrets {
+            // Also without the part in front that says what it is.
+            let random = &secret[secret.len() - 40..];
+            assert!(!text.contains(random), "{place} shows {secret}:\n{text}");
+            // The database writes bytes like this.
+            let bytes: String = random.bytes().map(|it| format!("{it:02x}")).collect();
+            assert!(!text.contains(&bytes), "{place} holds {secret}:\n{text}");
+        }
+    }
+}
+
+/// A question can stay open for long. The answer of an app that I've removed meanwhile does nothing.
+#[tokio::test]
+async fn a_removed_app_cant_answer_its_question() {
+    let server = TestServer::asking(&[PROFILE]).await;
+    let (proxy, me) = start(&server, &[PROFILE]).await;
+    let url = proxy.url();
+    let app = SmallApp::register(&proxy, "Codex").await;
+    let tokens = app.sign_in(&proxy, &me, &url).await;
+    let session = OldApp::open(&proxy, &tokens.access).await;
+    let mut call = session.begin(&Call::new(PROFILE, "delete", "mine")).await;
+    let question = call.question().await;
+
+    let id = me.apps(PROFILE).await[0]["id"].clone();
+    let path = format!("/api/apps/{}", id.as_str().unwrap());
+    me.api("DELETE", &path, &Value::Null).await;
+    assert_eq!(session.answer(&question, "accept").await, 401);
+    assert!(refused(&app.renew(&proxy, &tokens).await));
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(server.deleted().await.is_empty());
+}
+
+/// Fails unless this is true in the database.
+fn holds(proxy: &Proxy, what: &str) {
+    proxy.sql(&format!("do $$ begin assert ({what}); end $$"));
+}
+
+/// The backend tidies up when it starts.
+#[tokio::test]
+async fn only_what_has_ended_is_deleted() {
+    let server = TestServer::start(&["a"]).await;
+    let (mut proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let (app, first) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
+    let (claude, other) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
+    let lost = Tokens::from(&app.renew(&proxy, &first).await);
+    claude.renew(&proxy, &other).await;
+
+    // The app lost the answer, and asks again much later.
+    proxy.wait(DAY * 80);
+    proxy.restart().await;
+    let again = Tokens::from(&app.renew(&proxy, &first).await);
+    assert_eq!(again.access, lost.access);
+    assert!(opens(&url, &again.access).await);
+    // With what a renewal is made from, everyone who once had an old token could make the new ones.
+    app.renew(&proxy, &again).await;
+    let salts = "(select count(salt) = 2 and count(distinct salt) = 2 and min(length(salt)) = 32 from app_access)";
+    holds(&proxy, salts);
+
+    // The other app is gone by then, and so is what this one had 90 days ago.
+    proxy.wait(DAY * 15);
+    proxy.restart().await;
+    holds(&proxy, "(select count(*) from app_access) = 1");
+    holds(&proxy, "(select count(*) from app_tokens) = 2");
+
+    let me = proxy.sign_in(PASSWORD).await.unwrap();
+    let id = me.apps("a").await[0]["id"].clone();
+    let path = format!("/api/apps/{}", id.as_str().unwrap());
+    me.api("DELETE", &path, &Value::Null).await;
+    holds(&proxy, "(select count(*) from app_tokens) = 0");
 }

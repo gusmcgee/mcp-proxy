@@ -15,6 +15,17 @@ const CODE_LASTS: Duration = Duration::minutes(1);
 pub(crate) const TOKEN_LASTS: Duration = Duration::hours(1);
 /// An access that nobody renewed for so long ends.
 const UNUSED: Duration = Duration::days(90);
+/// How long an app can still ask again after it first used what a renewal gave. It may run several times at once.
+const REPEATS: Duration = Duration::minutes(1);
+
+/// What a renewal needs to know about its access.
+#[derive(FromRow)]
+struct Renewable {
+    id: i64,
+    renewal_hash: Vec<u8>,
+    used_renewal_hash: Option<Vec<u8>>,
+    salt: Option<Vec<u8>>,
+}
 
 /// What a token opens.
 #[derive(FromRow)]
@@ -109,6 +120,93 @@ impl Store {
         Ok(false)
     }
 
+    /// Renews an access. `salt` is new and random. Without a profile, that isn't compared.
+    ///
+    /// A renewal token works once. Until the app uses what it got, it can ask again, and gets the same tokens.
+    pub(crate) async fn renew(
+        &self,
+        renewal: &str,
+        app_id: &str,
+        profile: Option<&str>,
+        salt: &[u8],
+    ) -> anyhow::Result<Option<Tokens>> {
+        let Some(family) = Tokens::family_of(renewal) else {
+            return Ok(None);
+        };
+        let now = clock::now();
+        let mut transaction = self.pool.begin().await?;
+        // This locks the row, so renewals and a removal at the same time come one after the other.
+        let access: Option<Renewable> = sqlx::query_as(
+            "select id, renewal_hash, used_renewal_hash, salt from app_access
+             where family_hash = $1 and app_id = $2 and profile_id = coalesce($3, profile_id) and ends_at > $4
+             for update",
+        )
+        .bind(hash(family))
+        .bind(app_id)
+        .bind(profile)
+        .bind(now)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(access) = access else {
+            return Ok(None);
+        };
+        let used = hash(renewal);
+        if used == access.renewal_hash {
+            let tokens = Tokens::after(family, renewal, salt);
+            sqlx::query(
+                "update app_access
+                 set renewal_hash = $2, used_renewal_hash = $3, salt = $4, ends_at = $5
+                 where id = $1",
+            )
+            .bind(access.id)
+            .bind(hash(&tokens.renewal))
+            .bind(used)
+            .bind(salt)
+            .bind(now + UNUSED)
+            .execute(&mut *transaction)
+            .await?;
+            sqlx::query("insert into app_tokens (hash, access_id, ends_at) values ($1, $2, $3)")
+                .bind(hash(&tokens.access))
+                .bind(access.id)
+                .bind(now + TOKEN_LASTS)
+                .execute(&mut *transaction)
+                .await?;
+            transaction.commit().await?;
+            return Ok(Some(tokens));
+        }
+        if let Some(salt) = access.salt
+            && access.used_renewal_hash == Some(used)
+        {
+            // If nobody has used what it gave, the answer got lost.
+            let tokens = Tokens::after(family, renewal, &salt);
+            let repeated = sqlx::query(
+                "update app_tokens set ends_at = $2
+                 where hash = $1 and (first_used_at is null or first_used_at > $3)",
+            )
+            .bind(hash(&tokens.access))
+            .bind(now + TOKEN_LASTS)
+            .bind(now - REPEATS)
+            .execute(&mut *transaction)
+            .await?;
+            if repeated.rows_affected() == 1 {
+                sqlx::query("update app_access set ends_at = $2 where id = $1")
+                    .bind(access.id)
+                    .bind(now + UNUSED)
+                    .execute(&mut *transaction)
+                    .await?;
+                transaction.commit().await?;
+                return Ok(Some(tokens));
+            }
+        }
+        // Two have the same token, and one of them may have stolen it. So nobody keeps the access.
+        sqlx::query("delete from app_access where id = $1")
+            .bind(access.id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(None)
+    }
+
     /// The ID of the access with this token, if it opens this profile now.
     pub(crate) async fn verify(
         &self,
@@ -173,6 +271,23 @@ impl Store {
             .bind(id)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    /// Ends the access that this token belongs to, of either kind. Without an app, that isn't compared.
+    ///
+    /// The renewal token before the last counts too, because the app has no other one if it lost the answer.
+    pub(crate) async fn revoke(&self, token: &str, app_id: Option<&str>) -> anyhow::Result<()> {
+        sqlx::query(
+            "delete from app_access
+             where (renewal_hash = $1 or used_renewal_hash = $1
+                    or id = (select access_id from app_tokens where hash = $1))
+               and app_id = coalesce($2, app_id)",
+        )
+        .bind(hash(token))
+        .bind(app_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

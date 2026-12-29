@@ -1,3 +1,2 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-examples::an_app_stays_signed_in
