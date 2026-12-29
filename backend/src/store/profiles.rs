@@ -1,6 +1,6 @@
 //! Profiles with a name, and servers that need no sign-in.
 
-use super::{Store, origin};
+use super::{Store, logins::origin};
 use anyhow::Context;
 
 pub struct Profile {

@@ -1,9 +1,9 @@
 Must fail: a_tool_is_only_found_in_its_own_profile
-diff --git a/backend/src/store.rs b/backend/src/store.rs
-index 063f318..80618c2 100644
---- a/backend/src/store.rs
-+++ b/backend/src/store.rs
-@@ -193,7 +193,7 @@ impl Store {
+diff --git a/backend/src/store/tools.rs b/backend/src/store/tools.rs
+index ec8bd6a..9fce46b 100644
+--- a/backend/src/store/tools.rs
++++ b/backend/src/store/tools.rs
+@@ -81,7 +81,7 @@ impl Store {
               from logins
               join profile_logins on profile_logins.login_id = id
               join tools on tools.login_id = id
