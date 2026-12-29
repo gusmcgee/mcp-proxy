@@ -50,10 +50,10 @@ def clean_up():
 
 
 def api(path, body=None):
-    """Ask what the dashboard's page would ask."""
+    """Ask what the dashboard's page would ask. A refusal raises an error."""
     headers = {"Content-Type": "application/json", "Origin": DASHBOARD}
     with urlopen(Request(f"{DASHBOARD}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30) as response:
-        return response.status, response.read().decode()
+        return response.read().decode()
 
 
 def page():
@@ -98,11 +98,11 @@ class TheApp(unittest.TestCase):
 
     def set_password(self, output):
         one_time = re.search(r"one-time code\b.* (\w{20})\b", output)[1]
-        self.assertEqual(api("password", {"code": one_time, "password": PASSWORD})[0], 204)
+        api("password", {"code": one_time, "password": PASSWORD})
 
     def password_works(self):
-        self.assertEqual(json.loads(api("state")[1]), {"state": "signed_out"})
-        self.assertEqual(api("session", {"password": PASSWORD})[0], 204)
+        self.assertEqual(json.loads(api("state")), {"state": "signed_out"})
+        api("session", {"password": PASSWORD})
 
     def test_everything_is_still_there_after_a_stop_and_an_update(self):
         # On some computers, new files can be read by nobody else, but the backend has a user number of its own.
@@ -119,7 +119,9 @@ class TheApp(unittest.TestCase):
             self.assertRegex(output, rf"(?m)^{part} +running$")
 
         self.works("stop")
-        self.assertRegex(self.fails("check"), r"(?m)^backend +not running: Exited")
+        # No logs, because those would look as if something had failed.
+        parts = "postgres   stopped\nbackend    stopped\ndashboard  stopped\n"
+        self.assertEqual(self.fails("check"), f"{parts}\nThis starts everything again and keeps your data: {START}\n")
         output = self.works("start")
         self.password_works()
         self.assertNotIn("one-time code", output, "it has been used")

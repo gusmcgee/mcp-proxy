@@ -123,13 +123,16 @@ If another program uses the same port, stop that, or put another port in {SETTIN
 def state(part):
     if part is None:
         return "not started"
+    # Docker starts a part again when it crashes, so one that stays down was stopped by someone.
+    if part["State"] == "exited":
+        return "stopped"
     if part["State"] != "running":
         return f"not running: {part['Status']}"
     return {"healthy": "running", "starting": "still starting"}.get(part["Health"], "running, but doesn't answer")
 
 
 def show():
-    """Say how each part is, with the log of each that isn't all right. Return whether all of them run."""
+    """Say how each part is, with the log of each that has a problem. Return whether all of them run."""
     listed = compose("ps", "--all", "--format", "json", stdout=subprocess.PIPE)
     if listed.returncode:
         return False
@@ -137,7 +140,7 @@ def show():
     states = {name: state(found.get(name)) for name in PARTS}
     for name, now in states.items():
         print(f"{name:<11}{now}", flush=True)
-        if name in found and now != "running":
+        if name in found and now not in ("running", "stopped"):
             compose("logs", "--no-log-prefix", "--tail", "10", name)
     return set(states.values()) == {"running"}
 
