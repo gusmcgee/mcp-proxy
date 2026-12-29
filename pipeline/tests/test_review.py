@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import confirm
+import github
 import review
 
 GOOD = {"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": {"findings": []}}
@@ -118,7 +119,8 @@ class LimitIsPassedOn(unittest.TestCase):
                 review, context=lambda: context, read_change=lambda *_: "+x", ask_claude=lambda *_: ("limit", {"resets": 200})):
             os.chdir(folder)
             try:
-                Path("proofs.json").write_text(json.dumps({"proofs": [{"ask": True}]}))
+                github.left("proofs").parent.mkdir(parents=True)
+                github.left("proofs").write_text(json.dumps({"proofs": [{"ask": True}]}))
                 main(*words)
                 return json.loads(Path(name).read_text())
             finally:

@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import decide
+import github
 import start
 
 CI = ".github/workflows/ci.yml"
@@ -214,26 +215,34 @@ class ReadResult(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(folder.name)
+        for name in ("gate", "proofs", "review-code"):
+            github.left(name).parent.mkdir(parents=True)
 
     def test_only_a_result_for_this_commit_counts(self):
-        Path("gate.json").write_text('{"commit": "abc"}')
+        github.left("gate").write_text('{"commit": "abc"}')
         self.assertEqual(decide.read_result("gate", "abc"), {"commit": "abc"})
         self.assertIsNone(decide.read_result("gate", "def"))
 
     def test_missing_or_broken_files_are_nothing(self):
         for text in [None, "", "[]", "{}", "null"]:
             if text is not None:
-                Path("gate.json").write_text(text)
+                github.left("gate").write_text(text)
             self.assertIsNone(decide.read_result("gate", "abc"), text)
 
 
     def test_only_a_job_that_succeeded_left_a_result(self):
         for name in ("proofs", "review-code"):
-            Path(f"{name}.json").write_text('{"commit": "abc"}')
+            github.left(name).write_text('{"commit": "abc"}')
         found = decide.read_results("abc", {"review": {"result": "success"}, "proof": {"result": "failure"}, "confirm": {"result": "skipped"}})
         self.assertIsNone(found["proofs"])
         self.assertEqual(found["review-code"], {"commit": "abc"})
         self.assertIsNone(found["old-tests"])
+
+    def test_a_job_cannot_leave_a_result_in_the_name_of_another(self):
+        # The tests of a change can put any file beside their own result.
+        for path in ("gate.json", "found/gate.json", "found/proofs/gate.json"):
+            Path(path).write_text('{"commit": "abc"}')
+        self.assertIsNone(decide.read_result("gate", "abc"))
 
 
 class Record(unittest.TestCase):

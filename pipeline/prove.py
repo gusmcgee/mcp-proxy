@@ -131,7 +131,7 @@ def edited_tests(edits, old_tests):
 
 def main(repo, before, commit):
     config = json.loads((HERE / "config.json").read_text())
-    gate = json.loads(Path("gate.json").read_text())
+    gate = json.loads(github.left("gate").read_text())
     start = gate["start"]
     added = {f.path: f.added for f in rules.load(repo, start, commit, config, "", {}).files}
     # The rules as they stand on main. A change can't write the rule it is judged by.
@@ -139,9 +139,9 @@ def main(repo, before, commit):
 
     findings = [{**finding, "reviewer": "earlier"} for finding in gate["open"]]
     for name in gate["verdict"]["reviewers"]:
-        findings += [{**finding, "reviewer": name} for finding in json.loads(Path(f"review-{name}.json").read_text())["findings"]]
+        findings += [{**finding, "reviewer": name} for finding in json.loads(github.left(f"review-{name}").read_text())["findings"]]
 
-    old_tests = Path("old-tests.json")  # Missing if that job failed, and then nothing passes anyway.
+    old_tests = github.left("old-tests")  # Missing if that job failed, and then nothing passes anyway.
     findings += edited_tests(gate["verdict"]["tests"], json.loads(old_tests.read_text())["reasons"] if old_tests.exists() else [])
 
     names = rules.test_names(repo, commit, config)

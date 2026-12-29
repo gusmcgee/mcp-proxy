@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+import github
 import review
 
 
@@ -18,7 +19,7 @@ def write_prompt(design, gate, change, asked):
 
 def main(repo):
     config, gate, *design = review.context()
-    proofs = json.loads(Path("proofs.json").read_text())["proofs"]
+    proofs = json.loads(github.left("proofs").read_text())["proofs"]
     asked = {number: proof for number, proof in enumerate(proofs) if proof["ask"]}
     prompt = write_prompt(design, gate, review.read_change(repo, gate, config), asked)
     status, output = review.ask_claude((review.HERE / "reviewers/confirm.md").read_text(), prompt, review.ANSWERS, repo)
