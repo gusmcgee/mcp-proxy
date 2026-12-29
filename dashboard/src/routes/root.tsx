@@ -15,10 +15,10 @@ function Layout() {
   if (signedIn && !opened) setOpened(true);
   return (
     <>
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-card px-5 py-2.5">
-        <h1 className="text-lg leading-7">
-          <Link to="/" className="inline-flex items-center gap-2">
-            <svg viewBox="0 0 26 26" className="size-6" aria-hidden="true">
+      <header className="flex min-h-11 items-center justify-between gap-3 border-b border-border bg-card px-3 sm:px-[max(20px,calc((100%-2360px)/2))]">
+        <h1 className="text-base">
+          <Link to="/" className="flex items-center gap-2">
+            <svg viewBox="0 0 26 26" className="size-5.5" aria-hidden="true">
               <path d="M2 5h6l5 8M2 21h6l5-8M13 13h11" className="fill-none stroke-foreground stroke-2" />
               <circle cx="13" cy="13" r="4.5" className="fill-live" />
             </svg>
@@ -27,7 +27,7 @@ function Layout() {
         </h1>
         {signedIn && <SignOut />}
       </header>
-      <main className="p-5">
+      <main className="mx-auto max-w-600 px-3 pt-3 pb-6 sm:px-5">
         {!state && failureReason && (
           <div className="grid justify-items-start gap-3">
             <Problem error={failureReason} />

@@ -18,13 +18,25 @@ for (const { address, heading } of [
 
     await page.goto(address);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
-    await expect(page.locator("body")).toHaveCSS("background-color", project.name === "dark" ? "rgb(8, 11, 13)" : "rgb(223, 229, 232)");
-    for (const font of ['600 1em "Chakra Petch"', '400 1em "Barlow Semi Condensed"', '400 1em "JetBrains Mono"']) {
+    await expect(page.locator("body")).toHaveCSS("background-color", project.name === "dark" ? "rgb(8, 11, 13)" : "rgb(227, 233, 235)");
+    for (const font of ['400 1em "Barlow Semi Condensed"', '600 1em "Barlow Semi Condensed"', '400 1em "JetBrains Mono"']) {
       expect(await page.evaluate(async (font) => (await document.fonts.load(font)).length, font), font).toBeGreaterThan(0);
     }
+    await expect(page.locator("body")).toHaveCSS("font-family", /^"Barlow Semi Condensed"/);
+    expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
     expect(complaints).toEqual([]);
     expect(elsewhere).toEqual([]);
   });
 }
+
+test("the header's name and button sit on one line", async ({ page }) => {
+  await fake(page, { state: "signed_in" });
+  await page.goto("/");
+  const middle = async (role: "link" | "button", name: string) => {
+    const { y, height } = (await page.getByRole(role, { name }).boundingBox())!;
+    return y + height / 2;
+  };
+  expect(Math.abs((await middle("link", "mcp-proxy")) - (await middle("button", "Sign out")))).toBeLessThanOrEqual(1);
+});

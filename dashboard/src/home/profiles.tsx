@@ -11,56 +11,54 @@ export const profilesQuery = queryOptions({
   queryFn: () => api("GET /api/profiles"),
 });
 
-/** A profile between the apps that use it and the servers they get. */
 export function Profile({ name, url, apps, servers }: Api.Profile) {
   const id = useId();
   const copy = useCopy(url);
   const path = url.indexOf("/p/");
   return (
-    <section aria-labelledby={id} className="panel grid gap-x-7 gap-y-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)_minmax(0,1fr)]">
-      <div className="panel self-start bg-muted p-3 pt-0 lg:col-start-2">
-        <h2 id={id} className="py-1 text-base leading-6 wrap-anywhere">
+    <section aria-labelledby={id} className="panel">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border px-3 py-1.5">
+        <h2 id={id} className="min-w-0 text-base wrap-anywhere">
           {name}
         </h2>
-        <div className="flex items-end justify-between gap-3">
-          {/* A click selects all of it. If it takes two lines, the ID stays in one piece. */}
-          <p className="font-mono text-xs wrap-anywhere select-all">
-            {url.slice(0, path)}
-            <wbr />
-            {url.slice(path)}
-          </p>
-          <Button variant="outline" className="min-w-16" onClick={() => copy.mutate()}>
-            {copy.isSuccess ? "Copied" : "Copy"}
-          </Button>
-        </div>
+        <p className="min-w-0 font-mono text-xs wrap-anywhere select-all">
+          {url.slice(0, path)}
+          <wbr />
+          {url.slice(path)}
+        </p>
         <Problem error={copy.error} />
+        <Button variant="outline" className="ml-auto min-w-19" onClick={() => copy.mutate()}>
+          {copy.isSuccess ? "Copied" : "Copy URL"}
+        </Button>
       </div>
-      <div className="lg:col-start-1 lg:row-start-1">
-        <h3 className="lg:sr-only">Apps</h3>
-        {apps.length > 0 ? (
-          <ul className="wires-right">
-            {apps.map((app) => (
-              <App key={app.id} {...app} />
-            ))}
-          </ul>
-        ) : (
-          <p className="py-1.5 text-muted-foreground">No apps yet. Give the URL to one, and it signs in through your browser.</p>
-        )}
-      </div>
-      <div className="lg:col-start-3">
-        <h3 className="lg:sr-only">Servers</h3>
-        {servers.length > 0 ? (
-          <ul className="wires-left">
-            {servers.map((server) => (
-              <li key={server.name} className="flex flex-wrap items-baseline gap-x-3">
-                <span className="font-mono text-[13px] leading-8 font-semibold wrap-anywhere">{server.name}</span>
-                <span className="font-mono text-xs wrap-anywhere text-muted-foreground">{server.url}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="py-1.5 text-muted-foreground">No servers yet</p>
-        )}
+      <div className="grid gap-x-8 gap-y-3 px-3 py-2 lg:grid-cols-2">
+        <div>
+          <h3 className="font-normal text-muted-foreground">Apps</h3>
+          {apps.length > 0 ? (
+            <ul>
+              {apps.map((app) => (
+                <App key={app.id} {...app} />
+              ))}
+            </ul>
+          ) : (
+            <p className="py-1.5">None yet. Give the URL to one, and it signs in through your browser.</p>
+          )}
+        </div>
+        <div>
+          <h3 className="font-normal text-muted-foreground">Servers</h3>
+          {servers.length > 0 ? (
+            <ul>
+              {servers.map((server) => (
+                <li key={server.name} className="flex flex-wrap items-baseline gap-x-4 py-1.5 lg:grid lg:grid-cols-[16ch_minmax(0,1fr)]">
+                  <span className="font-semibold wrap-anywhere">{server.name}</span>
+                  <span className="font-mono text-xs wrap-anywhere">{server.url}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="py-1.5">None yet</p>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -75,20 +73,20 @@ function App({ id, name, connected_at, last_used_at }: Api.ConnectedApp) {
   // The next app moves up into this one's place, where the second click of two would remove it too.
   const remove = (event: MouseEvent) => event.detail < 2 && send();
   return (
-    <li className="pb-2 last:pb-0">
-      <div className="flex items-start justify-between gap-3">
-        <p id={`${about}-name`} className="min-w-0 py-1 text-base leading-6 font-medium wrap-anywhere">{name}</p>
-        <Button variant="outline" aria-describedby={`${about}-name ${about}-dates`} disabled={isPending} onClick={remove}>
-          Remove
-        </Button>
-      </div>
-      <p id={`${about}-dates`} className="flex flex-wrap gap-x-3 text-muted-foreground">
+    <li className="grid min-h-8 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
+      <p id={`${about}-name`} className="font-semibold wrap-anywhere">{name}</p>
+      <p id={`${about}-dates`} className="flex flex-wrap gap-x-4 text-muted-foreground max-sm:row-start-2">
         <span>
           Connected <Time at={connected_at} />
         </span>
         <span>{last_used_at ? <>Last used <Time at={last_used_at} /></> : "Not used yet"}</span>
       </p>
-      <Problem error={error} />
+      <Button small variant="outline" aria-describedby={`${about}-name ${about}-dates`} disabled={isPending} onClick={remove}>
+        Remove
+      </Button>
+      <div className="col-span-full empty:hidden">
+        <Problem error={error} />
+      </div>
     </li>
   );
 }

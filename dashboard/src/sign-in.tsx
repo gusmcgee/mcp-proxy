@@ -61,7 +61,7 @@ export function SignOut() {
   return (
     <div className="flex items-center gap-3">
       <Problem error={error} />
-      <Button variant="outline" disabled={isPending} onClick={() => send()}>
+      <Button variant="quiet" className="-mr-2.5" disabled={isPending} onClick={() => send()}>
         Sign out
       </Button>
     </div>
