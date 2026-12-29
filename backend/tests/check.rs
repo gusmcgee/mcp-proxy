@@ -131,6 +131,8 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         let body = Body::from_stream(stream::iter(parts));
         ([("content-type", kind)], body).into_response()
     };
+    // It ends properly, but the answer never came.
+    let end = ([("content-type", "text/event-stream")], Body::empty()).into_response();
     let challenge = [("www-authenticate", "Bearer")];
     let result = |mut result: Value| {
         result["resultType"] = json!("complete");
@@ -146,11 +148,13 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         "html" => Html("<h1>Welcome</h1>").into_response(),
         "half" => half("application/json"),
         "half/stream" => half("text/event-stream"),
+        "end/stream" => end,
         "silence" => std::future::pending().await,
         // Only the first message says what kind of server it is.
         "tools/401" if !discovers => StatusCode::UNAUTHORIZED.into_response(),
         "tools/half" if !discovers => half("application/json"),
         "tools/half/stream" if !discovers => half("text/event-stream"),
+        "tools/end/stream" if !discovers => end,
         "tools/silence" if !discovers => std::future::pending().await,
         "tools/none" if !discovers => {
             let error = json!({ "code": -32601, "message": "made-up-key-detail" });
@@ -188,9 +192,11 @@ async fn each_reason_is_named() {
         (at("503"), "can't be reached"),
         (at("half"), "can't be reached"),
         (at("half/stream"), "can't be reached"),
+        (at("end/stream"), "can't be reached"),
         (at("silence"), "can't be reached"),
         (at("tools/half"), "can't be reached"),
         (at("tools/half/stream"), "can't be reached"),
+        (at("tools/end/stream"), "can't be reached"),
         (at("tools/silence"), "can't be reached"),
         (format!("http://{}:1/mcp", outside()), "can't be reached"),
         ("http://nowhere.invalid/mcp".into(), "can't be reached"),

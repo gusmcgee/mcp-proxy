@@ -59,6 +59,10 @@ pub async fn call(
     }
     let mut waits = 0;
     loop {
+        // The app may have cancelled while the proxy connected or waited.
+        if context.ct.is_cancelled() {
+            return Err(explain(login, "isn't needed anymore"));
+        }
         let mut wanted = match send(&connection, login, call.clone(), shows_forms).await? {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
