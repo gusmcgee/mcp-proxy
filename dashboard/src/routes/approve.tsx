@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
+import { createRoute, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, Refused } from "../api";
 import type { Approval } from "../api.gen";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
 import { useSend } from "../send";
+import { rootRoute } from "./root";
 
-export const Route = createFileRoute("/approve")({ component: Approve });
+export const approveRoute = createRoute({ getParentRoute: () => rootRoute, path: "/approve", component: Approve });
 
 /** An app opens this page in the browser to ask for access to a profile. The query is its request. */
 function Approve() {

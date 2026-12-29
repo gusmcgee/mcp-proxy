@@ -6,7 +6,7 @@ import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
 import { SignIn, SignOut } from "../sign-in";
 
-export const Route = createRootRoute({ component: Layout, notFoundComponent: NotFound });
+export const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFound });
 
 function Layout() {
   const { data: state, failureReason, refetch } = useQuery(stateQuery);

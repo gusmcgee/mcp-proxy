@@ -92,7 +92,7 @@ The skills in `.claude/skills/` are an unmodified copy of [Superpowers](https://
 - Skill names have no `superpowers:` prefix here. Where a skill says `superpowers:brainstorming`, invoke `brainstorming`.
 - `.github/workflows/update-superpowers.yml` opens a pull request for each new release. Don't edit the copied skills: updates overwrite them.
 - `frontend-design` is an unmodified copy from [Anthropic](https://github.com/anthropics/skills/tree/719bc4d/skills/frontend-design). Use it when you draw or change a page. Where it disagrees with "Look" in `docs/design.md`, the design wins.
-- TanStack Router brings its own guides, which match the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core,router-plugin}/skills/`. Read them before you write a route.
+- TanStack Router brings its own guides, which match the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core}/skills/`. Read them before you write a route. Our routes are written in code and listed in `dashboard/src/main.tsx`, not generated from files.
 
 The Superpowers plugin loads the following at session start through a hook. Hooks don't run in cloud project threads, so it is imported instead:
 
