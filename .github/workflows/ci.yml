@@ -8,7 +8,7 @@ on:
     # Also when the description or the target changes, because the rules read both.
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: [main, development]
   workflow_dispatch:
 
 permissions:
@@ -16,41 +16,49 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
-  check-all:
+  check:
+    # Side by side, because one after another they took 14 minutes. Every check in checks.json is in exactly one of these.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: tests, checks: '"tests"' }
+          - { name: planted bugs, checks: '"planted bugs" "planted bug script"' }
+          - { name: pipeline, checks: '"pipeline" "trying it out"' }
+          - { name: dashboard, checks: '"dashboard" "test servers"' }
+          - { name: everything else, checks: '"format" "lint" "workflows" "known security holes" "forgotten keys"' }
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
-          # The commit itself, not GitHub's trial merge, because this is the commit that gets marked.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # For a pull request that's GitHub's trial merge: the change together with everything merged so far.
           persist-credentials: false
           # All commits, because a forgotten key stays public after a later commit removes it.
           fetch-depth: 0
       - uses: actions/cache/restore@v6
         id: cache
         with:
-          path: |
+          path: &built |
             ~/.cargo/registry
             ~/go/pkg/mod
             ~/.cache/go-build
             */target
-          key: check-all-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
-          restore-keys: check-all-
-      - run: python3 pipeline/check_all.py
+          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
+          restore-keys: ${{ matrix.name }}-
+      - run: python3 pipeline/check_all.py ${{ matrix.checks }}
+        # Shorter than the job's limit, which would count as cancelled, and then nobody would hear about it.
+        timeout-minutes: 20
         env:
           # Random tests repeat themselves on a pull request, and try something new after each merge.
-          TEST_SEED: ${{ github.ref == 'refs/heads/main' && github.run_id || '1' }}
-      # Only main fills the shared cache, so a pull request can't plant something in it.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+          TEST_SEED: ${{ github.event_name == 'push' && github.run_id || '1' }}
+      # Only the default branch fills the shared cache, so a pull request can't plant something in it.
+      - if: github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            */target
+          path: *built
           key: ${{ steps.cache.outputs.cache-primary-key }}

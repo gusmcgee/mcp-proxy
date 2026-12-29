@@ -4,53 +4,65 @@ What happens to a pull request between opening and merging. Whoever changes the 
 
 ## From pull request to merge
 
+Work merges into `development`, the default branch. `main` only moves at a checkpoint, see below.
+
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge to `main`. If it fails there, `issues.py` asks for an issue about it. | Runs `check_all.py`, which runs every check in `checks.json`. It runs the pull request's own code, so it holds no secrets. |
-| **Review** (`review.yml`) | CI passed on a pull request. If CI failed, Review skips itself. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in five jobs side by side. It runs the pull request's own code, so it holds no secrets. |
+| **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `development`, never the pull request's copies. |
 
 Review's jobs, in order:
 
-1. `rules` runs `start.py`: which rules apply, what Gus has to be asked, and which reviewers are needed.
-2. `old-tests` runs the tests from before the change on the new code. `review` runs the Claude reviewers, whose instructions are in `reviewers/`.
-3. `proof` runs the tests that the reviewers wrote to show a problem.
-4. `confirm` asks a second reviewer about what the tests alone can't settle.
-5. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for main`.
-6. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
-7. `go-on` brings a passed pull request up to date with `main`, and tries again after a crash. If the Claude plan's limit was used up, it waits until the limit resets and then tries again.
+1. `rules` runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what Gus has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
+2. `review` runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
+3. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`.
+4. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
 
-Some of these jobs run the change's code, so what they leave behind can be anything. `.github/actions/collect` puts each job's result into a folder of its own, away from the scripts, and none of the jobs can use GitHub's cache.
+**What makes `ready for development` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after Gus's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
-**What makes `ready for main` green:** `decide.py` when the decision is **Passed**, or `release.py` after Gus's button. A rule on `main` requires that status, so nothing merges without it. With automatic merging switched on, GitHub then merges by itself.
+**Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `main` doesn't notice.
 
-**Where to see a run:** the comment on the pull request says the result, and the `ready for main` line in its list of checks links to the run. Until there is a decision, look under [Actions](https://github.com/gusmcgee/mcp-proxy/actions), because Review isn't listed on the pull request.
+**Where to see a run:** the comment on the pull request says the result, and the `ready for development` line in its list of checks links to the run.
+
+## A checkpoint: moving `main`
+
+At the end of a step, when CI passed on the newest commit of `development`: create the branch `checkpoint/<step>` from that commit and open a pull request from it into `main`. After its tests, `start.py` only checks that everything in it is already in `development`. GitHub merges it with a merge commit, so both branches keep the same history.
+
+## How a reviewer runs
+
+`.github/actions/ask` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
+
+A reviewer can read the folder with the change and the source of its Rust libraries, and nothing else. It can't run anything, write anything or reach GitHub. The change's own `CLAUDE.md` and Claude settings are only material to it.
+
+**To try new instructions,** open a pull request with them: they count from the merge on.
 
 ## The other workflows
 
-- **Keep moving** (`waiting.yml`) runs after every review and merge, and about once an hour. It restarts what got stuck, says when the tests failed or a merge left a conflict, reminds an agent that went silent, and tells Gus if that doesn't help.
+- **Conflicts** (`conflicts.yml`) tells pull requests that have a conflict, because GitHub starts no tests for those. It runs after every merge, and when a pull request changes. Then it also takes back an earlier pass until the new review.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
 - **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
 
-`config.json` says which folders, files and limits all of this works with. While its `app` is `null`, there's no page to open and no validator.
+Nothing runs on a timer to look for stuck work. `issues.py` names pull requests that nobody touched for hours.
+
+`config.json` says which folders, files and limits all of this works with. While its `app` is `null`, there's no page to open and no app reviewer.
 
 ## The reviewer with a browser
 
-The validator uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password. The app can reach neither the internet nor the machine, because the validator's job holds the reviewers' token. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was.
+The app reviewer uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password. While it runs, the app can reach neither the internet nor the machine, because Claude's token is on that machine. Only building it, before that, may download things. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was, and so does an app that doesn't start or that nobody can sign in to.
 
-What the review runs is `main`'s copy of `running_app.py`. So a new kind of option for a service, or a new setting that the app can't start without, has to be added there first, in a pull request of its own.
-
-Each script that the validator writes as proof gets a new copy of the app, already signed in. If nobody can sign in with a browser, that blocks too, because the validator would find nothing.
+What the review runs is `development`'s copy of `running_app.py`. So a new kind of option for a service, or a new setting that the app can't start without, has to be added there first, in a pull request of its own.
 
 ## Settings on GitHub
 
 These aren't in the code. Whoever changes one updates this list.
 
-- **Rule on `main`,** "Only passed pull requests": changes only through a pull request that is up to date and has the status `ready for main` from GitHub Actions. No force pushes and no deleting. Nobody can bypass it.
-- **Merging:** automatic merging is allowed, squash is the only way to merge, and merged branches are deleted.
+- **Default branch:** `development`. GitHub runs the review from it.
+- **Rule on `development`:** changes only through a pull request with the status `ready for development` from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
+- **Rule on `main`,** "Only passed pull requests": the same with `ready for main`, but with a merge commit.
+- **Merging:** automatic merging is allowed, and merged branches are deleted.
 - **Environment `gus-approves`:** the button. Only Gus can press it, and administrators can't skip it.
 - **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until Gus makes a new one with `claude setup-token` and saves it there.
-- **Both environments** can only be used by runs from `main`, so a pull request can't read the token or use the button.
+- **Both environments** can only be used by runs from `development`, so a pull request can't read the token or use the button.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
-- **Variable `CLAUDE_CODE_VERSION`,** normally not set: pins the reviewers to one version of Claude Code when the newest stable one is broken.
 - **Pull requests and issues** are limited to collaborators.

@@ -67,8 +67,7 @@ impl App {
     /// Starts to sign in, and returns the address that it opens in the browser.
     pub async fn opens(&self) -> String {
         // It runs on until its computer goes away.
-        drop(self.start_sign_in());
-        self.opened().await
+        self.opened(&mut self.start_sign_in()).await
     }
 
     fn start_sign_in(&self) -> Child {
@@ -87,15 +86,25 @@ impl App {
         command.spawn().unwrap()
     }
 
-    async fn opened(&self) -> String {
-        let page = wait_for("The sign-in page", async || self.read("/tmp/opened")).await;
+    async fn opened(&self, sign_in: &mut Child) -> String {
+        let page = wait_for("The sign-in page", async || {
+            let ended = sign_in.try_wait().unwrap();
+            let page = self.read("/tmp/opened");
+            assert!(
+                page.is_some() || ended.is_none(),
+                "{:?} gave up on signing in: {ended:?}",
+                self.kind
+            );
+            page
+        })
+        .await;
         page.trim().to_owned()
     }
 
     /// The app opens the browser, and the person approves it there.
     pub async fn sign_in(&self, person: &mut Browser) {
         let mut waiting = self.start_sign_in();
-        person.go(&self.opened().await);
+        person.go(&self.opened(&mut waiting).await);
         person.see(self.name());
         person.press("Approve");
         person.back_at_the_app();

@@ -8,7 +8,7 @@
   "not_built_yet": "backend/not-built-yet.txt",
   "checks": "pipeline/checks.json",
   "tests": ["/test-servers/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
-  "generated": ["*.lock", "package-lock.json", "query-*.json", "/.claude/skills/"],
+  "generated": ["/backend/Cargo.lock", "/dashboard/package-lock.json", "/test-servers/package-lock.json", "/.claude/skills/"],
   "protected": [
     "/.github/", "/pipeline/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
@@ -19,9 +19,5 @@
   "docs": ["*.md", "LICENSE*", ".gitignore"],
   "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
   "migrations": ["migrations/"],
-  "risky_paths": [
-    "/.github/", "/pipeline/", ".claude/", ".cargo/", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
-    "Dockerfile*", "compose*", "*.sql", "build.rs", "*.sh", ".env*"
-  ],
   "max_lines": 500
 }

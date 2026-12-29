@@ -29,6 +29,7 @@ pub use session::*;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::Connection;
 use std::{
     env, fs,
     net::{IpAddr, TcpListener, UdpSocket},
@@ -342,6 +343,9 @@ pub async fn empty_database() -> Database {
         &format!("--publish=127.0.0.1:{port}:5432"),
         "--env=POSTGRES_PASSWORD=postgres",
         POSTGRES,
+        // Nobody needs its data after a power cut, and waiting for the disk takes time.
+        "-c",
+        "fsync=off",
     ]);
     let database = Database { container, port };
     database.wait().await;
@@ -380,20 +384,7 @@ impl Database {
     async fn wait(&self) {
         // While it sets itself up, it answers on its socket but not on the network yet.
         wait_for("Postgres", async || {
-            let ready = [
-                "exec",
-                self.id(),
-                "pg_isready",
-                "--host=127.0.0.1",
-                "--username=postgres",
-            ];
-            Command::new("docker")
-                .args(ready)
-                .output()
-                .unwrap()
-                .status
-                .success()
-                .then_some(())
+            sqlx::PgConnection::connect(&self.url()).await.ok()
         })
         .await;
     }
