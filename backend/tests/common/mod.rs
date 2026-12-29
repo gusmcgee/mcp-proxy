@@ -21,6 +21,7 @@ mod app;
 mod browser;
 mod containers;
 mod database;
+mod oauth;
 pub mod old_app;
 /// What someone does on each page of the dashboard.
 mod pages {
@@ -34,6 +35,7 @@ pub use app::*;
 pub use browser::*;
 pub use containers::*;
 pub use database::*;
+pub use oauth::*;
 pub use proxy::*;
 pub use session::*;
 pub use test_server::*;

@@ -1,23 +1,347 @@
-//! What apps get when they sign in through the browser.
+//! How apps sign in through the browser, and what they get. It's the part of OAuth 2.1 that apps for MCP need.
+//!
+//! An app registers its name and gets an ID that holds it, so nothing is stored for whoever comes along. Then it opens
+//! the approval page with its request. The answer takes the browser back to the app with a code.
 
-use crate::{api::App, settings::Addresses, store::Store};
-use axum::Router;
-use std::sync::Arc;
+use crate::{
+    api::{
+        App, Problem,
+        apps::{Approval, ConnectedApp},
+    },
+    settings::Addresses,
+    store::{Profile, Store},
+};
+use anyhow::Context;
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, RawQuery, State, rejection::JsonRejection},
+    http::{StatusCode, header::CACHE_CONTROL},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+};
+use url::{Host, Url, form_urlencoded};
 
-pub struct Access;
+/// The most characters in an app's name.
+const LONGEST_NAME: usize = 200;
+/// The most characters in an app's ID. It has to fit into an address.
+const LONGEST_ID: usize = 4000;
+/// The most bytes in a registration.
+const LARGEST_REGISTRATION: usize = 64 * 1024;
+
+const ABOUT_PROFILE: &str = "/.well-known/oauth-protected-resource/p";
+
+pub struct Access {
+    store: Store,
+    addresses: Addresses,
+}
+
+/// What an app says about itself. Nobody checks that it's true, and the approval page says so.
+#[derive(Deserialize, Serialize)]
+struct About {
+    client_name: String,
+    redirect_uris: Vec<String>,
+}
+
+/// What an app opened the approval page with, after all checks.
+pub(crate) struct Request {
+    pub app_id: String,
+    pub app: String,
+    pub profile: Profile,
+    /// As the app wrote it, because it writes the same when it swaps the code.
+    pub returns_to: String,
+    /// The same, as a browser reads it.
+    back: Url,
+    /// The hash of a secret that only the app knows, and shows when it swaps the code.
+    pub challenge: String,
+    state: Option<String>,
+}
+
+/// Why an app gets no token, as OAuth calls it.
+type Refused = &'static str;
 
 impl Access {
-    pub fn new(_: &Store, _: &Addresses) -> anyhow::Result<Self> {
-        Ok(Self)
+    pub fn new(store: &Store, addresses: &Addresses) -> anyhow::Result<Self> {
+        Ok(Self {
+            store: store.clone(),
+            addresses: addresses.clone(),
+        })
+    }
+
+    /// What this request is for, or why it can't be approved. `query` is what the app opened the page with.
+    ///
+    /// Only for someone who is signed in.
+    pub async fn asked(&self, query: &str) -> Result<Approval, Problem> {
+        let request = self.checked(query).await?;
+        let servers = request.profile.servers.into_iter();
+        Ok(Approval {
+            app: request.app,
+            profile: request.profile.name,
+            servers: servers.map(|(name, _)| name).collect(),
+            returns_to: request.back.into(),
+        })
+    }
+
+    /// Approves or declines a request. Returns the address of the app, where the browser goes with the answer.
+    pub async fn answer(&self, query: &str, approve: bool) -> Result<String, Problem> {
+        let request = self.checked(query).await?;
+        let outcome = if approve {
+            let code = BASE64.encode(random()?);
+            if !self.store.approve(&request, &code).await? {
+                return Err(wrong("This request was approved already."));
+            }
+            ("code", code)
+        } else {
+            ("error", "access_denied".to_owned())
+        };
+        let mut back = request.back;
+        let mut answer = back.query_pairs_mut();
+        answer.append_pair(outcome.0, &outcome.1);
+        if let Some(state) = &request.state {
+            answer.append_pair("state", state);
+        }
+        // So the app notices when another server's answer reaches it.
+        answer.append_pair("iss", &self.addresses.public);
+        drop(answer);
+        Ok(back.into())
+    }
+
+    async fn checked(&self, query: &str) -> Result<Request, Problem> {
+        let mut fields =
+            fields(query.as_bytes()).ok_or_else(|| wrong("The app's request is damaged."))?;
+        let app_id = fields.remove("client_id").unwrap_or_default();
+        let about =
+            About::from_id(&app_id).ok_or_else(|| wrong("The app hasn't registered here."))?;
+        let returns_to = fields.remove("redirect_uri").unwrap_or_default();
+        let back = on_this_computer(&returns_to)
+            .ok_or_else(|| wrong("The app doesn't return to this computer."))?;
+        if !about.returns_to(&back) {
+            return Err(wrong("The app didn't register where it returns to."));
+        }
+        let is = |name: &str, value: &str| fields.get(name).is_some_and(|it| it == value);
+        if !is("response_type", "code")
+            || !is("code_challenge_method", "S256")
+            || fields.contains_key("scope")
+        {
+            return Err(wrong("The app asks for something that isn't offered."));
+        }
+        let challenge = fields.remove("code_challenge").unwrap_or_default();
+        if !is_hash(&challenge) {
+            return Err(wrong("The app's request is damaged."));
+        }
+        let id = fields.get("resource").and_then(|it| self.profile_id(it));
+        let Some(profile) = self.store.profile(id.unwrap_or_default()).await? else {
+            return Err(wrong("The app asks for a profile that doesn't exist."));
+        };
+        if self.store.was_approved(&challenge).await? {
+            return Err(wrong("This request was approved already."));
+        }
+        Ok(Request {
+            app_id,
+            app: about.client_name,
+            profile,
+            returns_to,
+            back,
+            challenge,
+            state: fields.remove("state"),
+        })
+    }
+
+    /// The ID in the URL of a profile. Only the exact URL has one.
+    fn profile_id<'a>(&self, url: &'a str) -> Option<&'a str> {
+        let rest = url.strip_prefix(&self.addresses.public)?;
+        rest.strip_prefix("/p/")?.strip_suffix("/mcp")
+    }
+
+    /// The apps that may use this profile.
+    pub async fn apps(&self, profile: &str) -> anyhow::Result<Vec<ConnectedApp>> {
+        self.store.connected(profile).await
     }
 }
 
+fn wrong(sentence: &str) -> Problem {
+    Problem(StatusCode::UNPROCESSABLE_ENTITY, sentence.to_owned())
+}
+
+/// The fields of a query or a form, unless one is there twice or Postgres couldn't hold it. An empty one is like none.
+fn fields(text: &[u8]) -> Option<HashMap<String, String>> {
+    let mut fields = HashMap::new();
+    for (name, value) in form_urlencoded::parse(text) {
+        if value.contains('\0') || fields.insert(name.into(), value.into()).is_some() {
+            return None;
+        }
+    }
+    fields.retain(|_, value: &mut String| !value.is_empty());
+    Some(fields)
+}
+
+impl About {
+    /// What this registration says, or why it's refused.
+    fn new(registration: &Value) -> Result<Self, Refused> {
+        let name = registration["client_name"]
+            .as_str()
+            .unwrap_or("An app without a name");
+        let addresses = registration["redirect_uris"].as_array();
+        // An app may have more, such as for its website. Those are left out, which its answer says.
+        let on_this_computer = |it: &Value| {
+            let address = it.as_str()?;
+            on_this_computer(address).map(|_| address.to_owned())
+        };
+        let about = Self {
+            client_name: name.trim().to_owned(),
+            redirect_uris: addresses
+                .into_iter()
+                .flatten()
+                .filter_map(on_this_computer)
+                .collect(),
+        };
+        if about.redirect_uris.is_empty() {
+            return Err("invalid_redirect_uri");
+        }
+        let id = about.id();
+        // The same check as when it comes back.
+        Self::from_id(&id).ok_or("invalid_client_metadata")
+    }
+
+    fn id(&self) -> String {
+        BASE64.encode(json!(self).to_string())
+    }
+
+    /// Anyone can make an ID without registering. It's no secret and no proof, so that gains nothing.
+    fn from_id(id: &str) -> Option<Self> {
+        let about: Self = serde_json::from_slice(&BASE64.decode(id).ok()?).ok()?;
+        let name = &about.client_name;
+        let fine = id.len() <= LONGEST_ID
+            && !name.trim().is_empty()
+            && name.chars().count() <= LONGEST_NAME
+            && !name.chars().any(char::is_control);
+        fine.then_some(about)
+    }
+
+    /// Whether the app registered this address. Its port may differ, because it takes a free one each time.
+    fn returns_to(&self, back: &Url) -> bool {
+        let but_the_port = |url: &Url| {
+            let path = (url.path().to_owned(), url.query().map(str::to_owned));
+            (url.host_str().map(str::to_owned), path)
+        };
+        let back = but_the_port(back);
+        let mut registered = self
+            .redirect_uris
+            .iter()
+            .filter_map(|it| on_this_computer(it));
+        registered.any(|it| but_the_port(&it) == back)
+    }
+}
+
+/// This address, if an app on the same computer as the browser waits there.
+///
+/// The browser gets exactly what this read, so it can't read it another way.
+fn on_this_computer(address: &str) -> Option<Url> {
+    let url = Url::parse(address).ok()?;
+    let here = match url.host()? {
+        Host::Domain(name) => name == "localhost",
+        Host::Ipv4(ip) => ip == Ipv4Addr::LOCALHOST,
+        Host::Ipv6(ip) => ip == Ipv6Addr::LOCALHOST,
+    };
+    let plain = url.username().is_empty() && url.password().is_none() && url.fragment().is_none();
+    (here && plain && url.scheme() == "http").then_some(url)
+}
+
+/// Whether this looks like a SHA-256 in base64url.
+fn is_hash(text: &str) -> bool {
+    let allowed = |it: u8| it.is_ascii_alphanumeric() || matches!(it, b'-' | b'_');
+    text.len() == 43 && text.bytes().all(allowed)
+}
+
+/// What a new code or token is made of, so that nobody can guess it.
+fn random() -> anyhow::Result<[u8; 32]> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).context("the system gives no random numbers")?;
+    Ok(bytes)
+}
+
 /// The parts of the sign-in that apps call themselves.
-pub fn routes(_: &Arc<App>) -> Router<Arc<App>> {
+pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            &format!("{ABOUT_PROFILE}/{{profile}}/mcp"),
+            get(about_profile),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(about_sign_in),
+        )
+        .route("/oauth/authorize", get(approval_page))
+        .route(
+            "/oauth/register",
+            post(register).layer(DefaultBodyLimit::max(LARGEST_REGISTRATION)),
+        )
+}
+
+/// Says where to sign in for a profile. It says that for any ID, so nobody learns here which ones exist.
+async fn about_profile(State(app): State<Arc<App>>, Path(profile): Path<String>) -> Json<Value> {
+    Json(json!({
+        "resource": app.addresses.profile(&profile),
+        "authorization_servers": [app.addresses.public],
+        "bearer_methods_supported": ["header"],
+    }))
+}
+
+async fn about_sign_in(State(app): State<Arc<App>>) -> Json<Value> {
+    let public = &app.addresses.public;
+    Json(json!({
+        "issuer": public,
+        "authorization_endpoint": format!("{public}/oauth/authorize"),
+        "registration_endpoint": format!("{public}/oauth/register"),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        // The answer comes from the approval page, on another port. Without this, an app can refuse that.
+        "authorization_response_iss_parameter_supported": true,
+    }))
+}
+
+/// The approval page is on the dashboard's port, but some apps only take addresses that all start like the public one.
+async fn approval_page(State(app): State<Arc<App>>, RawQuery(query): RawQuery) -> Redirect {
+    let dashboard = &app.addresses.dashboard;
+    Redirect::to(&format!(
+        "{dashboard}/approve?{}",
+        query.unwrap_or_default()
+    ))
+}
+
+/// Gives an app its ID. Anyone who reaches the address can have one. It opens nothing before someone approves it.
+async fn register(details: Result<Json<Value>, JsonRejection>) -> Response {
+    let about = match details {
+        Ok(Json(details)) => About::new(&details),
+        Err(_) => Err("invalid_client_metadata"),
+    };
+    let (status, answer) = match about {
+        Ok(about) => {
+            let answer = json!({
+                "client_id": about.id(),
+                "client_name": about.client_name,
+                "redirect_uris": about.redirect_uris,
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            });
+            (StatusCode::CREATED, answer)
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, json!({ "error": error })),
+    };
+    (status, [(CACHE_CONTROL, "no-store")], Json(answer)).into_response()
 }
 
 /// Deletes what has expired.
-pub async fn tidy(_: &App) -> anyhow::Result<()> {
-    Ok(())
+pub async fn tidy(app: &App) -> anyhow::Result<()> {
+    app.store.tidy_access().await
 }

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Sends the requests. Making one takes a while, so calls that each made their own wouldn't really come at once.
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(super) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .pool_max_idle_per_host(0)
         .build()
@@ -408,7 +408,7 @@ impl Ports {
     }
 
     /// What apps use.
-    fn public(&self) -> String {
+    pub(super) fn public(&self) -> String {
         format!("http://localhost:{}", self.apps)
     }
 }

@@ -91,5 +91,5 @@ function place(address: string) {
   // Other addresses open a program, and their host means nothing.
   if (!url || !["http:", "https:"].includes(url.protocol)) return address;
   // `URL` has already written every form of a loopback address in one way.
-  return /^(localhost|127\.[\d.]+|\[::1\])$/.test(url.hostname) ? "An app on this computer" : url.host;
+  return /^(localhost|127\.[\d.]+|\[::1\])$/.test(url.hostname) ? `An app on this computer (${url.host})` : url.host;
 }
