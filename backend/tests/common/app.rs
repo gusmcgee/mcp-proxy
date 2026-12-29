@@ -64,6 +64,13 @@ impl App {
         app
     }
 
+    /// An app that this person has approved under this name.
+    pub async fn signed_in_as(name: &str, kind: Kind, url: &str, person: &mut Browser) -> Self {
+        let app = Self::new(kind, url);
+        app.approve(person, Some(name)).await;
+        app
+    }
+
     /// Starts to sign in, and returns the address that it opens in the browser.
     pub async fn opens(&self) -> String {
         // It runs on until its computer goes away.
@@ -94,9 +101,17 @@ impl App {
 
     /// The app opens the browser, and the person approves it there.
     pub async fn sign_in(&self, person: &mut Browser) {
+        self.approve(person, None).await;
+    }
+
+    /// Without a name, the person leaves the one that the page suggests.
+    async fn approve(&self, person: &mut Browser, name: Option<&str>) {
         let mut waiting = self.start_sign_in();
         person.go(&self.opened().await);
         person.see(self.name());
+        if let Some(name) = name {
+            person.name_app(name);
+        }
         person.press("Approve");
         person.back_at_the_app();
         wait_for("The app", async || waiting.try_wait().unwrap()).await;
