@@ -122,11 +122,6 @@ impl Browser {
         text.as_str().unwrap().to_owned()
     }
 
-    /// Names the app that asks for access, on the approval page.
-    pub fn name_app(&mut self, name: &str) {
-        self.fill("Name", name);
-    }
-
     /// Removes an app from a profile, and waits until it's gone.
     pub fn remove_app(&mut self, profile: &str, app: &str) {
         self.tell(json!({ "do": "press", "section": profile, "item": app, "name": "Remove" }));

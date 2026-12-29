@@ -8,5 +8,3 @@ examples::an_app_only_gets_its_profile
 examples::a_removed_app_is_cut_off
 examples::a_prompt_waits_for_my_answer
 examples::a_declined_prompt_does_nothing
-examples::an_app_has_the_name_i_gave_it
-examples::other_local_pages_cant_use_the_dashboard

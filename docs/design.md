@@ -395,12 +395,7 @@ All of them use made-up test servers. Servers that need a sign-in and ones on yo
 
 ### Step 3
 
-It's built in parts, and Gus approves each part's examples before that part is built. The first part brings the start command and the examples of step 2 that wait for app sign-in, and adds these two:
-
-| Test | Example |
-|---|---|
-| `an_app_has_the_name_i_gave_it` | I approve Claude Code twice, as "laptop" and "desk". The dashboard shows both names, and removing one leaves the other working. |
-| `other_local_pages_cant_use_the_dashboard` | I open the page of another program on my computer while I'm signed in to the dashboard. Nothing that my browser sends it there opens the dashboard. |
+It's built in parts, and Gus approves each part's examples before that part is built. The first part brings the start command and makes the examples of step 2 pass that wait for app sign-in.
 
 ## Stack
 

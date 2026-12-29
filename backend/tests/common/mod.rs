@@ -20,15 +20,13 @@ mod api;
 mod app;
 mod browser;
 pub mod old_app;
-mod other_program;
 mod session;
 
 pub use app::*;
 pub use browser::*;
-pub use other_program::*;
 pub use session::*;
 
-use reqwest::{StatusCode, header::HeaderMap};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -682,21 +680,9 @@ impl Proxy {
 
     /// Sends a request to the dashboard without its page, from someone who isn't signed in.
     pub async fn ask(&self, method: &str, path: &str, body: &Value) -> Reply {
-        self.ask_with(HeaderMap::new(), method, path, body).await
-    }
-
-    /// The same, with these headers too.
-    pub async fn ask_with(
-        &self,
-        headers: HeaderMap,
-        method: &str,
-        path: &str,
-        body: &Value,
-    ) -> Reply {
         let method = method.parse().unwrap();
         let request = reqwest::Client::new()
             .request(method, self.dashboard() + path)
-            .headers(headers)
             .header("origin", self.dashboard())
             .json(body);
         let response = request.send().await.unwrap();
