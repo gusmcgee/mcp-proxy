@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { api, queryClient } from "../api";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
 import { profilesQuery } from "./profiles";
 

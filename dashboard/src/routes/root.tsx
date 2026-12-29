@@ -3,7 +3,7 @@ import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { Activity, useState } from "react";
 import { stateQuery } from "../api";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { SignIn, SignOut } from "../sign-in";
 
 export const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFound });

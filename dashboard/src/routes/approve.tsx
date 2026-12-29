@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, Refused } from "../api";
 import type { Approval } from "../api.gen";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
 import { rootRoute } from "./root";
 

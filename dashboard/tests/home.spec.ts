@@ -30,17 +30,21 @@ test.afterEach(async ({ page }) => {
 });
 
 test("with nothing added yet, it says the three first steps", async ({ page }) => {
-  await fake(page, {});
+  const backend = await fake(page, {});
   await page.goto("/");
   await expect(page.getByRole("listitem")).toHaveText([/profile/, /server/, /app/]);
   await expect(button(page, "Add server")).toBeDisabled();
   await expect(page.getByRole("combobox", { name: "Profile" })).toBeDisabled();
+  await field(page, "Server URL").fill("https://maps.example/mcp");
+  await field(page, "Name").fill("maps");
+  await field(page, "Name").press("Enter");
 
   await field(page, "Profile name").fill("trip");
   await button(page, "Make profile").click();
   await expect(profile(page, "trip")).toBeVisible();
   await expect(page.getByText("Make a profile")).toHaveCount(0);
   await expect(button(page, "Add server")).toBeEnabled();
+  expect(backend.requests.filter(({ request }) => request === "POST /api/servers")).toEqual([]);
 });
 
 test("a new profile and a new server show without reloading", async ({ page }) => {
@@ -175,8 +179,10 @@ test("Remove takes away the right one of two with the same name", async ({ page 
   const items = profile(page, "general").getByRole("listitem");
   const remove = items.filter({ hasText: "Dec 21" }).getByRole("button", { name: "Remove", exact: true });
   await expect(remove).toHaveAccessibleDescription(/^Claude Code Connected Dec 21/);
-  await remove.click();
+  await remove.press("Enter");
   await expect(items.filter({ hasText: "Dec 21" }).getByRole("alert")).toHaveText("That didn't work.");
+  // While it was busy, the button kept the keyboard's place.
+  await expect(remove).toBeFocused();
   await expect(page.getByRole("alert")).toHaveCount(1);
 
   backend.refuse = {};

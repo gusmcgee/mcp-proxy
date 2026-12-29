@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, queryClient, stateQuery } from "./api";
 import { Field } from "./components/field";
 import { Problem } from "./components/problem";
-import { Button } from "./components/ui/button";
+import { Button } from "./components/button";
 import { useSend } from "./send";
 
 /** Stands in a page's place until you're signed in. */

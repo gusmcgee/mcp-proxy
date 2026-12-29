@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRoute } from "@tanstack/react-router";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { AddServer } from "../home/add-server";
 import { MakeProfile } from "../home/make-profile";
 import { Profile, profilesQuery } from "../home/profiles";

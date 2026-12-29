@@ -3,7 +3,7 @@ import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, queryClient } from "../api";
 import type * as Api from "../api.gen";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
 
 export const profilesQuery = queryOptions({
