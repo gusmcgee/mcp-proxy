@@ -106,12 +106,13 @@ sequenceDiagram
 - The approval page shows the account and state of every login in the profile, and names each switched-on tool that can change or delete something.
 - You name the app there, such as "Claude Code (laptop)", because two copies of one app introduce themselves the same way. The field starts with what the app calls itself, with a number if the profile has that name already. Two apps of one profile can't share a name. In the dashboard, an app says which other profiles have an app of the same name.
 - The approve button works only once the page has been in front for a moment, so another page can't trick you into clicking it.
+- Any app on your computer can ask this way, not only known ones. The browser only ever returns to an address on that computer.
 - Approving an app needs the dashboard login. The dashboard and the approval page share one login check, in one place.
 - An app's token works on one profile only and lasts an hour. It renews itself until the app goes unused for 90 days.
 - Removing an app in the dashboard cuts it off on its next call.
 - An app never sees a server's credentials, and a server never sees an app's token.
 - An app that can't open a browser gets its own named key for one profile, shown once.
-- If an app loses the reply to a refresh and asks again, it gets the same reply. An older refresh token counts as stolen and ends the access, and you approve the app again.
+- If an app loses the reply to a refresh and asks again, it gets the same reply, until a minute after it first used what was in it. An older refresh token, or a one-time code used twice, counts as stolen and ends the access, and you approve the app again.
 
 ### Tools
 
@@ -405,6 +406,7 @@ It's built in parts, and Gus approves each part's examples before that part is b
 
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
 - **App sign-in is our own code,** only the part of OAuth that MCP apps need. The one library for it is new and hardly used, and a separate sign-in server would add a container and its own accounts. It's easy to get wrong, so it's tested against wrong use of every kind and attacked in the security review.
+- Apps register themselves there. MCP calls that way outdated but keeps it for now. Before the proxy goes public, it also needs client ID documents and rate limits.
 - **Dashboard:** React, Vite and TypeScript with TanStack Query and Router, Tailwind and shadcn/ui. API types are generated from the backend.
 
 Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
@@ -422,6 +424,7 @@ Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check 
 - If a tool marks parameters with `x-mcp-header`, they must also be sent as headers. `rmcp` does that only after listing tools on the same connection.
 - Hide tools that can only run as MCP tasks.
 - Safari is reported to drop a `Secure` cookie from plain `http://localhost`.
+- Some apps only sign in if every sign-in address starts like the profile's. So the approval page has one there too, which leads on to the dashboard.
 - Advertise `iss` support, or Codex refuses an approval page on another port.
 - The deploy command must check that the images came from the release workflow on `main`, and fetch them by digest. A tag can be overwritten from another branch.
 - `cargo test` reports success when it finds no tests. `cargo nextest` fails.
