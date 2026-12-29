@@ -30,45 +30,34 @@ class Case(unittest.TestCase):
 
 
 class RealApp(Case):
-    def script(self, text):
-        done = running_app.try_script(CONFIG["browser"], text)
-        return done.returncode, done.stdout
+    def test_the_real_app_starts_cut_off_and_a_browser_next_to_it_reaches_it(self):
+        self.addCleanup(self.assert_nothing_left)
+        self.addCleanup(running_app.stop)
+        word = running_app.start(ROOT, CONFIG)
+        look = f"Promise.all(['{running_app.CHECK_PAGE}', '{running_app.ADDRESS}'].map((url) => fetch(url).then((page) => page.text()))).then(([word, app]) => console.log(word, app.includes('<script')))"
+        self.assertEqual(docker("run", "--rm", "--network", running_app.NETWORK, "--entrypoint", "node", CONFIG["browser"], "-e", look), f"{word} true\n")
+        # The servers that the reviewer is told about: one needs no sign-in, the other does.
+        ask = f"Promise.all({json.dumps(running_app.SERVERS)}.map((url) => fetch(url, {{ method: 'POST' }}))).then((all) => console.log(all.map((one) => one.status === 401)))"
+        self.assertEqual(docker("exec", f"{running_app.PROJECT}-test-server-1", "node", "-e", ask), "[ false, true ]\n")
 
-    def test_the_real_app_starts_cut_off_with_a_password_and_is_gone_afterwards(self):
-        class Stop(Exception):
-            """Something goes wrong while it runs."""
-
-        with self.assertRaises(Stop), running_app.running(ROOT, CONFIG) as word:
-            # The browser is signed in, at an address where it keeps the session's cookie.
-            self.assertEqual(self.script("expect(await page.getByRole('button', { name: 'Sign out' }).isVisible(), 'signed in')")[0], 0)
-            self.assertEqual(self.script("expect(false, 'the problem')"), (3, "expectation was false: the problem\n"))
-            self.assertEqual(self.script("await page.getByText('Not there').click({ timeout: 100 })")[0], 1)
-            code, output = self.script(f"await page.goto('{running_app.CHECK_PAGE}'); expect(await page.innerText('body') === '{word}', 'the word')")
-            self.assertEqual(code, 0, output)
-            # The servers that the reviewer is told about: one needs no sign-in, the other does.
-            ask = f"Promise.all({json.dumps(running_app.SERVERS)}.map((url) => fetch(url, {{ method: 'POST' }}))).then((all) => console.log(all.map((one) => one.status === 401)))"
-            self.assertEqual(docker("exec", f"{running_app.PROJECT}-test-server-1", "node", "-e", ask), "[ false, true ]\n")
-
-            containers = docker("ps", "--quiet", "--filter", f"label=com.docker.compose.project={running_app.PROJECT}").split()
-            self.assertGreaterEqual(len(containers), 6)
-            networks = set()
-            for container in json.loads(docker("inspect", *containers)):
-                self.assertFalse(any(container["NetworkSettings"]["Ports"].values()), container["Name"])
-                networks |= {network["NetworkID"] for network in container["NetworkSettings"]["Networks"].values()}
-            networks = json.loads(docker("network", "inspect", *networks))
-            self.assertEqual({network["Internal"] for network in networks}, {True})
-            # This machine would otherwise be at the first address of each network.
-            with socket.create_server(("0.0.0.0", 0)) as here:
-                port = here.getsockname()[1]
-                socket.create_connection(("127.0.0.1", port), 5).close()
-                for network in networks:
-                    machine = next(ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"]).hosts())
-                    reach = f"require('net').connect({port}, '{machine}').setTimeout(1000, () => process.exit(1)).on('error', () => process.exit(1)).on('connect', () => process.exit(0))"
-                    for name in ("test-server", "the-check"):
-                        reached = subprocess.run(["docker", "exec", f"{running_app.PROJECT}-{name}-1", "node", "-e", reach], capture_output=True)
-                        self.assertEqual((reached.returncode, reached.stderr), (1, b""), machine)
-            raise Stop
-        self.assert_nothing_left()
+        containers = docker("ps", "--quiet", "--filter", f"label=com.docker.compose.project={running_app.PROJECT}").split()
+        self.assertGreaterEqual(len(containers), 6)
+        networks = set()
+        for container in json.loads(docker("inspect", *containers)):
+            self.assertFalse(any(container["NetworkSettings"]["Ports"].values()), container["Name"])
+            networks |= {network["NetworkID"] for network in container["NetworkSettings"]["Networks"].values()}
+        networks = json.loads(docker("network", "inspect", *networks))
+        self.assertEqual({network["Internal"] for network in networks}, {True})
+        # This machine would otherwise be at the first address of each network.
+        with socket.create_server(("0.0.0.0", 0)) as here:
+            port = here.getsockname()[1]
+            socket.create_connection(("127.0.0.1", port), 5).close()
+            for network in networks:
+                machine = next(ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"]).hosts())
+                reach = f"require('net').connect({port}, '{machine}').setTimeout(1000, () => process.exit(1)).on('error', () => process.exit(1)).on('connect', () => process.exit(0))"
+                for name in ("test-server", "the-check"):
+                    reached = subprocess.run(["docker", "exec", f"{running_app.PROJECT}-{name}-1", "node", "-e", reach], capture_output=True)
+                    self.assertEqual((reached.returncode, reached.stderr), (1, b""), machine)
 
 
 class StandIn(Case):
@@ -78,11 +67,12 @@ class StandIn(Case):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, environment):
             Path(folder, "compose.yaml").write_text(text)
             try:
-                with running_app.running(folder, {**CONFIG, "app": ["compose.yaml"]}):
-                    self.fail("it started")
+                running_app.start(folder, {**CONFIG, "app": ["compose.yaml"]})
+                self.fail("it started")
             except running_app.AppFailed as error:
                 return str(error)
             finally:
+                running_app.stop()
                 self.assert_nothing_left()
 
     def service(self, script, more=""):

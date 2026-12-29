@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import github
 import rules
-from decide import BOT, read_records
+from decide import BOT
 
 ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
 
@@ -71,21 +71,17 @@ def between_steps(issues, steps):
     return None
 
 
-def quiet(updated, now, after=ABANDONED_AFTER):
-    return now - datetime.fromisoformat(updated) > after
+def quiet(updated, now):
+    return now - datetime.fromisoformat(updated) > ABANDONED_AFTER
 
 
-def stuck(pull, records, now, after=ABANDONED_AFTER):
-    """What its agent should have done about a pull request nobody touched for that long, or None if it isn't the agent's turn."""
-    if not quiet(pull["updated_at"], now, after):
-        return None
-    # A decision about an older version says nothing about this one.
-    state = next((record["state"] for record in records[-1:] if record["commit"] == pull["head"]["sha"]), None)
+def stuck(pull, statuses):
+    """What its agent should have done about a pull request nobody touched for hours, or None if it isn't the agent's turn."""
+    decision = next((status["description"] for status in statuses if status["context"] == f"ready for {pull['base']['ref']}"), None)
     return {
-        "pass": "it passed but never merged",
-        "ask": None,  # Gus's turn. GitHub told Gus when it asked.
-        "waiting": None,  # GitHub's turn. It's tried again by itself.
-    }.get(state, "it isn't finished")
+        "Passed": "it passed but never merged, so it may have a conflict",
+        "Waits for Gus": None,
+    }.get(decision, "it isn't finished")
 
 
 def read_issues(repository):
@@ -94,15 +90,14 @@ def read_issues(repository):
 
 
 def overview(repository):
-    """The open pull requests with their records, all issues, what comes first and what is ready."""
+    """The open pull requests, all issues, what comes first and what is ready."""
     pulls = [
-        (pull, read_records(github.pages(f"repos/{repository}/issues/{pull['number']}/comments")))
-        for pull in github.pages(f"repos/{repository}/pulls?state=open")
+        pull for pull in github.pages(f"repos/{repository}/pulls?state=open")
         # A stranger's copy must not decide what agents work on.
         if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     found = read_issues(repository)
-    taken = {number for pull, _ in pulls for number in rules.mentions(pull["body"])}
+    taken = {number for pull in pulls for number in rules.mentions(pull["body"])}
 
     def is_blocked(number):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
@@ -112,13 +107,14 @@ def overview(repository):
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
-def failed_on_main(repository, issues):
-    """Links to the failed test runs on main that no issue links to yet.
+def failed_after_merging(repository, issues):
+    """Links to the failed test runs on the default branch that no issue links to yet.
 
     Also those before a newer pass. Random tests try new numbers on every merge, and only there, so the next one can miss
     what this one found.
     """
-    runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed")["workflow_runs"]
+    default = github.get(f"repos/{repository}")["default_branch"]
+    runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch={default}&event=push&status=completed")["workflow_runs"]
     known = "\n".join(issue["body"] or "" for issue in issues if is_ours(issue))
     return [run["html_url"] for run in runs if run["conclusion"] not in ("success", "cancelled") and run["html_url"] not in known]
 
@@ -127,11 +123,12 @@ def main():
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     now = datetime.now(timezone.utc)
     pulls, found, due, ready = overview(repository)
-    for run in failed_on_main(repository, found):
-        print(f"First: the tests failed on main. File an issue that links this run: {run}")
-    for pull, records in pulls:
-        need = stuck(pull, records, now)
-        if need:
+    for run in failed_after_merging(repository, found):
+        print(f"First: the tests failed after a merge. File an issue that links this run: {run}")
+    for pull in pulls:
+        if not quiet(pull["updated_at"], now):
+            continue
+        if need := stuck(pull, github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
             print(f"First: pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours: {need}.")
 
     if due:

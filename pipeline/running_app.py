@@ -6,7 +6,6 @@ import secrets
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -106,49 +105,43 @@ def get_image(name, service):
         raise AppFailed(f"the image of {name} doesn't build:\n{done.stderr[-3000:]}")
 
 
-def try_script(browser, script, *options):
-    """Run a script in a browser that is signed in to the app. browser_check.js says what its exit code means."""
-    return subprocess.run(
-        ["docker", "run", "--interactive", "--rm", "--network", NETWORK, "--env", f"ADDRESS={ADDRESS}", "--env", f"PASSWORD={PASSWORD}", *options,
-         "--volume", f"{HERE}/browser_check.js:/app/check.js:ro", "--entrypoint", "node", browser, "/app/check.js"],
-        input=script, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
-    )
+def compose(*arguments):
+    return docker("compose", "--project-name", PROJECT, *arguments)
 
 
-@contextmanager
-def running(repo, config):
-    """The app at ADDRESS, seen only from NETWORK, with PASSWORD set and nothing in it.
+def start(repo, config):
+    """Start the app at ADDRESS, seen only from NETWORK, with PASSWORD set and nothing in it. `stop` ends it.
 
-    Gives the made-up word that CHECK_PAGE shows, which proves that a browser on that network works.
+    Returns the made-up word that CHECK_PAGE shows, which proves that a browser on that network works.
     """
-    repo, word = Path(repo).resolve(), secrets.token_hex(8)
-    with tempfile.TemporaryDirectory() as folder:
-        # Made up for this run, so there is nothing real to leak.
-        key, file = Path(folder, "key"), Path(folder, "compose.json")
-        key.write_bytes(secrets.token_bytes(32))
-        app = contain(read(repo, config["app"], key), repo, key)
-        with ThreadPoolExecutor() as pool:
-            list(pool.map(get_image, *zip(*app["services"].items())))
-        serve = f"require('http').createServer((_, answer) => answer.end('{word}')).listen({CHECK_PAGE.split(':')[-1].strip('/')})"
-        app["services"]["the-check"] = {"image": config["browser"], "entrypoint": ["node", "-e", serve], "network_mode": "service:dashboard"}
-        file.write_text(json.dumps(app))
+    repo, word, folder = Path(repo).resolve(), secrets.token_hex(8), tempfile.mkdtemp()
+    # Made up for this run, so there is nothing real to leak.
+    key, file = Path(folder, "key"), Path(folder, "compose.json")
+    key.write_bytes(secrets.token_bytes(32))
+    app = contain(read(repo, config["app"], key), repo, key)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(get_image, *zip(*app["services"].items())))
+    serve = f"require('http').createServer((_, answer) => answer.end('{word}')).listen({CHECK_PAGE.split(':')[-1].strip('/')})"
+    app["services"]["the-check"] = {"image": config["browser"], "entrypoint": ["node", "-e", serve], "network_mode": "service:dashboard"}
+    file.write_text(json.dumps(app))
+    started = compose("--file", str(file), "up", "--detach", "--no-build", "--wait", "--wait-timeout", "180")
+    if started.returncode:
+        raise AppFailed(f"{started.stderr[-1000:]}\n{compose('logs', '--no-color', '--tail', '20').stdout[-2000:]}")
+    codes = re.findall(r"The one-time code for the dashboard is (\w+)", compose("logs", "--no-log-prefix", "backend").stdout)
+    if not codes:
+        raise AppFailed("the backend's log has no one-time code for the dashboard")
+    # A reviewer who can't get in would find nothing.
+    opened = subprocess.run(
+        ["docker", "run", "--rm", "--network", NETWORK, "--env", f"ADDRESS={ADDRESS}", "--env", f"PASSWORD={PASSWORD}", "--env", f"CODE={codes[-1]}",
+         "--volume", f"{HERE}/sign_in.js:/app/sign_in.js:ro", "--entrypoint", "node", config["browser"], "/app/sign_in.js"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+    )
+    if opened.returncode == 2:
+        raise AppFailed(opened.stdout[-3000:])
+    if opened.returncode:
+        raise RuntimeError(f"the browser doesn't work: {opened.stdout[-1000:]}")
+    return word
 
-        def compose(*arguments):
-            return docker("compose", "--project-name", PROJECT, "--file", str(file), *arguments)
 
-        try:
-            started = compose("up", "--detach", "--no-build", "--wait", "--wait-timeout", "180")
-            if started.returncode:
-                raise AppFailed(f"{started.stderr[-1000:]}\n{compose('logs', '--no-color', '--tail', '20').stdout[-2000:]}")
-            codes = re.findall(r"The one-time code for the dashboard is (\w+)", compose("logs", "--no-log-prefix", "backend").stdout)
-            if not codes:
-                raise AppFailed("the backend's log has no one-time code for the dashboard")
-            # A reviewer who can't get in would find nothing.
-            opened = try_script(config["browser"], "", "--env", f"CODE={codes[-1]}")
-            if opened.returncode == 2:
-                raise AppFailed(opened.stdout[-3000:])
-            if opened.returncode:
-                raise RuntimeError(f"the browser doesn't work: {opened.stdout[-1000:]}")
-            yield word
-        finally:
-            compose("down", "--volumes", "--remove-orphans", "--timeout", "0")
+def stop():
+    compose("down", "--volumes", "--remove-orphans", "--timeout", "0")

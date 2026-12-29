@@ -93,32 +93,27 @@ class BetweenSteps(unittest.TestCase):
 
 
 class Stuck(unittest.TestCase):
-    def find(self, state, updated="2026-01-01T00:00:00Z", commit="new"):
-        pull = {"number": 4, "updated_at": updated, "head": {"sha": "new"}}
-        return issues.stuck(pull, [{"state": state, "commit": commit}] if state else [], NOW, timedelta(hours=6))
+    def find(self, decision, base="development"):
+        return issues.stuck({"base": {"ref": base}}, [{"context": "ready for development", "description": decision}] if decision else [])
 
-    def test_a_blocked_or_unjudged_change_nobody_touched_for_hours(self):
-        for state in ("blocked", "broken", "conflict", None):
-            self.assertIn("finish", self.find(state), state)
-
-    def test_an_old_pass_does_not_hide_an_abandoned_pull_request(self):
-        self.assertIn("finish", self.find("pass", commit="old"))
+    def test_a_blocked_or_unjudged_change(self):
+        for decision in ("Blocked", "Couldn't be judged", "running", None):
+            self.assertIn("finish", self.find(decision), decision)
 
     def test_a_pass_that_never_merged(self):
-        self.assertIn("never merged", self.find("pass"))
+        self.assertIn("never merged", self.find("Passed"))
+        self.assertIn("finish", self.find("Passed", base="main"), "a pass for another branch counts")
 
-    def test_not_what_moves_by_itself_or_was_just_touched(self):
-        for state in ("waiting", "ask"):  # GitHub's turn, and Gus's.
-            self.assertIsNone(self.find(state), state)
-        for state in ("blocked", "pass"):
-            self.assertIsNone(self.find(state, updated="2026-01-01T23:00:00Z"))
+    def test_gus_is_not_an_agent(self):
+        self.assertIsNone(self.find("Waits for Gus"))
 
 
 class Main(unittest.TestCase):
     def say(self, pulls, found, steps=(), tests=("success",)):
         lists, said = {"pulls": pulls, "issues": found, "milestones": list(steps)}, io.StringIO()
         runs = [{"conclusion": conclusion, "html_url": f"run {number}"} for number, conclusion in enumerate(tests)]
-        answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs}}
+        answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs},
+                   "repos/me/app": {"default_branch": "main"}, "repos/me/app/commits/abc/status": {"statuses": []}}
         with mock.patch.object(issues.github, "get", answers.get), \
                 mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
@@ -132,7 +127,7 @@ class Main(unittest.TestCase):
     def test_a_failure_on_main_comes_first_even_after_a_newer_pass(self):
         # The next merge tries other random numbers, so its pass says nothing about what this one found.
         said = self.say([], [issue(7)], tests=["success", "cancelled", "failure", "timed_out"])
-        self.assertRegex(said, r"^First: .*main.*run 2.*\nFirst: .*main.*run 3.*\nReady:\n#7, Issue 7\n$")
+        self.assertRegex(said, r"^First: .*run 2\nFirst: .*run 3\nReady:\n#7, Issue 7\n$")
 
     def test_a_failure_on_main_is_dealt_with_once_an_issue_links_it(self):
         links = {**closed(6), "body": "Found by [this](run 0)."}
@@ -150,6 +145,12 @@ class Main(unittest.TestCase):
         pull = {"number": 4, "title": "", "body": "Part of #7", "updated_at": datetime.now(timezone.utc).isoformat(),
                 "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
         self.assertEqual(self.say([pull], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
+
+    def test_only_a_pull_request_nobody_touched_for_hours_is_named(self):
+        pull = {"number": 4, "title": "Old", "body": "", "updated_at": "2020-01-01T00:00:00Z", "base": {"ref": "main"},
+                "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
+        self.assertIn("First: pull request #4, Old.", self.say([pull], []))
+        self.assertNotIn("#4", self.say([{**pull, "updated_at": datetime.now(timezone.utc).isoformat()}], []))
 
     def test_a_strangers_issue_never_decides_what_agents_work_on(self):
         stranger = {**waiting(5), "user": {"login": "stranger"}, "author_association": "NONE"}

@@ -46,11 +46,12 @@ AI agents write and review the code here. No person reads it, so the tests and r
 2. **They sit on a "not built yet" list** until the code makes them pass.
 3. **The step is planned and split into issues,** one per result Gus would notice.
 4. **An agent picks which ready issue to start,** and a builder opens small pull requests for it. Another agent builds than the one that wrote the tests.
-5. **GitHub runs all tests, then Claude reviewers try to break the change.** They report and can't change anything. A problem blocks only with proof, such as a test that fails.
-6. **A script counts up the results.** What passes merges by itself. What doesn't goes back to the builder.
+5. **GitHub runs all tests, then Claude reviewers try to break the change.** They report and can't change anything. A second reviewer throws out what is wrong.
+6. **A script counts up the results.** What passes merges into `development` by itself. What doesn't goes back to the builder.
 7. **When the step's issues are closed, the whole app is reviewed.** What it finds is sorted into fix now, fix in a later step, or close, before the next step starts.
+8. **Then `main` moves up to `development`.** So `main` is always the last step that was finished and works.
 
-Gus is asked only about changed examples, a changed design, deleted data, changes to the pipeline or the copied skills, and work that stays stuck. The pull request then says "Waits for Gus", and Gus answers with a button there.
+Gus is asked only about changed examples, a changed design, deleted data and changes to the pipeline or the copied skills. The pull request then says "Waits for Gus", and Gus answers with a button there.
 
 ## Taking part
 
