@@ -3,7 +3,11 @@
 
 mod common;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{RawQuery, State},
+    routing::post,
+};
 use common::{
     old_app::{OldApp, answer},
     *,
@@ -459,7 +463,15 @@ impl ScriptedServer {
         Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await
     }
 
-    async fn answer(State(calls): State<Calls>, Json(message): Json<Value>) -> Json<Value> {
+    /// With `?slow` in its address, it takes its time to say what it can do.
+    async fn answer(
+        State(calls): State<Calls>,
+        RawQuery(query): RawQuery,
+        Json(message): Json<Value>,
+    ) -> Json<Value> {
+        if message["method"] == "server/discover" && query.as_deref() == Some("slow") {
+            sleep(Duration::from_secs(1)).await;
+        }
         let result = match message["method"].as_str().unwrap() {
             "server/discover" => json!({
                 "resultType": "complete",
@@ -531,6 +543,36 @@ async fn a_server_that_isnt_ready_is_called_again() {
     let result = &reply.message["result"];
     assert_eq!(result["requestState"], "state 1", "{reply:?}");
     assert_eq!(sent(&server), [(json!("from before"), json!(null))]);
+}
+
+#[tokio::test]
+async fn a_cancelled_call_isnt_sent_anymore() {
+    // While the server isn't ready.
+    let mut server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let later = json!({ "resultType": "input_required", "requestState": "later" });
+    let mut answers = vec![later; 6];
+    answers.push(json!({ "resultType": "complete" }));
+    let send = Call::new("work", "send", &json!(answers).to_string());
+    let call = app.begin(&send).await;
+    while server.calls.lock().unwrap().is_empty() {
+        sleep(Duration::from_millis(10)).await;
+    }
+    app.cancel(&call).await;
+    // Long enough for all of them.
+    sleep(Duration::from_secs(3)).await;
+    let calls = sent(&server).len();
+    assert!(calls < answers.len(), "it was called {calls} times");
+
+    // While the proxy connects.
+    server.url += "?slow";
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let call = app.begin(&send).await;
+    app.cancel(&call).await;
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(sent(&server), []);
 }
 
 #[tokio::test]
