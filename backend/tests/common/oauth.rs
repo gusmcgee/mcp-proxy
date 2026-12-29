@@ -140,9 +140,22 @@ impl Proxy {
 }
 
 impl Session {
-    /// Answers a request on the approval page, and returns where the browser goes.
+    /// What the approval page shows for this request.
+    pub async fn asked(&self, asking: &Asking) -> Reply {
+        let path = format!("/api/approval?{}", asking.query);
+        self.api("GET", &path, &Value::Null).await
+    }
+
+    /// Approves a request under this name.
+    pub async fn name(&self, asking: &Asking, name: &str) -> Reply {
+        let body = json!({ "query": asking.query, "approve": true, "name": name });
+        self.api("POST", "/api/approval", &body).await
+    }
+
+    /// Answers a request on the approval page, with the name that stands there. Returns where the browser goes.
     pub async fn answer(&self, asking: &Asking, approve: bool) -> Url {
-        let body = json!({ "query": asking.query, "approve": approve });
+        let name = &self.asked(asking).await.message["name"];
+        let body = json!({ "query": asking.query, "approve": approve, "name": name });
         let reply = self.api("POST", "/api/approval", &body).await;
         assert_eq!(reply.status, 200, "{reply:?}");
         reply.message["go"].as_str().unwrap().parse().unwrap()

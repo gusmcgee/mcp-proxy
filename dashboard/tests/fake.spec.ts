@@ -32,7 +32,7 @@ test("the stand-in for the backend behaves as the plan says", async ({ page }) =
   expect(backend.profiles[0]!.apps).toEqual([]);
 
   expect((await ask("GET", "/api/approval?state=x"))[0]).toBe(422);
-  backend.approval = { app: "Codex", profile: "trip", servers: ["maps"], returns_to: "http://localhost:1/" };
+  backend.approval = { says: "Codex", name: "Codex", profile: "trip", logins: [{ name: "maps" }], returns_to: "http://localhost:1/" };
   expect(await ask("GET", "/api/approval?state=x")).toEqual([200, backend.approval]);
   expect(await ask("POST", "/api/approval", { query: "?state=x", approve: true })).toEqual([200, { go: backend.go }]);
   expect(backend.requests.at(-1)).toEqual({ request: "POST /api/approval", query: "", body: { query: "?state=x", approve: true } });
