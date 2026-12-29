@@ -408,7 +408,7 @@ Columns, routes, modules, the encryption library, log format and other timeouts 
 
 ### Known traps
 
-Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check them again when upgrading.
+Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check them again when upgrading.
 
 - `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
 - `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.
