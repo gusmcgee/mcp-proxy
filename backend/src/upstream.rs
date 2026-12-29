@@ -143,6 +143,7 @@ impl From<ClientInitializeError> for Failure {
         match error {
             ClientInitializeError::TransportError { error, .. } => error.into(),
             ClientInitializeError::LegacyFallbackFailed { fallback, .. } => (*fallback).into(),
+            ClientInitializeError::ConnectionClosed(_) => Self::Unreachable,
             _ => Self::Unusable,
         }
     }
@@ -152,6 +153,7 @@ impl From<ServiceError> for Failure {
     fn from(error: ServiceError) -> Self {
         match error {
             ServiceError::TransportSend(error) => error.into(),
+            ServiceError::TransportClosed => Self::Unreachable,
             _ => Self::Unusable,
         }
     }
