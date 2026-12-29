@@ -48,7 +48,7 @@ These are settled. Changing one needs Gus.
 | Login | One account on a server, with a label, a note and its credentials. A server can have several, and a login can be in several profiles |
 | Profile | A URL with a random ID, plus the logins and tools it exposes |
 | Tool switch | One per profile, login and tool: on, off or new |
-| App access | One app's permission to use one profile. Removable on its own |
+| App access | One app's permission to use one profile, under the name you gave it when you approved it. Removable on its own |
 | Activity | One row per call: time, app, profile, login, tool, result and duration |
 
 ```mermaid
@@ -87,7 +87,7 @@ flowchart LR
 
 ### Connecting apps
 
-You add the profile's URL, the app opens your browser, and you approve it on a proxy page. The page names the profile and its accounts, says where the browser returns, and warns that the app chose its own name.
+You add the profile's URL, the app opens your browser, and you approve it on a proxy page. The page names the profile, says where the browser returns, and warns that the app chose its own name.
 
 ```mermaid
 sequenceDiagram
@@ -103,6 +103,8 @@ sequenceDiagram
   A->>P: Use tools, access renews by itself
 ```
 
+- The approval page shows the account and state of every login in the profile, and names each switched-on tool that can change or delete something.
+- You name the app there, such as "Claude Code (laptop)", because two copies of one app introduce themselves the same way. In the dashboard, an app says which other profiles have an app of the same name.
 - Approving an app needs the dashboard login. The dashboard and the approval page share one login check, in one place.
 - An app's token works on one profile only and lasts an hour. It renews itself until the app goes unused for 90 days.
 - Removing an app in the dashboard cuts it off on its next call.
@@ -169,23 +171,58 @@ A failed call says which login it is and what to do, with a link to the page tha
 | Screen | What you do there |
 |---|---|
 | First visit | Set the password, with the one-time code from the backend's log |
-| Home | See what needs you, your profiles, servers and logins. With nothing added yet, it shows the three first steps |
-| Add a server | Paste a URL. The proxy checks it and says which sign-in it needs, or why it can't use it |
-| Add a login | Choose a label, a note and a sign-in type, then sign in |
-| Server | See its logins and their states, test, edit, reconnect or remove them |
+| Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps |
 | New profile | Name it and pick its logins |
-| Profile | Turn tools on and off, with logins side by side. See and remove its apps |
+| Add logins | Pick from the logins you have, to put them in a profile |
+| Logins | See every login with its server, account, state and profiles. Test, edit, reconnect or delete it |
+| New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note, profiles and tools, then sign in |
 | Connect an app | Copy the setup for Claude Code, Codex or another app |
 | Sign in, then approve an app | The page an app opens in your browser |
 | New tools | Review what a server added or changed |
-| Activity | Filter calls by profile, login and problems |
+| Activity | Filter calls by profile, login and problems. It comes later than the other screens, and nothing links to it until it works |
 
-- The look is technical, minimal and compact. It's made for a desktop, and on a phone it only has to work.
-- Dark and light follow the system. There is no switch for it.
-- Nothing is shown unless it helps you notice a problem or do something.
-- The accepted mockup uses JetBrains Mono for names and numbers and Chakra Petch for the rest, near-black `#080b0d` or pale grey `#dfe5e8` behind, teal `#5ff0d0` or `#008066` for what is live, and amber `#ffb03a` or `#805600` for problems. It's a starting point, not something to match exactly.
 - Activity is kept for 30 days. It never stores what was sent or returned.
 - The setup command asks whether a profile should **replace** the general one in that project or be **added** beside it. Replacing is the default, because otherwise the project keeps every account in the general profile.
+
+#### Look
+
+Technical, minimal and compact. It's made for a desktop, and on a phone it only has to work. Dark and light follow the system, with no switch for it.
+
+**What a page shows**
+
+- Nothing is shown unless it helps you notice a problem or do something. No welcome text, no icon that repeats its label, no sign that all is well.
+- One profile at a time. A table that would be mostly blank cells is the wrong table.
+- Things open where they are, not in a second panel next to the list. A login opens to its tools.
+- Logins with a problem come first, then by name, in the same order on every page.
+- A login's account is always visible, most of all when the login has a problem.
+
+**How it lines up**
+
+- No box inside a box. Things are kept apart by space first, then by a line, then by a box.
+- Columns start at the same place in every row, and text in a row sits on one baseline.
+- Two logins on one server share one list of tools, with a column of switches for each.
+- A switch comes before its tool's name, and is closer to it than to any other name.
+- Tools are grouped as Read, Change, and Delete or overwrite, which is all that MCP's labels tell apart. A tool without labels counts as Delete or overwrite, because that is what MCP assumes. Each group starts at the top of a column, with a thin line before it.
+- Tools fill as many columns as fit without cutting off a name. A column that doesn't make the list shorter is left out.
+- In a window too narrow for the table, a login takes two lines: its name and state, then its account and how many tools are on in each group.
+- Turning on a whole group is in the login's menu, so nobody mistakes it for one tool's switch. The tools that delete or overwrite can only be turned on one by one.
+
+**Sizes, colors and fonts**
+
+These are where a page starts, not something to match to the pixel.
+
+| Thing | Value |
+|---|---|
+| Text | Barlow Semi Condensed, 14 px on a 20 px line. Hints 13 px, page titles 18 px |
+| URLs and tool names | JetBrains Mono, 12 px, and nothing else uses it |
+| Rows | 32 px, a tool's row 24 px, the header 44 px |
+| Buttons and inputs | 28 px, inside a row 22 px, larger on a touch screen |
+| Corners | Rounded: 10 px on a panel, 6 px on a button or input |
+| Background | `#080b0d`, light `#e3e9eb` |
+| On, or live | Teal `#5ff0d0`, light `#00745d`. Dimmed when it's on but the login has a problem |
+| A problem | Amber `#ffb03a`, light `#7d5300`, always with a sign and a word |
+
+At most one filled button per problem or form.
 
 ## Running it
 
