@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Find the pull request to judge, apply the rules, and hand both to the next jobs.
 
+Usage: start.py             after the tests
+       start.py take-back   when they start: takes back an earlier pass, because the description may have changed
 Reads REPOSITORY, BRANCH, DEFAULT (the branch that work merges into) and RUN. Everything else comes from GitHub's own records.
 """
 import json
@@ -48,6 +50,12 @@ def last_findings(comments):
     return found[-1][:20000] if found else ""
 
 
+def take_back():
+    repository = os.environ["REPOSITORY"]
+    if pull := find(github.get, repository, os.environ["BRANCH"]):
+        decide.set_status(repository, pull["head"]["sha"], pull["base"]["ref"], "running", os.environ["RUN"])
+
+
 def main():
     repository, branch, default, run = (os.environ[name] for name in ("REPOSITORY", "BRANCH", "DEFAULT", "RUN"))
     pull = find(github.get, repository, branch)
@@ -58,7 +66,7 @@ def main():
         return
 
     number, base = pull["number"], pull["base"]["ref"]
-    # First, so that a pass from before an edited description or target can't merge it.
+    # Again, because tests that someone starts again don't take back a pass when they start.
     decide.set_status(repository, head, base, "running", run)
     for name, value in {"pull": number, "commit": head, "base": base}.items():
         github.output(name, value)
@@ -92,4 +100,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    take_back() if sys.argv[1:] == ["take-back"] else main()

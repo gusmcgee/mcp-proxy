@@ -38,9 +38,9 @@ A reviewer can read the folder with the change and the source of its Rust librar
 
 ## The other workflows
 
-- **Conflicts** (`conflicts.yml`) tells pull requests that have a conflict, because GitHub starts no tests for those. It runs after every merge, and when a pull request changes. Then it also takes back an earlier pass until the new review.
+- **Conflicts** (`conflicts.yml`) runs after every merge and tells pull requests that now have a conflict. GitHub starts no tests for those.
 - **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
-- **Clean the description** (`description.yml`) takes a line out of descriptions that Claude's project threads always add.
+- **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
 
 Nothing runs on a timer to look for stuck work. `issues.py` names pull requests that nobody touched for hours.

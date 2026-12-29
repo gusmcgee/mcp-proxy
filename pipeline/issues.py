@@ -97,7 +97,7 @@ def overview(repository):
         if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     found = read_issues(repository)
-    taken = {number for pull in pulls for number in rules.mentions(pull["body"])}
+    taken = {number for pull in pulls for number in rules.mentions(f"{pull['title']}\n{pull['body']}")}
 
     def is_blocked(number):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")

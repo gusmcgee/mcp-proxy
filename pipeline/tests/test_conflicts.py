@@ -33,19 +33,9 @@ class Conflicts(unittest.TestCase):
         pulls = {4: pull(True), 5: {**pull(False), "number": 5}}
         with mock.patch.object(conflicts.github, "get", lambda path: pulls[int(path.split("/")[-1])]), \
                 mock.patch.object(conflicts.github, "pages", lambda path: list(pulls.values()) if "/pulls" in path else []), \
-                mock.patch.object(conflicts.github, "comment") as comment, mock.patch.dict("os.environ", REPOSITORY="me/app"), \
-                mock.patch.object(conflicts, "set_status") as status:
+                mock.patch.object(conflicts.github, "comment") as comment, mock.patch.dict("os.environ", REPOSITORY="me/app"):
             conflicts.main()
-            self.assertEqual([call.args[1] for call in comment.call_args_list], [5])
-            status.assert_not_called()
-
-    def test_a_changed_pull_request_loses_its_pass_at_once(self):
-        with mock.patch.object(conflicts.github, "get", lambda _: pull(False)), mock.patch.object(conflicts.github, "pages", lambda _: []), \
-                mock.patch.object(conflicts.github, "comment") as comment, mock.patch.object(conflicts, "set_status") as status, \
-                mock.patch.dict("os.environ", REPOSITORY="me/app", PULL="4", RUN="run"):
-            conflicts.main()
-        status.assert_called_once_with("me/app", "abc", "development", "running", "run")
-        comment.assert_called_once()
+        self.assertEqual([call.args[1] for call in comment.call_args_list], [5])
 
 
 if __name__ == "__main__":
