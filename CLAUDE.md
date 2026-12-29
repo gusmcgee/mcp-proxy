@@ -81,14 +81,15 @@ No person reads the code. Scripts and Claude reviewers on GitHub judge each pull
 - New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read example names from. They get the label `triage` and wait until they get a milestone (a build step) and lose the label. One for a step whose issues aren't filed yet gets the milestone but keeps the label. "Blocked by" links say what comes first.
 - Between two steps, `issues.py` asks for the workflow "Review the whole step", and then to sort what waits in `triage`. The workflow closes the step's milestone, so don't close it yourself.
 
-## Superpowers
+## Skills
 
-The skills in `.claude/skills/` are an unmodified copy of [Superpowers](https://github.com/obra/superpowers).
+The skills in `.claude/skills/` are an unmodified copy of [Superpowers](https://github.com/obra/superpowers), except `frontend-design`.
 
 - Skill names have no `superpowers:` prefix here. Where a skill says `superpowers:brainstorming`, invoke `brainstorming`.
 - `.github/workflows/update-superpowers.yml` opens a pull request for each new release. Don't edit the copied skills: updates overwrite them.
+- `frontend-design` is an unmodified copy from [Anthropic](https://github.com/anthropics/skills/tree/719bc4d/skills/frontend-design). Use it when you draw or change a page. Where it disagrees with "Look" in `docs/design.md`, the design wins.
 - TanStack Router brings its own guides, which match the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core,router-plugin}/skills/`. Read them before you write a route.
 
-The plugin loads the following at session start through a hook. Hooks don't run in cloud project threads, so it is imported instead:
+The Superpowers plugin loads the following at session start through a hook. Hooks don't run in cloud project threads, so it is imported instead:
 
 @.claude/skills/using-superpowers/SKILL.md
