@@ -32,7 +32,7 @@ These are settled. Changing one needs Gus.
 | It works with any MCP server that has a URL. No code, screen or build step is for a particular service. | MCP is a protocol. Something unusual, such as an extra sign-in parameter, is an optional setting any login can use. |
 | Servers by URL only | Running commands for users is the hardest part to make safe with several users later. |
 | One user now, several later, public after that, maybe | The rules that keep this possible are under Direction in `CLAUDE.md`. |
-| It runs all day on a small ARM64 computer, such as a Raspberry Pi | So idle use stays low, and no JavaScript runs on that machine. |
+| It runs on your own computer first, and later all day on a small ARM64 computer, such as a Raspberry Pi | It's useful sooner, and problems show before anything has to be deployed. Idle use stays low, and no JavaScript runs in the backend. |
 | A container per part, under Docker Compose | Clear separation, and closest to a version for several users. One container with SQLite would have been less to run. |
 | Rust backend, React dashboard, plain Postgres | Low idle use, and a database that can grow with more users. |
 | Apps sign in through the browser, like with any remote MCP server | One sign-in gives an app a whole profile, and it still works when the app goes public. |
@@ -104,13 +104,15 @@ sequenceDiagram
 ```
 
 - The approval page shows the account and state of every login in the profile, and names each switched-on tool that can change or delete something.
-- You name the app there, such as "Claude Code (laptop)", because two copies of one app introduce themselves the same way. In the dashboard, an app says which other profiles have an app of the same name.
+- You name the app there, such as "Claude Code (laptop)", because two copies of one app introduce themselves the same way. The field starts with what the app calls itself, with a number if the profile has that name already. Two apps of one profile can't share a name. In the dashboard, an app says which other profiles have an app of the same name.
+- The approve button works only once the page has been in front for a moment, so another page can't trick you into clicking it.
+- Any app on your computer can ask this way, not only known ones. The browser only ever returns to an address on that computer.
 - Approving an app needs the dashboard login. The dashboard and the approval page share one login check, in one place.
 - An app's token works on one profile only and lasts an hour. It renews itself until the app goes unused for 90 days.
 - Removing an app in the dashboard cuts it off on its next call.
 - An app never sees a server's credentials, and a server never sees an app's token.
 - An app that can't open a browser gets its own named key for one profile, shown once.
-- If an app loses the reply to a refresh and tries again, that counts as theft and ends its access. You approve it again.
+- If an app loses the reply to a refresh and asks again, it gets the same reply, until a minute after it first used what was in it. An older refresh token, or a one-time code used twice, counts as stolen and ends the access, and you approve the app again.
 
 ### Tools
 
@@ -226,7 +228,24 @@ At most one filled button per problem or form.
 
 ## Running it
 
-Three containers under Compose, on a machine that only your own devices can reach:
+Three containers under Compose. They run on your own computer first, and from step 4 on on a machine that is always on.
+
+### On your own computer
+
+`python3 app.py start` builds and starts everything, prints the dashboard's address and, on the first day, the one-time code. `check` says which part isn't running and how to fix it, and `stop` stops it.
+
+| Address | What it serves |
+|---|---|
+| `http://localhost:8800` | Dashboard and app approval page |
+| `http://localhost:8801` | Profile URLs, and the parts of sign-in that apps call |
+
+- Only this computer can reach the two addresses.
+- The key and the settings are in `~/.mcp-proxy`, and the database in a Docker volume. Nothing in `app.py` deletes either. If the key is missing but the database isn't, it refuses to start, because a new key can't open the saved logins.
+- To update, get the newer version and run `start` again. It says so if the new version doesn't come up.
+
+### On an always-on machine
+
+Only your own devices can reach it:
 
 ```mermaid
 flowchart LR
@@ -267,7 +286,8 @@ flowchart LR
 - Unknown web origins and host names are rejected.
 - Keys in URLs are kept out of logs and errors.
 - The app has no demo mode and no built-in password.
-- **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
+- The dashboard's session is a secret that its own page keeps and sends, not a cookie. A browser sends a cookie to every port of `localhost`, so any other program there could collect it.
+- **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. On your own computer, so can any program that runs as you. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
 
 ## Testing
 
@@ -312,15 +332,15 @@ Also needed before v1 is done: a restore into an empty copy, an update and rollb
 
 ## Build order
 
-Each step ends with something Gus can try. The app isn't on the real machine until step 3.
+Each step ends with something Gus can try. The app runs on your own computer until step 4.
 
 | Step | What gets built | Uses it proves |
 |---|---|---|
 | 1. First real call | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. No dashboard, no sign-in pages. Tests put the logins in the database. One command starts everything with a test server and made-up logins, and one says which part isn't running and how to fix it. Neither is part of the app | The core of 3 and 15 |
 | 2. Thin version | App sign-in through the browser and one plain dashboard page: set the password, add a server by URL, put it in a profile, see and remove apps. Claude Code and Codex both sign in, call a tool and answer an approval prompt from a server on the new version | 5, and 7 for that version |
-| 3. On the real machine | The thin version deployed, with a practiced update and rollback, the check after each deploy, and the alert. There are no tool switches yet, so it only gets servers that need no sign-in | 1 and 5 |
-| 4. Logins and profiles | Fixed keys, then automatic sign-in, then your own client ID, with several logins per server, and the tool switches. The whole app gets a security review before real logins go in | 2, 3, 4, 6, 10, 12, 13 and 15 |
-| 5. Tools and failures | Tool changes, old MCP versions, servers on your own computer, and error states | 7 on every version, 8, 9, 11 and 14 |
+| 3. Real logins on your own computer | One command that starts the app and keeps its data. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15 |
+| 4. On the real machine | The app deployed, with a practiced update and rollback, the check after each deploy, the alert and the status page | 5 and 12 there |
+| 5. Tools and failures | Flagged tool changes, prompts of servers on old MCP versions, servers on your other computers, and cut-off or cancelled calls | 7 on every version, 8, 9 and 14 |
 | 6. Full dashboard | Every screen above | 1 to 4 and 6, start to finish |
 | 7. Backup and a real week | Encrypted backup, a tested restore, then a week of normal use | All 15 |
 
@@ -346,7 +366,7 @@ Gus approves each step's examples before it's built. Each one becomes a test wit
 
 ### Step 2
 
-All of them use made-up test servers. Servers that need a sign-in come in step 4 and ones on your own computer in step 5, so the fourth example is only for now.
+All of them use made-up test servers. Servers that need a sign-in and ones on your own computer come in step 3, so the fourth example is only for now.
 
 **The dashboard**
 
@@ -373,17 +393,22 @@ All of them use made-up test servers. Servers that need a sign-in come in step 4
 | `a_prompt_waits_for_my_answer` | Only the app that made the call asks me. It says which login, and it runs only after I approve. |
 | `a_declined_prompt_does_nothing` | If I decline or never answer, nothing happens on the server. |
 
+### Step 3
+
+It's built in parts, and Gus approves each part's examples before that part is built. The first part brings the start command and makes the examples of step 2 pass that wait for app sign-in.
+
 ## Stack
 
-- **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum, sqlx and [oauth-provider](https://crates.io/crates/oauth-provider) for app sign-in. `rmcp` and `oauth-provider` are pinned exactly.
-- `oauth-provider` is new, so it sits behind a small interface of ours. A separate sign-in server would add a container and its own accounts, and writing it by hand is easy to get wrong.
+- **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
+- **App sign-in is our own code,** only the part of OAuth that MCP apps need. The one library for it is new and hardly used, and a separate sign-in server would add a container and its own accounts. It's easy to get wrong, so it's tested against wrong use of every kind and attacked in the security review.
+- Apps register themselves there. MCP calls that way outdated but keeps it for now. Before the proxy goes public, it also needs client ID documents and rate limits.
 - **Dashboard:** React, Vite and TypeScript with TanStack Query and Router, Tailwind and shadcn/ui. API types are generated from the backend.
 
 Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
 
 ### Known traps
 
-Found by testing or by reading source in December 2026, with rmcp 3.17.0 and oauth-provider 0.1.4. Check them again when upgrading.
+Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check them again when upgrading.
 
 - `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
 - `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.
@@ -393,7 +418,8 @@ Found by testing or by reading source in December 2026, with rmcp 3.17.0 and oau
 - A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back.
 - If a tool marks parameters with `x-mcp-header`, they must also be sent as headers. `rmcp` does that only after listing tools on the same connection.
 - Hide tools that can only run as MCP tasks.
-- `oauth-provider` fixes its list of profiles at start. Rebuild it when a profile is added or removed. Rate limits and form protection are ours to add.
+- Safari is reported to drop a `Secure` cookie from plain `http://localhost`.
+- Some apps only sign in if every sign-in address starts like the profile's. So the approval page has one there too, which leads on to the dashboard.
 - Advertise `iss` support, or Codex refuses an approval page on another port.
 - The deploy command must check that the images came from the release workflow on `main`, and fetch them by digest. A tag can be overwritten from another branch.
 - `cargo test` reports success when it finds no tests. `cargo nextest` fails.
