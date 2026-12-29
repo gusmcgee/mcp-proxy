@@ -18,7 +18,7 @@ test("the first visit sets the password", async ({ page }) => {
   await field(page, "One-time code").fill(" abc123 ");
   await field(page, "New password").fill("made up password");
   await expect(button(page, "Sign out")).toHaveCount(0);
-  await expect(page.locator("main")).toContainText("docker compose logs backend");
+  await expect(page.locator("main")).toContainText("in the terminal where you started the app");
 
   // The code works once, so a double click has to send it once.
   await button(page, "Set password").dblclick();
@@ -30,7 +30,7 @@ test("the first visit sets the password", async ({ page }) => {
 });
 
 for (const { request, state, status, sentence, fields, name } of [
-  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Look for the newest one in the log.", fields: ["One-time code", "New password"], name: "Set password" },
+  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Use the newest one.", fields: ["One-time code", "New password"], name: "Set password" },
   { request: "POST /api/password", state: "first_visit", status: 422, sentence: "Use at least 8 characters.", fields: ["One-time code", "New password"], name: "Set password" },
   { request: "POST /api/session", state: "signed_out", status: 403, sentence: "That's not the password.", fields: ["Password"], name: "Sign in" },
   { request: "POST /api/session", state: "signed_out", status: 429, sentence: "Too many tries. Wait a minute.", fields: ["Password"], name: "Sign in" },

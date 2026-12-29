@@ -109,7 +109,7 @@ enum Stage {
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewPassword {
-    /// The one from the log.
+    /// The one-time code.
     #[schema(value_type = String)]
     code: SecretString,
     #[schema(value_type = String)]
@@ -188,8 +188,7 @@ async fn set_password(
     Body(NewPassword { code, password }): Body<NewPassword>,
 ) -> Result<Json<Session>, Problem> {
     let wrong_code = || {
-        let sentence =
-            "That code is wrong or was already used. Look for the newest one in the log.";
+        let sentence = "That code is wrong or was already used. Use the newest one, or start the app again to get another.";
         Problem(StatusCode::FORBIDDEN, sentence.to_owned())
     };
     if password.expose_secret().chars().count() < 8 {

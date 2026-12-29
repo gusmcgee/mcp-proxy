@@ -31,7 +31,7 @@ export type ConnectedApp = {
 };
 
 export type NewPassword = {
-  /** The one from the log. */
+  /** The one-time code. */
   code: string;
   password: string;
 };
