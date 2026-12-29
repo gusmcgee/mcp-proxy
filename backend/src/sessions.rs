@@ -14,8 +14,7 @@ use axum::{
 use rmcp::{
     ServerHandler,
     transport::streamable_http_server::{
-        StreamableHttpServerConfig, StreamableHttpService,
-        session::{SessionManager, local::LocalSessionManager},
+        StreamableHttpServerConfig, StreamableHttpService, session::SessionManager,
     },
 };
 use std::{
@@ -23,6 +22,9 @@ use std::{
     sync::{Arc, Weak},
 };
 use tokio::sync::Mutex;
+
+mod questions;
+use questions::Sessions;
 
 const SESSION: &str = "mcp-session-id";
 
@@ -47,7 +49,7 @@ where
     Handler: ServerHandler,
     S: Clone + Send + Sync + 'static,
 {
-    let sessions = Arc::new(LocalSessionManager::default());
+    let sessions = Arc::new(Sessions::default());
     let turns = Arc::new(Turns {
         sessions: sessions.clone(),
         taken: Mutex::default(),
@@ -60,7 +62,7 @@ where
 
 /// Lets only one request at a time bring a session back into memory.
 struct Turns {
-    sessions: Arc<LocalSessionManager>,
+    sessions: Arc<Sessions>,
     /// By session, for as long as a request has its turn or waits for it.
     taken: Mutex<HashMap<String, Weak<Mutex<()>>>>,
 }

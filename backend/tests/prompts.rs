@@ -302,6 +302,38 @@ async fn a_session_survives_a_restart() {
     assert_eq!(server.deleted().await.len(), 100);
 }
 
+/// An app can still show a question from before a restart, and the session is the same.
+#[tokio::test]
+async fn a_yes_from_before_a_restart_answers_nothing_else() {
+    let server = TestServer::asking(&["work"]).await;
+    let mut proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut old = Vec::new();
+    for number in 0..3 {
+        let mut call = app
+            .begin(&Call::new("work", "delete", &format!("old {number}")))
+            .await;
+        old.push(call.question().await);
+    }
+    proxy.restart().await;
+
+    let mut call = app.begin(&Call::new("work", "delete", "new")).await;
+    let question = call.question().await;
+    for old in &old {
+        app.answer(old, "accept").await;
+    }
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(server.deleted().await, [""; 0]);
+
+    // The new one still waits for its own answer. Some apps send the number back as text.
+    let number = question["id"].as_u64().unwrap();
+    assert!(number < 1 << 53, "JavaScript rounds {number}");
+    let as_text = json!({ "id": number.to_string() });
+    app.answer(&as_text, "accept").await;
+    assert!(deleted(&call.next().await.unwrap()));
+    assert_eq!(server.deleted().await, ["new"]);
+}
+
 #[tokio::test]
 async fn a_session_that_nobody_uses_ends_after_a_week() {
     let server = TestServer::start(&["work"]).await;
