@@ -4,28 +4,24 @@ const { chromium } = require("/app/node_modules/playwright");
 
 const { ADDRESS, PASSWORD, CODE } = process.env;
 
-async function signIn(page) {
+async function enter(page, fields, button) {
   const fill = (name, text) => page.getByLabel(name, { exact: true }).fill(text);
   const press = (name) => page.getByRole("button", { name, exact: true }).click();
-  const signedIn = () => page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
+  page.setDefaultTimeout(5000);
   await page.goto(ADDRESS);
-  await fill("One-time code", CODE);
-  await fill("New password", PASSWORD);
-  await press("Set password");
-  await signedIn();
-  await page.context().clearCookies();
-  await page.goto(ADDRESS);
-  await fill("Password", PASSWORD);
-  await press("Sign in");
-  await signedIn();
+  for (const [name, text] of Object.entries(fields)) await fill(name, text);
+  await press(button);
+  await page.getByRole("button", { name: "Sign out", exact: true }).waitFor();
 }
 
 (async () => {
   const browser = await chromium.launch({ channel: "chromium", args: ["--no-sandbox"] });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
+  // Each has a page of its own that remembers nothing of the other, however the app keeps someone signed in.
+  let page = await browser.newPage();
   try {
-    await signIn(page);
+    await enter(page, { "One-time code": CODE, "New password": PASSWORD }, "Set password");
+    page = await browser.newPage();
+    await enter(page, { Password: PASSWORD }, "Sign in");
   } catch (error) {
     const text = await page.innerText("body").catch(() => "");
     console.log(`The browser can't sign in: ${error}\n\nThe page says:\n${text}`);
