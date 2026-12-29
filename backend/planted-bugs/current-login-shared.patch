@@ -1,9 +1,9 @@
 Must fail: many_calls_at_once
-diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index 6a42e08..ea6f579 100644
---- a/backend/src/upstream.rs
-+++ b/backend/src/upstream.rs
-@@ -227,13 +227,17 @@ async fn open(
+diff --git a/backend/src/upstream/mod.rs b/backend/src/upstream/mod.rs
+index 533114c..5aba68f 100644
+--- a/backend/src/upstream/mod.rs
++++ b/backend/src/upstream/mod.rs
+@@ -95,13 +95,17 @@ async fn open(
      url: &str,
      key: Option<&SecretString>,
  ) -> Result<Connection, Failure> {
