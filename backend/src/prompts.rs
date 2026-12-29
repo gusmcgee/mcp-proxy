@@ -134,7 +134,7 @@ async fn send(
     }
 }
 
-/// The questions, after putting the login's label in front of each.
+/// The questions, after putting the login's label in front of each that has none yet.
 fn forms(
     wanted: &mut InputRequiredResult,
     login: &Login,
@@ -144,7 +144,10 @@ fn forms(
         .map(|(name, question)| match question {
             InputRequest::Elicitation(question) => match &mut question.params {
                 ElicitRequestParams::FormElicitationParams { message, .. } => {
-                    *message = format!("[{}] {message}", login.label);
+                    // Behind another proxy like this one, a question comes with the label of the login there.
+                    if !message.starts_with('[') {
+                        *message = format!("[{}] {message}", login.label);
+                    }
                     Ok((name.clone(), question.params.clone()))
                 }
                 _ => Err(not_a_form(login)),
