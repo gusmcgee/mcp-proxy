@@ -64,8 +64,9 @@ pub async fn of_profile(app: &App, profile: &str) -> anyhow::Result<Vec<Connecte
 
 /// End an app's access. It's no problem if that's already gone.
 #[utoipa::path(delete, path = "/api/apps/{id}", params(("id" = String, Path)), responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
-async fn remove_app(Path(_): Path<String>) -> Result<StatusCode, Problem> {
-    Err(Problem::not_built())
+async fn remove_app(State(app): Shared, Path(id): Path<String>) -> Result<StatusCode, Problem> {
+    app.access.remove(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// What the app asks for that opened the page. The request has the page's whole query, unchanged.

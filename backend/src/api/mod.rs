@@ -42,15 +42,6 @@ pub struct Refusal {
     error: String,
 }
 
-impl Problem {
-    fn not_built() -> Self {
-        Self(
-            StatusCode::NOT_IMPLEMENTED,
-            "This isn't built yet.".to_owned(),
-        )
-    }
-}
-
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         (self.0, Json(Refusal { error: self.1 })).into_response()

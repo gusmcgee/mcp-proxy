@@ -1,20 +1,22 @@
 //! How apps sign in through the browser, and what they get. It's the part of OAuth 2.1 that apps for MCP need.
 //!
 //! An app registers its name and gets an ID that holds it, so nothing is stored for whoever comes along. Then it opens
-//! the approval page with its request. The answer takes the browser back to the app with a code.
+//! the approval page with its request. The answer takes the browser back to the app with a code, which the app swaps for
+//! a token that opens one profile for an hour.
 
 use crate::{
     api::{
         App, Problem,
         apps::{Approval, ConnectedApp},
     },
+    http::unavailable,
     settings::Addresses,
-    store::{Profile, Store},
+    store::{Profile, Store, access::TOKEN_LASTS, hash},
 };
 use anyhow::Context;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, RawQuery, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, RawForm, RawQuery, State, rejection::JsonRejection},
     http::{StatusCode, header::CACHE_CONTROL},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -64,8 +66,33 @@ pub(crate) struct Request {
     state: Option<String>,
 }
 
+/// What an app gets for a code or a renewal.
+pub(crate) struct Tokens {
+    pub access: String,
+    /// Starts with what all renewal tokens of this access have in common.
+    pub renewal: String,
+}
+
 /// Why an app gets no token, as OAuth calls it.
 type Refused = &'static str;
+
+impl Tokens {
+    /// The first ones of an access.
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self {
+            access: BASE64.encode(random()?),
+            renewal: BASE64.encode(random()?) + &BASE64.encode(random()?),
+        })
+    }
+
+    pub fn family(&self) -> &str {
+        Self::family_of(&self.renewal).unwrap_or_default()
+    }
+
+    pub fn family_of(renewal: &str) -> Option<&str> {
+        renewal.get(..43)
+    }
+}
 
 impl Access {
     pub fn new(store: &Store, addresses: &Addresses) -> anyhow::Result<Self> {
@@ -160,9 +187,81 @@ impl Access {
         rest.strip_prefix("/p/")?.strip_suffix("/mcp")
     }
 
+    /// What an app gets for this form.
+    async fn token(&self, form: &[u8]) -> anyhow::Result<Result<Value, Refused>> {
+        let Some(fields) = fields(form) else {
+            return Ok(Err("invalid_request"));
+        };
+        let field = |name: &str| fields.get(name).map(String::as_str);
+        // An app takes `invalid_grant` as "sign in again", so a missing field is something else.
+        let (Some(kind), Some(app)) = (field("grant_type"), field("client_id")) else {
+            return Ok(Err("invalid_request"));
+        };
+        let profile = match field("resource") {
+            Some(url) => match self.profile_id(url) {
+                Some(id) => Some(id),
+                None => return Ok(Err("invalid_target")),
+            },
+            None => None,
+        };
+        let tokens = match kind {
+            "authorization_code" => {
+                let (Some(code), Some(verifier)) = (field("code"), field("code_verifier")) else {
+                    return Ok(Err("invalid_request"));
+                };
+                // Checked here and not before the approval, because only its hash was known there.
+                if !is_verifier(verifier) {
+                    return Ok(Err("invalid_grant"));
+                }
+                let tokens = Tokens::new()?;
+                let challenge = BASE64.encode(hash(verifier));
+                let swapped = self.store.swap(
+                    code,
+                    app,
+                    field("redirect_uri"),
+                    &challenge,
+                    profile,
+                    &tokens,
+                );
+                swapped.await?.then_some(tokens)
+            }
+            _ => return Ok(Err("unsupported_grant_type")),
+        };
+        let answer = tokens.map(|tokens| {
+            json!({
+                "access_token": tokens.access,
+                "refresh_token": tokens.renewal,
+                "token_type": "Bearer",
+                "expires_in": TOKEN_LASTS.whole_seconds(),
+            })
+        });
+        Ok(answer.ok_or("invalid_grant"))
+    }
+
+    /// The ID of the access that this token belongs to, if it opens this profile now.
+    pub async fn verify(&self, profile: &str, token: &str) -> anyhow::Result<Option<String>> {
+        self.store.verify(profile, token).await
+    }
+
+    /// Tells an app that isn't let in where it can sign in.
+    pub fn challenge(&self, profile: &str) -> String {
+        // Whoever asks chose the ID, and it must not end the header or the quotes.
+        let id: String = form_urlencoded::byte_serialize(profile.as_bytes()).collect();
+        let public = &self.addresses.public;
+        format!("Bearer resource_metadata=\"{public}{ABOUT_PROFILE}/{id}/mcp\"")
+    }
+
     /// The apps that may use this profile.
     pub async fn apps(&self, profile: &str) -> anyhow::Result<Vec<ConnectedApp>> {
         self.store.connected(profile).await
+    }
+
+    /// Ends an access, also one whose app hasn't come for it yet.
+    pub async fn remove(&self, id: &str) -> anyhow::Result<()> {
+        match id.parse() {
+            Ok(id) => self.store.remove_access(id).await,
+            Err(_) => Ok(()),
+        }
     }
 }
 
@@ -254,6 +353,12 @@ fn on_this_computer(address: &str) -> Option<Url> {
     (here && plain && url.scheme() == "http").then_some(url)
 }
 
+/// Whether this is a secret as OAuth wants it for a request. An app that's broken might send a short one.
+fn is_verifier(text: &str) -> bool {
+    let allowed = |it: u8| it.is_ascii_alphanumeric() || b"-._~".contains(&it);
+    (43..=128).contains(&text.len()) && text.bytes().all(allowed)
+}
+
 /// Whether this looks like a SHA-256 in base64url.
 fn is_hash(text: &str) -> bool {
     let allowed = |it: u8| it.is_ascii_alphanumeric() || matches!(it, b'-' | b'_');
@@ -279,6 +384,7 @@ pub fn routes() -> Router<Arc<App>> {
             get(about_sign_in),
         )
         .route("/oauth/authorize", get(approval_page))
+        .route("/oauth/token", post(token))
         .route(
             "/oauth/register",
             post(register).layer(DefaultBodyLimit::max(LARGEST_REGISTRATION)),
@@ -299,6 +405,7 @@ async fn about_sign_in(State(app): State<Arc<App>>) -> Json<Value> {
     Json(json!({
         "issuer": public,
         "authorization_endpoint": format!("{public}/oauth/authorize"),
+        "token_endpoint": format!("{public}/oauth/token"),
         "registration_endpoint": format!("{public}/oauth/register"),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -337,6 +444,16 @@ async fn register(details: Result<Json<Value>, JsonRejection>) -> Response {
             (StatusCode::CREATED, answer)
         }
         Err(error) => (StatusCode::BAD_REQUEST, json!({ "error": error })),
+    };
+    (status, [(CACHE_CONTROL, "no-store")], Json(answer)).into_response()
+}
+
+async fn token(State(app): State<Arc<App>>, RawForm(form): RawForm) -> Response {
+    let (status, answer) = match app.access.token(&form).await {
+        Ok(Ok(tokens)) => (StatusCode::OK, tokens),
+        Ok(Err(error)) => (StatusCode::BAD_REQUEST, json!({ "error": error })),
+        // An app would take a refusal as "sign in again".
+        Err(error) => return unavailable(&error),
     };
     (status, [(CACHE_CONTROL, "no-store")], Json(answer)).into_response()
 }
