@@ -2,9 +2,14 @@
 
 mod common;
 
+use axum::{
+    Router,
+    http::{HeaderMap, header::HOST},
+};
 use common::*;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command, thread};
+use tokio::{net::TcpListener, sync::mpsc};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -171,28 +176,25 @@ async fn a_session_ends() {
     let mut proxy = start().await;
     let me = proxy.signed_in().await;
     let other = proxy.sign_in(PASSWORD).await.unwrap();
-    assert_ne!(me.cookie, other.cookie);
+    assert_ne!(me.secret, other.secret);
     assert!(me.works().await && other.works().await);
 
-    let (done, cookie) = other.sign_out().await;
+    let done = other.sign_out().await;
     assert_eq!(done.status, 204, "{done:?}");
-    // The browser forgets it too.
-    let gone = "__Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax";
-    assert_eq!(cookie.unwrap(), gone);
     assert!(!other.works().await);
-    assert_eq!(other.sign_out().await.0.status, 401);
+    assert_eq!(other.sign_out().await.status, 401);
 
     let mut random = random();
-    for at in 0..me.cookie.len() {
+    for at in 0..me.secret.len() {
         let mut changed = me.clone();
-        let old = changed.cookie[at..=at].to_owned();
+        let old = changed.secret[at..=at].to_owned();
         let new = loop {
             let letter = random.alphanumeric().to_string();
             if letter != old {
                 break letter;
             }
         };
-        changed.cookie.replace_range(at..=at, &new);
+        changed.secret.replace_range(at..=at, &new);
         assert!(!changed.works().await, "{old} became {new} at {at}");
     }
     assert!(me.works().await);
@@ -224,7 +226,7 @@ async fn every_other_request_needs_it() {
     let proxy = start().await;
     let me = proxy.signed_in().await;
     let mut wrong = proxy.sign_in(PASSWORD).await.unwrap();
-    wrong.cookie.clear();
+    wrong.secret.clear();
     let printed = Command::new(env!("CARGO_BIN_EXE_openapi"))
         .output()
         .unwrap();
@@ -245,7 +247,9 @@ async fn every_other_request_needs_it() {
                 "{request}: {refused:?}"
             );
             let refused = wrong.api(&method, path, &Value::Null).await;
-            assert_eq!(refused.status, 401, "{request} with an empty cookie");
+            assert_eq!(refused.status, 401, "{request} with an empty secret");
+            let refused = me.api_with_cookie(&method, path, &Value::Null).await;
+            assert_eq!(refused.status, 401, "{request} with a cookie");
             // Signing out is the one that would end this.
             if request != "DELETE /api/session" {
                 let reply = me.api(&method, path, &Value::Null).await;
@@ -255,6 +259,40 @@ async fn every_other_request_needs_it() {
     }
     let expected = ["GET /api/state", "POST /api/password", "POST /api/session"];
     assert_eq!(open, expected.map(String::from).into());
+    let state = me.api_with_cookie("GET", "/api/state", &Value::Null).await;
+    assert_eq!(state.message["state"], "signed_out");
+    assert!(me.works().await);
+}
+
+/// Browsers send some things to every port of `localhost`, such as cookies. A program there can use what it gets.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_program_on_localhost_gets_nothing_that_opens_it() {
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let program = Router::new().fallback(async move |sent: HeaderMap| {
+        tell.send(sent).unwrap();
+        "Another program"
+    });
+    tokio::spawn(axum::serve(listener, program).into_future());
+    me.go(&format!("http://localhost:{port}/"));
+    me.see("Another program");
+    let mut sent = told.recv().await.unwrap();
+    sent.remove(HOST);
+
+    let ask = async |path: &str| {
+        let url = format!("{}/api/{path}", proxy.dashboard());
+        let request = reqwest::Client::new().get(url).headers(sent.clone());
+        request.send().await.unwrap()
+    };
+    assert_eq!(ask("profiles").await.status(), 401, "{sent:?}");
+    let state: Value = ask("state").await.json().await.unwrap();
+    assert_eq!(state["state"], "signed_out");
+    me.go("/");
+    me.see("Add server");
 }
 
 #[tokio::test]
@@ -345,7 +383,7 @@ async fn nothing_readable_is_stored() {
     let stored = proxy.stored();
     assert!(stored.contains("$argon2id$"), "{stored}");
     let logs = proxy.logs();
-    for secret in ["made-up-password-", &me.cookie, &other.cookie] {
+    for secret in ["made-up-password-", &me.secret, &other.secret] {
         for (place, text) in [("database", &stored), ("log", &logs)] {
             assert!(!text.contains(secret), "{secret} is in the {place}");
             assert!(!text.contains(&hex(secret)), "{secret} is in the {place}");

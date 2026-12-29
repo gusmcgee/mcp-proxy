@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, type Route, test } from "@playwright/test";
-import { fake } from "./fake";
+import { fake, SECRET } from "./fake";
 
 // What an app opens, cut short.
 const APPROVE = "/approve?x=1";
@@ -127,13 +127,42 @@ test("signing out leaves nothing of the page behind", async ({ page }) => {
   await expect(field(page, "Password")).toBeVisible();
   await expect(page.getByText("There's no page here")).toHaveCount(0);
   expect(backend.state).toBe("signed_out");
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
+
+for (const { state, fields, name } of [
+  { state: "first_visit", fields: ["One-time code", "New password"], name: "Set password" },
+  { state: "signed_out", fields: ["Password"], name: "Sign in" },
+] as const) {
+  test(`after "${name}" you stay signed in, and only one header says so`, async ({ page, context, baseURL }) => {
+    await fake(page, { state });
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      const { authorization: _, ...others } = request.headers();
+      sent.push(JSON.stringify([request.url(), others, request.postData()]));
+    });
+    await page.goto("/");
+    for (const label of fields) await field(page, label).fill("made up password");
+    await button(page, name).click();
+    await expect(button(page, "Sign out")).toBeVisible();
+    await page.reload();
+    await expect(button(page, "Sign out")).toBeVisible();
+
+    // This also holds in a new tab.
+    const { cookies, origins } = await context.storageState();
+    expect(cookies).toEqual([]);
+    expect(origins).toEqual([{ origin: baseURL, localStorage: [{ name: "session", value: SECRET }] }]);
+    expect(page.url() + sent.join()).not.toContain(SECRET);
+    expect(await page.content()).not.toContain(SECRET);
+  });
+}
 
 test("a sign-out that fails says so", async ({ page }) => {
   await fake(page, { refuse: { "DELETE /api/session": [500, "Something went wrong."] } });
   await page.goto("/");
   await button(page, "Sign out").click();
   await expect(page.getByRole("alert")).toHaveText("Something went wrong.");
+  await page.reload();
   await expect(button(page, "Sign out")).toBeVisible();
 });
 

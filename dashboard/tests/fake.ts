@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import type * as Api from "../src/api.gen";
 
+/** What signing in returns. Without it, a request counts as signed out. */
+export const SECRET = "made-up-secret";
+
 type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
@@ -16,17 +19,25 @@ type Backend = {
 export async function fake(page: Page, start: Partial<Backend>) {
   const backend: Backend = { state: "signed_in", profiles: [], go: "http://localhost:4173/", refuse: {}, ...start };
   const requests: { request: string; query: string; body: unknown }[] = [];
+  if (backend.state === "signed_in") {
+    const localStorage = [{ name: "session", value: SECRET }];
+    await page.context().setStorageState({ cookies: [], origins: [{ origin: "http://localhost:4173", localStorage }] });
+  }
 
-  function answer(request: string, body: any): [status: number, answer?: unknown] {
+  function answer(request: string, body: any, authorization?: string): [status: number, answer?: unknown] {
     const id = /^DELETE \/api\/apps\/([^/]+)$/.exec(request)?.[1];
     const refused = backend.refuse[id ? "DELETE /api/apps/{id}" : (request as keyof Backend["refuse"])];
     if (refused) return [refused[0], { error: refused[1] } satisfies Api.Refusal];
-    if (request === "GET /api/state") return [200, { state: backend.state } satisfies Api.State];
+    const signedIn = backend.state === "signed_in" && authorization === `Bearer ${SECRET}`;
+    if (request === "GET /api/state") {
+      const state = backend.state === "signed_in" && !signedIn ? "signed_out" : backend.state;
+      return [200, { state } satisfies Api.State];
+    }
     if (request === "POST /api/password" || request === "POST /api/session") {
       backend.state = "signed_in";
-      return [204];
+      return [200, { secret: SECRET } satisfies Api.Session];
     }
-    if (backend.state !== "signed_in") return [401, { error: "Sign in first." }];
+    if (!signedIn) return [401, { error: "Sign in first." }];
     if (id) {
       for (const profile of backend.profiles) profile.apps = profile.apps.filter((app) => app.id !== decodeURIComponent(id));
       return [204];
@@ -60,10 +71,11 @@ export async function fake(page: Page, start: Partial<Backend>) {
     const { pathname, search } = new URL(route.request().url());
     const request = `${route.request().method()} ${pathname}`;
     const body: unknown = route.request().postDataJSON();
+    const headers = route.request().headers();
     // The backend refuses these too.
-    if (body && route.request().headers()["content-type"] !== "application/json") return route.fulfill({ status: 415 });
+    if (body && headers["content-type"] !== "application/json") return route.fulfill({ status: 415 });
     requests.push({ request, query: search, body });
-    const [status, json] = answer(request, body);
+    const [status, json] = answer(request, body, headers.authorization);
     await route.fulfill(json === undefined ? { status } : { status, json });
   });
   return Object.assign(backend, { requests });

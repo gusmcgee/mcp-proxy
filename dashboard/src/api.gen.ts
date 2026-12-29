@@ -76,6 +76,12 @@ export type Server = {
   url: string;
 };
 
+/** What signing in gives the page. */
+export type Session = {
+  /** The page keeps it and sends it with every request, as `Authorization: Bearer`. */
+  secret: string;
+};
+
 export type SignIn = {
   password: string;
 };
@@ -91,13 +97,13 @@ export type Requests = {
   /** End an app's access. It's no problem if that's already gone. */
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
   /** Set the first password. */
-  "POST /api/password": { body: NewPassword; answer: undefined };
+  "POST /api/password": { body: NewPassword; answer: Session };
   /** All profiles. It doesn't contact any server. */
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };
   /** Add a server to a profile, if it can be used. */
   "POST /api/servers": { body: NewServer; answer: undefined };
-  "POST /api/session": { body: SignIn; answer: undefined };
+  "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };
   /** Which page to show. */
   "GET /api/state": { answer: State };
