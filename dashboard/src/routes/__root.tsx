@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { Activity, useState } from "react";
+import { stateQuery } from "../api";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
-import { SignIn, SignOut, stateQuery } from "../sign-in";
+import { SignIn, SignOut } from "../sign-in";
 
 export const Route = createRootRoute({ component: Layout, notFoundComponent: NotFound });
 

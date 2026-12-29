@@ -1,6 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
-import createClient from "openapi-fetch";
-import type { components, paths } from "./api.gen";
+import { QueryClient, queryOptions } from "@tanstack/react-query";
+import type { Refusal, Requests } from "./api.gen";
 
 /** The backend said no. The message is its sentence for the person. */
 export class Refused extends Error {
@@ -12,21 +11,45 @@ export class Refused extends Error {
   }
 }
 
-const NO_ANSWER = "The proxy doesn't answer. Try again in a moment.";
+/** What a request needs, and the query of the page's address where the backend wants it unchanged. */
+type Sent<Request extends keyof Requests> = Omit<Requests[Request], "answer"> & { query?: string };
 
-/** Talks to the backend. A request that fails throws, so `error` in its result is never set. */
-export const api = createClient<paths>();
-api.use({
-  async onResponse({ response }) {
-    if (response.ok) return;
+/** Sends a request to the backend and returns the answer. Throws a sentence for the person if it doesn't work. */
+export async function api<Request extends keyof Requests>(
+  request: Request,
+  ...[sent]: {} extends Sent<Request> ? [Sent<Request>?] : [Sent<Request>]
+): Promise<Requests[Request]["answer"]> {
+  const { path = {}, query, body }: { path?: Record<string, string>; query?: string; body?: unknown } = sent ?? {};
+  const [method, address] = request.split(" ") as [string, string];
+  const url = address.replace(/{(\w+)}/g, (_, name: string) => encodeURIComponent(path[name]!));
+  let response, answer;
+  try {
+    response = await fetch(query ? `${url}?${query}` : url, {
+      method,
+      ...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
     // Without a backend, the web server answers, and not in JSON.
-    const answer = (await response.json().catch(() => null)) as components["schemas"]["Refusal"] | null;
-    throw answer?.error ? new Refused(answer.error, response.status) : new Error(NO_ANSWER);
-  },
-  onError: () => new Error(NO_ANSWER),
-});
+    answer = text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new Error(NO_ANSWER);
+  }
+  if (response.ok) return answer;
+  // Any answer can be the first to say that the session has ended.
+  if (response.status === 401) await queryClient.invalidateQueries(stateQuery);
+  const sentence = (answer as Refusal | undefined)?.error;
+  throw sentence ? new Refused(sentence, response.status) : new Error(NO_ANSWER);
+}
+
+const NO_ANSWER = "The proxy doesn't answer. Try again in a moment.";
 
 export const queryClient = new QueryClient({
   // Asking again doesn't change a refusal.
   defaultOptions: { queries: { retry: (count, error) => count < 3 && !(error instanceof Refused) } },
+});
+
+/** Whether this browser is signed in, and whether there is a password at all. */
+export const stateQuery = queryOptions({
+  queryKey: ["state"],
+  queryFn: async () => (await api("GET /api/state")).state,
 });

@@ -9,7 +9,7 @@ import { profilesQuery } from "./profiles";
 export function MakeProfile() {
   const [name, setName] = useState("");
   const { send, isPending, error } = useSend(async () => {
-    await api.POST("/api/profiles", { body: { name } });
+    await api("POST /api/profiles", { body: { name } });
     await queryClient.invalidateQueries(profilesQuery);
     setName("");
   });

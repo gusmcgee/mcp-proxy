@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import { fake } from "./fake";
 
 // What an app opens, cut short.
@@ -137,18 +137,25 @@ test("a sign-out that fails says so", async ({ page }) => {
   await expect(button(page, "Sign out")).toBeVisible();
 });
 
-test("without a backend it says so, and works once there is one", async ({ page }) => {
-  await fake(page, { state: "signed_out" });
-  await page.route("/api/state", (route) => route.fulfill({ status: 502 }));
-  await page.goto("/");
-  await expect(page.getByRole("alert")).toHaveText("The proxy doesn't answer. Try again in a moment.");
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+const SILENCE: [what: string, answer: (route: Route) => Promise<void>][] = [
+  ["the web server finds no backend", (route) => route.fulfill({ status: 502 })],
+  ["nothing answers", (route) => route.abort()],
+  ["something else answers", (route) => route.fulfill({ body: "<p>Hello</p>" })],
+];
+for (const [what, answer] of SILENCE) {
+  test(`when ${what} it says so, and works once the backend is there`, async ({ page }) => {
+    await fake(page, { state: "signed_out" });
+    await page.route("/api/state", answer);
+    await page.goto("/");
+    await expect(page.getByRole("alert")).toHaveText("The proxy doesn't answer. Try again in a moment.");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
-  await page.unroute("/api/state");
-  await button(page, "Try again").click();
-  await expect(field(page, "Password")).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
-});
+    await page.unroute("/api/state");
+    await button(page, "Try again").click();
+    await expect(field(page, "Password")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
 
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });

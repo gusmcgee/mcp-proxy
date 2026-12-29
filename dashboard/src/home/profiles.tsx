@@ -1,20 +1,18 @@
 import { queryOptions, useMutation } from "@tanstack/react-query";
 import { type MouseEvent, useEffect, useId, useState } from "react";
 import { api, queryClient } from "../api";
-import type { components } from "../api.gen";
+import type * as Api from "../api.gen";
 import { Problem } from "../components/problem";
 import { Button } from "../components/ui/button";
 import { useSend } from "../send";
 
-type Types = components["schemas"];
-
 export const profilesQuery = queryOptions({
   queryKey: ["profiles"],
-  queryFn: async () => (await api.GET("/api/profiles")).data!,
+  queryFn: () => api("GET /api/profiles"),
 });
 
 /** A profile between the apps that use it and the servers they get. */
-export function Profile({ name, url, apps, servers }: Types["Profile"]) {
+export function Profile({ name, url, apps, servers }: Api.Profile) {
   const id = useId();
   const copy = useCopy(url);
   const path = url.indexOf("/p/");
@@ -68,10 +66,10 @@ export function Profile({ name, url, apps, servers }: Types["Profile"]) {
   );
 }
 
-function App({ id, name, connected_at, last_used_at }: Types["ConnectedApp"]) {
+function App({ id, name, connected_at, last_used_at }: Api.ConnectedApp) {
   const about = useId();
   const { send, isPending, error } = useSend(async () => {
-    await api.DELETE("/api/apps/{id}", { params: { path: { id } } });
+    await api("DELETE /api/apps/{id}", { path: { id } });
     await queryClient.invalidateQueries(profilesQuery);
   });
   // The next app moves up into this one's place, where the second click of two would remove it too.

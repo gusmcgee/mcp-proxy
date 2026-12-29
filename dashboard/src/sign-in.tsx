@@ -1,23 +1,9 @@
-import { queryOptions } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, queryClient } from "./api";
+import { api, queryClient, stateQuery } from "./api";
 import { Field } from "./components/field";
 import { Problem } from "./components/problem";
 import { Button } from "./components/ui/button";
 import { useSend } from "./send";
-
-/** Whether this browser is signed in, and whether there is a password at all. */
-export const stateQuery = queryOptions({
-  queryKey: ["state"],
-  queryFn: async () => (await api.GET("/api/state")).data!.state,
-});
-
-// Any answer can be the first to say that the session has ended.
-api.use({
-  async onResponse({ response }) {
-    if (response.status === 401) await queryClient.invalidateQueries(stateQuery);
-  },
-});
 
 /** Stands in a page's place until you're signed in. */
 export function SignIn({ firstVisit }: { firstVisit: boolean }) {
@@ -25,8 +11,8 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const { send, isPending, error } = useSend(async () => {
-    if (firstVisit) await api.POST("/api/password", { body: { code: code.trim(), password } });
-    else await api.POST("/api/session", { body: { password } });
+    if (firstVisit) await api("POST /api/password", { body: { code: code.trim(), password } });
+    else await api("POST /api/session", { body: { password } });
     await queryClient.fetchQuery(stateQuery);
   });
 
@@ -68,7 +54,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
 /** Ends the session, and starts the page over so that nothing of it is kept. */
 export function SignOut() {
   const { send, isPending, error } = useSend(async () => {
-    await api.DELETE("/api/session");
+    await api("DELETE /api/session");
     location.reload();
   });
   return (
