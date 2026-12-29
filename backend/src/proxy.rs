@@ -13,21 +13,31 @@ use rmcp::{
     },
     service::RequestContext,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Proxy {
     app: Arc<App>,
-    /// Held while reading the tools of logins that nobody has listed yet.
-    reading: Arc<Mutex<()>>,
+    /// Held while reading the tools of logins that nobody has listed yet, one lock for each profile.
+    reading: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// Logins whose server didn't answer when it was last asked, and what was wrong.
+    silent: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 }
+
+/// How long a call doesn't ask a server again that just didn't answer. Listing the tools always asks.
+const REST: Duration = Duration::from_secs(30);
 
 impl Proxy {
     pub fn new(app: Arc<App>) -> Self {
         Self {
             app,
             reading: Arc::default(),
+            silent: Arc::default(),
         }
     }
 
@@ -40,22 +50,34 @@ impl Proxy {
         }
         // An app may call before anyone has listed anything. One request at a time reads the missing lists,
         // so hundreds of first calls read each of them once.
-        let _reading = self.reading.lock().await;
+        let reading = {
+            let mut all = self.reading.lock().await;
+            all.entry(profile.to_owned()).or_default().clone()
+        };
+        let _reading = reading.lock().await;
         if let Some(found) = find().await? {
             return Ok(found);
         }
         let mut logins = store.logins(profile).await.map_err(own_problem)?;
         logins.retain(|login| !login.tools_read);
+        let mut silent = self.silent.lock().await.clone();
+        silent.retain(|label, (asked, _)| {
+            asked.elapsed() < REST && logins.iter().any(|login| login.label == *label)
+        });
+        logins.retain(|login| !silent.contains_key(&login.label));
         let lists = self.read(&logins).await?;
         if let Some(found) = find().await? {
             return Ok(found);
         }
         // It may be a tool of a login whose list couldn't be read.
         let failures = lists.iter().filter_map(|list| list.as_ref().err());
-        let message = failures.fold(
-            format!("No single login has a tool called {name:?}."),
-            |message, failure| format!("{message} {}", failure.message),
-        );
+        let failures = failures.map(|failure| failure.message.to_string());
+        let message = failures
+            .chain(silent.into_values().map(|(_, why)| why))
+            .fold(
+                format!("No single login has a tool called {name:?}."),
+                |message, failure| format!("{message} {failure}"),
+            );
         Err(ErrorData::invalid_params(message, None))
     }
 
@@ -64,10 +86,17 @@ impl Proxy {
         let ask = |login| upstream::list(&self.app.client, login);
         let lists = join_all(logins.iter().map(ask)).await;
         for (login, list) in logins.iter().zip(&lists) {
-            if let Ok(tools) = list {
-                let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
-                let saved = self.app.store.save_tools(login.id, &tools).await;
-                saved.map_err(own_problem)?;
+            match list {
+                Ok(tools) => {
+                    self.silent.lock().await.remove(&login.label);
+                    let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
+                    let saved = self.app.store.save_tools(login.id, &tools).await;
+                    saved.map_err(own_problem)?;
+                }
+                Err(failure) => {
+                    let why = (Instant::now(), failure.message.to_string());
+                    self.silent.lock().await.insert(login.label.clone(), why);
+                }
             }
         }
         Ok(lists)

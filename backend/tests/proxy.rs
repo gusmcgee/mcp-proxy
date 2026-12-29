@@ -263,6 +263,30 @@ async fn first_calls_read_each_list_once() {
     }
 }
 
+/// A server that never answers once held up the first calls of every profile, one after another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_server_is_asked_once_and_holds_up_nobody_else() {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent = format!("http://{}/mcp", silent.local_addr().unwrap());
+    let server = TestServer::start(&["work"]).await;
+    let setup = setup(&[("work", &server.url()), ("home", &silent)]);
+    let proxy = Arc::new(Proxy::start_with(&setup).await);
+
+    let start = Instant::now();
+    let calls: Vec<_> = (0..5)
+        .map(|number| Call::new("home", "send", &number.to_string()))
+        .collect();
+    for (_, reply) in all_at_once(&proxy, &calls).await {
+        assert!(error(&reply).contains("home"), "{reply:?}");
+    }
+    assert!(start.elapsed() < Duration::from_secs(20));
+
+    let start = Instant::now();
+    let reply = proxy.call(&Call::new("work", "send", "hello")).await;
+    assert!(reply.worked(), "{reply:?}");
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
 /// Each call once read the certificates again. On a slow machine, that held up the calls that came a little later for
 /// so long that they gave up waiting for the database. Here there are so many that any machine is slow at it.
 #[tokio::test(flavor = "multi_thread")]
