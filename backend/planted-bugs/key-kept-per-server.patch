@@ -1,8 +1,8 @@
 Must fail: each_login_gets_its_own_call
-diff --git a/backend/src/upstream/mod.rs b/backend/src/upstream/mod.rs
+diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
 index 533114c..7f9d7be 100644
---- a/backend/src/upstream/mod.rs
-+++ b/backend/src/upstream/mod.rs
+--- a/backend/src/upstream.rs
++++ b/backend/src/upstream.rs
 @@ -95,13 +95,21 @@ async fn open(
      url: &str,
      key: Option<&SecretString>,
