@@ -14,6 +14,7 @@ If the change is only a plan, check that it fits the design, the current milesto
 - **Extras.** Anything the change adds that the design doesn't ask for: a feature, an option, an endpoint, a setting. Quote the rule against extras.
 - **Tests that can't fail.** A new or changed test that would still pass if the code it covers were wrong: it leaves early, checks its own copy of the logic, compares a value with itself, or skips when something is missing. Quote the rule about tests in CLAUDE.md.
 - **Old tests that check less.** Compare each test the change edits or deletes with how it was. A script lists those that it thinks check less. Report one that would now let through a mistake it caught before, unless the design or what the change is for asks for that. Name in `why` what it no longer checks. Quote the rule about tests in CLAUDE.md.
+- **Needless comments.** Any comment or doc comment that the change adds or edits, unless the section "Comments" in CLAUDE.md allows it. Report all of them as one finding: the clearest in `line_text`, the others in `why`, each with its file and first words. Quote that section's first sentence. Leave out one that you aren't sure about.
 - **Answers made to fit the tests**, such as handling exactly the test's input.
 
 The real app will hold sign-ins and keys, so treat every key here as real. Look for:

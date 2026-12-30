@@ -34,6 +34,10 @@ Now, each copy of the app has one user, who can have several logins to one serve
 - If the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, add an exception to an `osv-scanner.toml` next to the lock file.
 - If the check for forgotten keys finds a real one, tell the maintainer at once so that it gets replaced, and restart the branch without it. Deleting it in a later commit doesn't help. Allow a made-up one by its exact text in `.gitleaks.toml`.
 
+## Comments
+
+Don't write comments: they go stale quietly, while wrong code and tests fail loudly. Say it with a name, a type, a test, or the text of an error, a log line or a workflow step. The only exception is a constraint from outside this repo, such as a library's bug, a limit of GitHub or a protocol's rule, when it forces code that would otherwise look wrong. How our own code works is never a reason for a comment.
+
 ## Working alone
 
 The skills expect someone who answers. Here nobody does, so these rules come before theirs:
