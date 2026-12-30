@@ -1,9 +1,6 @@
 //! Profiles and their servers, as the dashboard shows and changes them.
 
-use super::{
-    App, Body, Problem, Refusal, Shared,
-    apps::{self, ConnectedApp},
-};
+use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp};
 use crate::{
     check::{Usable, usable},
     store::{self, Store},
@@ -103,7 +100,7 @@ async fn show(app: &App, profile: store::Profile) -> anyhow::Result<Profile> {
     Ok(Profile {
         url: app.addresses.profile(&profile.id),
         servers: servers.map(|(name, url)| Server { name, url }).collect(),
-        apps: apps::of_profile(app, &profile.id).await?,
+        apps: app.store.connected(&profile.id).await?,
         id: profile.id,
         name: profile.name,
     })

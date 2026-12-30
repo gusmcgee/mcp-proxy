@@ -1,6 +1,7 @@
 //! The apps that may use a profile, and the approval of a new one.
 
 use super::{App, Body, Problem, Refusal, Shared};
+use crate::access;
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
@@ -67,15 +68,12 @@ pub fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(approval, answer))
 }
 
-/// The apps that signed in to this profile.
-pub async fn of_profile(app: &App, profile: &str) -> anyhow::Result<Vec<ConnectedApp>> {
-    app.access.apps(profile).await
-}
-
 /// End an app's access. It's no problem if that's already gone.
 #[utoipa::path(delete, path = "/api/apps/{id}", params(("id" = String, Path)), responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
 async fn remove_app(State(app): Shared, Path(id): Path<String>) -> Result<StatusCode, Problem> {
-    app.access.remove(&id).await?;
+    if let Ok(id) = id.parse() {
+        app.store.remove_access(id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -85,12 +83,12 @@ async fn approval(
     State(app): Shared,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Approval>, Problem> {
-    Ok(Json(app.access.asked(&query.unwrap_or_default()).await?))
+    Ok(Json(access::asked(&app, &query.unwrap_or_default()).await?))
 }
 
 #[utoipa::path(post, path = "/api/approval", request_body = Answer, responses((status = OK, body = Next), (status = "default", body = Refusal)))]
 async fn answer(State(app): Shared, Body(answer): Body<Answer>) -> Result<Json<Next>, Problem> {
     let name = answer.approve.then_some(&*answer.name);
-    let go = app.access.answer(&answer.query, name).await?;
+    let go = access::answer(&app, &answer.query, name).await?;
     Ok(Json(Next { go }))
 }

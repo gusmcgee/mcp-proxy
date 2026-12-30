@@ -1,6 +1,6 @@
 //! The check of an app's access in front of each profile.
 
-use crate::{api::App, http::unavailable, store::hash};
+use crate::{access, api::App, http::unavailable, store::hash};
 use axum::{
     body::Bytes,
     extract::{Path, Request, State},
@@ -44,7 +44,7 @@ pub async fn check(
             next.run(request).await
         }
         Ok(None) => {
-            let challenge = app.access.challenge(&profile);
+            let challenge = access::challenge(&app, &profile);
             (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]).into_response()
         }
         // An app would take a 401 as "sign in again".
@@ -54,7 +54,7 @@ pub async fn check(
 
 /// Who may use this profile with this access or key, if anyone.
 async fn caller(app: &App, profile: &str, key: &str) -> anyhow::Result<Option<Caller>> {
-    if let Some(id) = app.access.verify(profile, key).await? {
+    if let Some(id) = app.store.verify(profile, key).await? {
         return Ok(Some(Caller(id)));
     }
     let opens = app.store.opens(profile, key).await?;

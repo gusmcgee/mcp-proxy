@@ -4,7 +4,7 @@ index 7914687..2a999be 100644
 --- a/backend/src/callers.rs
 +++ b/backend/src/callers.rs
 @@ -56,6 +56,6 @@ async fn caller(app: &App, profile: &str, key: &str) -> anyhow::Result<Option<Ca
-     if let Some(id) = app.access.verify(profile, key).await? {
+     if let Some(id) = app.store.verify(profile, key).await? {
          return Ok(Some(Caller(id)));
      }
 -    let opens = app.store.opens(profile, key).await?;
