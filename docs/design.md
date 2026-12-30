@@ -245,9 +245,14 @@ flowchart LR
 
 Postgres is on its own isolated network. The backend runs as an unused user number, and no other user of the host can read its key.
 
+Two more containers do one job at every start and then end:
+
+- **The first makes the key and the database's passwords,** as files that never appear in a log or a setting. It never replaces one. If the database is there and one of them is missing, it makes nothing, says so in its log, and nothing else starts, because a new key can't open the saved logins.
+- **The second gives the backend a database user of its own,** which owns the app's tables and can't run programs or change other users.
+
 ### On your own computer
 
-`uv run app.py start` builds and starts everything, prints the dashboard's address and, on the first day, the one-time code. `check` says which part isn't running and how to fix it, and `stop` stops it.
+`docker compose up -d` builds and starts everything. It needs Docker and nothing else, neither a script nor a setting. Whichever engine `docker` points to is used. The one-time code for the first visit is in the backend's log.
 
 | Address | What it serves |
 |---|---|
@@ -255,8 +260,10 @@ Postgres is on its own isolated network. The backend runs as an unused user numb
 | `http://localhost:8801` | Profile URLs, and the parts of sign-in that apps call |
 
 - Only this computer can reach the two addresses.
-- The key and the settings are in `~/.mcp-proxy`, and the database in a Docker volume. Nothing in `app.py` deletes either. If the key is missing but the database isn't, it refuses to start, because a new key can't open the saved logins.
-- To update, get the newer version and run `start` again. It says so if the new version doesn't come up.
+- An optional `.env` file next to `compose.yaml` changes the ports.
+- The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
+- To update, get the newer version and run the same command. It builds what changed, and it fails if the new version doesn't come up.
+- A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 
 ### On any other host
 
@@ -267,15 +274,15 @@ It's the same app and the same three containers. What it adds is an address that
 | The host's HTTPS name | Profile URLs, and the parts of sign-in that apps call |
 | Same name, port `8443` | Dashboard, app approval page, and the callback from servers |
 
-- One setting holds the public address, and everything else is derived from it.
-- HTTPS forwards to two ports that only the host itself can reach: `127.0.0.1:881` for apps and `127.0.0.1:880` for the dashboard. An ordinary user of the host can't take ports that low while the proxy is stopped.
+- `.env` holds the public address, the dashboard's public port and the two ports that HTTPS forwards to.
+- Only the host itself can reach those two. Choose them below 1024, such as `881` for apps and `880` for the dashboard: an ordinary user of the host can't take ports that low while the proxy is stopped.
 - `localhost` means the machine that the proxy runs on, so a server on another machine needs an address of its own. Anyone who reaches a server without a key can use it, so keep such a server private.
 
 ### Updates and backups
 
 - Merging never changes a running app. You update it yourself. If the new version isn't healthy, the one before starts again with the same data.
 - Database changes only add, so the previous version still starts.
-- **Backups:** one command makes an encrypted copy of the database and key, and another restores it, also on a different host. Only you hold what opens it, and it isn't kept on the machine that makes the backup. A restore is tested before you rely on it.
+- **Backups:** one command makes an encrypted copy of the database, the key and the passwords, and another restores it, also on a different host. Only you hold what opens it, and it isn't kept on the machine that makes the backup. A restore is tested before you rely on it.
 
 ## Safety
 
