@@ -85,8 +85,10 @@ class BrokenApp(Case):
 
     def test_an_app_that_nobody_can_sign_in_to_does_not_count_as_running(self):
         serve = "require('http').createServer((_, answer) => answer.end('An empty page')).listen(8080)"
-        say = "console.log('The one-time code for the dashboard is abc'); setInterval(() => {}, 1000)"
-        log = self.start(f"services: {{ dashboard: {self.service(serve)}, backend: {self.service(say)} }}")
+        say = "console.log('The one-time code for the dashboard is abc'); require('net').createServer().listen(8000)"
+        connect = "require('net').connect(8000).on('connect', () => process.exit(0))"
+        has_spoken = f", healthcheck: {{ test: [CMD, node, -e, {json.dumps(connect)}], interval: 1s }}"
+        log = self.start(f"services: {{ dashboard: {self.service(serve)}, backend: {self.service(say, has_spoken)} }}")
         self.assertIn("can't sign in", log)
         self.assertIn("An empty page", log)
 
