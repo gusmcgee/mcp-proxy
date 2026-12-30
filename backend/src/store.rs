@@ -36,6 +36,7 @@ impl Store {
             .await
             .context("the database can't be reached")?;
         sqlx::migrate!()
+            .set_ignore_missing(true)
             .run(&pool)
             .await
             .context("the database can't be brought up to date")?;

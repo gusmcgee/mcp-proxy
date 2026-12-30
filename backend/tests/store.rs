@@ -261,6 +261,24 @@ async fn the_version_before_can_still_use_its_logins() {
 
 /// The version before saves no more than names. Its tools may want headers until they're listed again.
 #[tokio::test]
+async fn an_older_version_starts_on_a_newer_database() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    drop(store);
+    database.sql(
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time)
+         values (20990101000000, 'from a newer version', true, 'x', 1)",
+    );
+
+    let store = open(&database).await;
+
+    let login = (work, "work".to_owned(), key_of("work"), false);
+    assert_eq!(logins(&store, "a").await, [login]);
+}
+
+#[tokio::test]
 async fn it_can_use_the_tools_that_the_version_before_saved() {
     let database = empty_database().await;
     let store = open(&database).await;
