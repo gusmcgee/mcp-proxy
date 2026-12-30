@@ -8,7 +8,7 @@ You run it yourself, on any host with Docker. It's at an early stage: each copy 
 
 ## Run it on your own computer
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. All it needs is [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. All it needs is [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer, which `docker compose version` shows. Compose 2.37 and 2.38 have a bug: after an update they keep the old version running. The first start takes a few minutes:
 
 ```
 docker compose up -d
