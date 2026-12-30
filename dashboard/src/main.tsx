@@ -4,10 +4,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api";
 import "./index.css";
-import { routeTree } from "./routeTree.gen";
+import { approveRoute } from "./routes/approve";
+import { homeRoute } from "./routes/home";
+import { rootRoute } from "./routes/root";
 
 const router = createRouter({
-  routeTree,
+  routeTree: rootRoute.addChildren([homeRoute, approveRoute]),
   // An app's request to `/approve` has to stay as it came. The router would write `1e3` back as `1000`.
   parseSearch: (text) => ({ text }),
   stringifySearch: ({ text }) => text ?? "",

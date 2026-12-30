@@ -1,13 +1,13 @@
 import { type FormEvent, useId, useState } from "react";
 import { api, queryClient } from "../api";
-import type { components } from "../api.gen";
+import type { Profile } from "../api.gen";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
 import { profilesQuery } from "./profiles";
 
-export function AddServer({ profiles }: { profiles: components["schemas"]["Profile"][] }) {
+export function AddServer({ profiles }: { profiles: Profile[] }) {
   const id = useId();
   const rule = useId();
   const [url, setUrl] = useState("");
@@ -16,7 +16,7 @@ export function AddServer({ profiles }: { profiles: components["schemas"]["Profi
   // With several profiles, nothing is picked for you. A server for work could end up at home.
   const profile = picked || (profiles.length === 1 ? profiles[0]!.id : "");
   const { send, isPending, error } = useSend(async () => {
-    await api.POST("/api/servers", { body: { url, name, profile } });
+    await api("POST /api/servers", { body: { url, name, profile } });
     await queryClient.invalidateQueries(profilesQuery);
     setUrl("");
     setName("");

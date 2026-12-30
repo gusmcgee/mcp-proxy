@@ -1,30 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useLocation } from "@tanstack/react-router";
+import { createRoute, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, Refused } from "../api";
-import type { components } from "../api.gen";
+import type { Approval } from "../api.gen";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
+import { rootRoute } from "./root";
 
-export const Route = createFileRoute("/approve")({ component: Approve });
-
-type Approval = components["schemas"]["Approval"];
+export const approveRoute = createRoute({ getParentRoute: () => rootRoute, path: "/approve", component: Approve });
 
 /** An app opens this page in the browser to ask for access to a profile. The query is its request. */
 function Approve() {
   const query = useLocation({ select: ({ searchStr }) => searchStr.slice(1) });
   const asked = useQuery({
     queryKey: ["approval", query],
-    queryFn: async () => (await api.GET("/api/approval", { querySerializer: () => query })).data!,
+    queryFn: () => api("GET /api/approval", { query }),
     // An answer uses the request up. Asking about it again would turn "Approved" into an error.
     staleTime: Infinity,
   });
   const [approved, setApproved] = useState<boolean>();
   const { send, isPending, error } = useSend(async (approve: boolean) => {
-    const { data } = await api.POST("/api/approval", { body: { query, approve } });
+    const { go } = await api("POST /api/approval", { body: { query, approve } });
     setApproved(approve);
-    location.assign(data!.go);
+    location.assign(go);
   });
 
   // `failureReason` is there while it's still trying, too.

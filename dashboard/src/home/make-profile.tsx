@@ -2,14 +2,14 @@ import { type FormEvent, useState } from "react";
 import { api, queryClient } from "../api";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { useSend } from "../send";
 import { profilesQuery } from "./profiles";
 
 export function MakeProfile() {
   const [name, setName] = useState("");
   const { send, isPending, error } = useSend(async () => {
-    await api.POST("/api/profiles", { body: { name } });
+    await api("POST /api/profiles", { body: { name } });
     await queryClient.invalidateQueries(profilesQuery);
     setName("");
   });

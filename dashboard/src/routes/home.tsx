@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createRoute } from "@tanstack/react-router";
 import { Problem } from "../components/problem";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/button";
 import { AddServer } from "../home/add-server";
 import { MakeProfile } from "../home/make-profile";
 import { Profile, profilesQuery } from "../home/profiles";
+import { rootRoute } from "./root";
 
-export const Route = createFileRoute("/")({ component: Home });
+export const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
 
 function Home() {
   const { data: profiles, failureReason, refetch } = useQuery(profilesQuery);

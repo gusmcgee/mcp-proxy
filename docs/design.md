@@ -402,13 +402,13 @@ It's built in parts, and Gus approves each part's examples before that part is b
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
 - **App sign-in is our own code,** only the part of OAuth that MCP apps need. The one library for it is new and hardly used, and a separate sign-in server would add a container and its own accounts. It's easy to get wrong, so it's tested against wrong use of every kind and attacked in the security review.
 - Apps register themselves there. MCP calls that way outdated but keeps it for now. Before the proxy goes public, it also needs client ID documents and rate limits.
-- **Dashboard:** React, Vite and TypeScript with TanStack Query and Router, Tailwind and shadcn/ui. API types are generated from the backend.
+- **Dashboard:** React, Vite and TypeScript with TanStack Query and Router and Tailwind. API types are generated from the backend.
 
 Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
 
 ### Known traps
 
-Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check them again when upgrading.
+Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check them again when upgrading.
 
 - `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
 - `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.

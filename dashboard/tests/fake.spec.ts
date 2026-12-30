@@ -8,7 +8,8 @@ test("the stand-in for the backend behaves as the plan says", async ({ page }) =
   const ask = (method: string, path: string, body?: object) =>
     page.evaluate(
       async ({ method, path, body }) => {
-        const response = await fetch(path, { method, body: body && JSON.stringify(body) });
+        const headers = { "content-type": "application/json" };
+        const response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
         const text = await response.text();
         return [response.status, text && JSON.parse(text)];
       },
