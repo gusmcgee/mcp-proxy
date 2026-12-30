@@ -1,17 +1,11 @@
-# What try.py adds to the app: two test servers and made-up logins. It builds the images first.
 services:
-  backend:
-    image: mcp-proxy-try-backend
-
-  dashboard:
-    image: mcp-proxy-try-dashboard
-
   test-server: &test-server
-    build: test-servers
     image: mcp-proxy-try-test-server
+    build: test-servers
+    pull_policy: build
     init: true
     environment:
-      ACCOUNTS: ${ACCOUNTS:?}
+      ACCOUNTS: '{"made-up-key-work": "work", "made-up-key-home": "home"}'
     ports:
       - 127.0.0.1:8812:8000
     networks:
@@ -22,7 +16,6 @@ services:
       start_period: 60s
       start_interval: 1s
 
-  # To add on the dashboard, as http://open-server:8000/mcp. It wants no sign-in, and asks before it deletes.
   open-server:
     <<: *test-server
     environment:
@@ -30,17 +23,3 @@ services:
       ASKS: "yes"
     ports:
       - 127.0.0.1:8813:8000
-
-  # Runs only when it's asked to, and ends when the logins are in the database.
-  seed:
-    image: mcp-proxy-try-seed
-    profiles:
-      - seed
-    environment:
-      DATABASE_URL: postgres://postgres@postgres/postgres
-      PGPASSWORD: ${DATABASE_PASSWORD:?}
-      KEY_FILE: /run/secrets/key
-    secrets:
-      - key
-    networks:
-      - database

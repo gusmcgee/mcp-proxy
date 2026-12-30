@@ -1,0 +1,39 @@
+name: mcp-proxy-try
+
+include:
+  - path:
+      - ../compose.yaml
+      - compose.yaml
+    env_file: try.env
+
+services:
+  seed:
+    build:
+      context: ../backend
+      target: seed
+    pull_policy: build
+    command:
+      - sh
+      - -c
+      - |
+        seed <<'JSON'
+        {
+          "logins": [
+            { "label": "work", "url": "http://test-server:8000/mcp", "key": "made-up-key-work" },
+            { "label": "home", "url": "http://test-server:8000/mcp", "key": "made-up-key-home" }
+          ],
+          "profiles": [{ "id": "try", "logins": ["work", "home"], "key": "made-up-key-app" }]
+        }
+        JSON
+    environment:
+      DATABASE_URL: postgres://backend@postgres/postgres
+      PGPASSFILE: /passwords/backend-pgpass
+      KEY_FILE: /key/key
+    volumes:
+      - key:/key:ro
+      - passwords:/passwords:ro
+    networks:
+      - database
+    depends_on:
+      backend:
+        condition: service_healthy
