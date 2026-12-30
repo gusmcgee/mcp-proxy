@@ -174,11 +174,18 @@ const SILENCE: [what: string, answer: (route: Route) => Promise<void>][] = [
 for (const [what, answer] of SILENCE) {
   test(`when ${what} it says so, and works once the backend is there`, async ({ page }) => {
     await fake(page, { state: "signed_out" });
-    await page.route("/api/state", answer);
+    let asked = 0;
+    await page.route("/api/state", (route) => (asked++, answer(route)));
+    await page.clock.install();
     await page.goto("/");
     await expect(page.getByRole("alert")).toHaveText("The proxy doesn't answer. Try again in a moment.");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
+    // The page also asks again by itself, three times. A later answer would take the button away before it's pressed.
+    await expect(async () => {
+      await page.clock.runFor(4000);
+      expect(asked).toBe(4);
+    }).toPass();
     await page.unroute("/api/state");
     await button(page, "Try again").click();
     await expect(field(page, "Password")).toBeVisible();
