@@ -1,10 +1,7 @@
-//! The dashboard's password and its sessions. Codes and what opens a session are stored as hashes.
-
 use super::{Store, hash};
 use time::OffsetDateTime;
 
 impl Store {
-    /// Makes this the only code that sets the password. Returns false if there's a password already.
     pub async fn offer_code(&self, code: &str) -> anyhow::Result<bool> {
         let offered = sqlx::query("update dashboard set code = $1 where password is null")
             .bind(hash(code))
@@ -13,10 +10,8 @@ impl Store {
         Ok(offered.rows_affected() == 1)
     }
 
-    /// Takes the password and every session away, and makes this the code that sets a new one.
     pub async fn reset_password(&self, code: &str) -> anyhow::Result<()> {
         let mut transaction = self.pool.begin().await?;
-        // This waits for anyone who is just signing in, so their session is deleted too.
         sqlx::query("update dashboard set code = $1, password = null")
             .bind(hash(code))
             .execute(&mut *transaction)
@@ -28,7 +23,6 @@ impl Store {
         Ok(())
     }
 
-    /// Whether this code would set the password now.
     pub async fn code_works(&self, code: &str) -> anyhow::Result<bool> {
         let works = sqlx::query_scalar("select exists (select from dashboard where code = $1)")
             .bind(hash(code))
@@ -37,13 +31,10 @@ impl Store {
         Ok(works)
     }
 
-    /// Uses up the code to set the password, and starts a session. Returns false if the code doesn't work.
-    ///
-    /// It's one statement, so of two at once only one finds the code.
     pub async fn set_password(
         &self,
         code: &str,
-        password: &str,
+        password_hash: &str,
         session: &str,
         now: OffsetDateTime,
     ) -> anyhow::Result<bool> {
@@ -54,7 +45,7 @@ impl Store {
              insert into sessions (hash, last_used_at) select $3, $4 from done",
         )
         .bind(hash(code))
-        .bind(password)
+        .bind(password_hash)
         .bind(hash(session))
         .bind(now)
         .execute(&self.pool)
@@ -62,18 +53,16 @@ impl Store {
         Ok(done.rows_affected() == 1)
     }
 
-    /// The password's hash, if one is set.
     pub async fn password(&self) -> anyhow::Result<Option<String>> {
-        let password = sqlx::query_scalar("select password from dashboard")
+        let password_hash = sqlx::query_scalar("select password from dashboard")
             .fetch_one(&self.pool)
             .await?;
-        Ok(password)
+        Ok(password_hash)
     }
 
-    /// Starts a session. Returns false if the password isn't this one any more, because someone has just reset it.
     pub async fn add_session(
         &self,
-        password: &str,
+        password_hash: &str,
         session: &str,
         now: OffsetDateTime,
     ) -> anyhow::Result<bool> {
@@ -81,7 +70,7 @@ impl Store {
             "insert into sessions (hash, last_used_at)
              select $2, $3 from dashboard where password = $1 for share",
         )
-        .bind(password)
+        .bind(password_hash)
         .bind(hash(session))
         .bind(now)
         .execute(&self.pool)
@@ -89,18 +78,17 @@ impl Store {
         Ok(added.rows_affected() == 1)
     }
 
-    /// Whether this opens a session that was last used after `oldest`. That counts as a use.
     pub async fn use_session(
         &self,
         session: &str,
-        oldest: OffsetDateTime,
+        used_after: OffsetDateTime,
         now: OffsetDateTime,
     ) -> anyhow::Result<bool> {
         let used = sqlx::query(
             "update sessions set last_used_at = $3 where hash = $1 and last_used_at > $2",
         )
         .bind(hash(session))
-        .bind(oldest)
+        .bind(used_after)
         .bind(now)
         .execute(&self.pool)
         .await?;
@@ -115,10 +103,9 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the sessions that weren't used after `oldest`.
-    pub async fn delete_old_sessions(&self, oldest: OffsetDateTime) -> anyhow::Result<()> {
+    pub async fn delete_old_sessions(&self, unused_since: OffsetDateTime) -> anyhow::Result<()> {
         sqlx::query("delete from sessions where last_used_at <= $1")
-            .bind(oldest)
+            .bind(unused_since)
             .execute(&self.pool)
             .await?;
         Ok(())

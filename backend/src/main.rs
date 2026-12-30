@@ -12,7 +12,7 @@
 
 use anyhow::{Context, bail, ensure};
 use backend::{
-    access::{self, Access},
+    access,
     api::{self, App, password, password::Password},
     http, sessions,
     settings::{self, Addresses, Settings},
@@ -62,7 +62,6 @@ async fn serve() -> anyhow::Result<()> {
     let dashboard = bind(listen_dashboard).await?;
     let app = Arc::new(App {
         client: upstream::client()?,
-        access: Access::new(&store, &addresses)?,
         password: Password::start(&store).await?,
         addresses,
         store,

@@ -150,7 +150,7 @@ class TheApp(unittest.TestCase):
         APP.works("up", "--wait")
         APP.set_password(APP.works("logs", "backend"))
 
-        code, output = APP.compose("up", "--detach", folder=self.version("dashboard/Dockerfile", "RUN npx vite build", "RUN exit 1"))
+        code, output = APP.compose("up", "--detach", folder=self.version("dashboard/Dockerfile", "RUN npm run build", "RUN exit 1"))
         self.assertEqual(code, 1, output)
         self.password_works()
 

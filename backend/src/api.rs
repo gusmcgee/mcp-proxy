@@ -4,7 +4,7 @@ pub mod apps;
 pub mod password;
 mod profiles;
 
-use crate::{access::Access, settings::Addresses, store::Store};
+use crate::{settings::Addresses, store::Store};
 use axum::{
     Json, Router,
     extract::{FromRequest, Request, State, rejection::JsonRejection},
@@ -27,7 +27,6 @@ pub struct App {
     /// Opens the connections to servers.
     pub client: reqwest::Client,
     pub addresses: Addresses,
-    pub access: Access,
     pub password: password::Password,
 }
 

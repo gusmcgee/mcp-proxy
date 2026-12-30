@@ -1,22 +1,45 @@
-//! Logins, profiles and tools in a real Postgres. Every query in `store.rs` runs here.
-
 mod common;
 
-use backend::{settings::Settings, store::Store};
+use backend::{
+    callers::Caller,
+    settings::Settings,
+    store::{Route, SavedTool, Store},
+};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
 use common::*;
+use futures_util::future::join_all;
+use rmcp::{
+    model::InitializeRequestParams,
+    transport::streamable_http_server::session::{SessionState, SessionStore},
+};
 use secrecy::{ExposeSecret, SecretBox, SecretString};
+use serde_json::json;
 use sqlx::PgPool;
-use std::{collections::HashSet, fs, path::Path, process::Stdio};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 
-async fn open(database: &Database) -> Store {
+const KEY_FILE: [u8; 32] = [7; 32];
+
+async fn try_to_open(database_url: String) -> anyhow::Result<Store> {
     let settings = Settings {
-        database_url: database.url().into(),
-        key: SecretBox::new(Box::new([7; 32])),
+        database_url: database_url.into(),
+        key: SecretBox::new(Box::new(KEY_FILE)),
     };
-    Store::open(&settings).await.unwrap()
+    Store::open(&settings).await
 }
 
-/// Adds a login that holds the made-up key of the account with the same name as its label.
+async fn open(database: &Database) -> Store {
+    try_to_open(database.url()).await.unwrap()
+}
+
 async fn add_login(store: &Store, label: &str) -> i64 {
     store
         .add_login(label, "http://example.com/mcp", &key_of(label).into())
@@ -36,31 +59,66 @@ fn app_key(profile: &str) -> String {
     key_of(&format!("app-{profile}"))
 }
 
-/// The label and key of the login that a call goes to, and the name it calls there.
-async fn find(store: &Store, profile: &str, name: &str) -> Option<[String; 3]> {
-    let (login, tool, _) = store.find(profile, name).await.unwrap()?;
-    let key = login.key.unwrap().expose_secret().into();
-    Some([login.label, key, tool])
+#[derive(Debug, PartialEq)]
+struct Target {
+    label: String,
+    key: String,
+    name_on_server: String,
 }
 
-/// Tools that want no headers, for `save_tools`.
-fn plain(names: &[&str]) -> Vec<(String, bool)> {
-    names.iter().map(|name| (name.to_string(), false)).collect()
+async fn find(store: &Store, profile: &str, name: &str) -> Option<Target> {
+    let Route {
+        login,
+        name_on_server,
+        ..
+    } = store.find(profile, name).await.unwrap()?;
+    Some(Target {
+        label: login.label,
+        key: login.key.unwrap().expose_secret().into(),
+        name_on_server,
+    })
 }
 
-fn found(label: &str, tool: &str) -> Option<[String; 3]> {
-    Some([label.into(), key_of(label), tool.into()])
+fn tool(name: &str, wants_headers: bool) -> SavedTool {
+    let name = name.to_owned();
+    SavedTool {
+        name,
+        wants_headers,
+    }
 }
 
-/// Each login of the profile, with its key and whether its tools have been read.
-async fn logins(store: &Store, profile: &str) -> Vec<(i64, String, String, bool)> {
+fn plain(names: &[&str]) -> Vec<SavedTool> {
+    names.iter().map(|name| tool(name, false)).collect()
+}
+
+fn found(label: &str, tool: &str) -> Option<Target> {
+    Some(Target {
+        label: label.into(),
+        key: key_of(label),
+        name_on_server: tool.into(),
+    })
+}
+
+#[derive(Debug, PartialEq)]
+struct SavedLogin {
+    id: i64,
+    label: String,
+    key: String,
+    tools_read: bool,
+}
+
+async fn logins(store: &Store, profile: &str) -> Vec<SavedLogin> {
     let logins = store.logins(profile).await.unwrap();
     logins
         .into_iter()
         .map(|login| {
             assert_eq!(login.url, "http://example.com/mcp");
-            let key = login.key.unwrap().expose_secret().to_owned();
-            (login.id, login.label, key, login.tools_read)
+            SavedLogin {
+                id: login.id,
+                label: login.label,
+                key: login.key.unwrap().expose_secret().to_owned(),
+                tools_read: login.tools_read,
+            }
         })
         .collect()
 }
@@ -75,23 +133,27 @@ async fn a_login_comes_back_with_its_key() {
     add_profile(&store, "a", &["work", "home"]).await;
     add_profile(&store, "b", &["other"]).await;
 
-    let login = |id, label: &str, read| (id, label.to_owned(), key_of(label), read);
+    let login = |id, label: &str, tools_read| SavedLogin {
+        id,
+        label: label.to_owned(),
+        key: key_of(label),
+        tools_read,
+    };
     assert_eq!(
         logins(&store, "a").await,
         [login(home, "home", false), login(work, "work", false)]
     );
 
-    store.save_tools(work, &plain(&["send"])).await.unwrap();
+    store.replace_tools(work, &plain(&["send"])).await.unwrap();
     assert_eq!(
         logins(&store, "a").await,
         [login(home, "home", false), login(work, "work", true)]
     );
 
-    // The database knows the logins and the profiles, but none of their keys.
     let stored = database.stored();
     assert!(stored.contains("other"), "{stored}");
     for marker in MARKERS {
-        assert!(!stored.contains(marker), "{stored}");
+        assert!(!stored.contains(marker), "a key is readable in {stored}");
     }
 }
 
@@ -102,13 +164,13 @@ async fn a_tool_is_only_found_in_its_own_profile() {
     let mut random = random();
     let mut labels = HashSet::new();
     let mut names = HashSet::new();
+    let profile_of_each_login = [0, 0, 1];
 
     for round in 0..20 {
         let profiles = [format!("a{round}"), format!("b{round}")];
-        // Two logins go in the first profile and one in the second.
         let mut members = [Vec::new(), Vec::new()];
         let mut tools = Vec::new();
-        for profile in [0, 0, 1] {
+        for profile in profile_of_each_login {
             let label = loop {
                 let letters = 0..random.usize(1..=16);
                 let label: String = letters
@@ -131,7 +193,10 @@ async fn a_tool_is_only_found_in_its_own_profile() {
             let id = add_login(&store, &label).await;
             let own: Vec<_> = own.into_iter().collect();
             let tools_of_login: Vec<_> = own.iter().map(String::as_str).collect();
-            store.save_tools(id, &plain(&tools_of_login)).await.unwrap();
+            store
+                .replace_tools(id, &plain(&tools_of_login))
+                .await
+                .unwrap();
             tools.extend(own.into_iter().map(|tool| (profile, label.clone(), tool)));
             members[profile].push(label);
         }
@@ -152,12 +217,34 @@ async fn a_tool_is_only_found_in_its_own_profile() {
 }
 
 #[tokio::test]
+async fn only_the_start_of_a_server_url_is_readable() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    add_profile(&store, "a", &[]).await;
+    let [user, password, path, query, part] =
+        ["user", "password", "path", "query", "part"].map(key_of);
+    let start = "http://example.com:81";
+    let url = format!("http://{user}:{password}@example.com:81/{path}?key={query}#{part}");
+    let added = store.add_server("a", "notes", &url).await.unwrap();
+    assert!(added.is_some());
+
+    assert_eq!(store.logins("a").await.unwrap()[0].url, url);
+    let shown = store.profile("a").await.unwrap().unwrap().servers;
+    assert_eq!(shown, [("notes".to_owned(), start.to_owned())]);
+    let stored = database.stored();
+    assert!(stored.contains(start), "{stored}");
+    for marker in MARKERS {
+        assert!(!stored.contains(marker), "a key is readable in {stored}");
+    }
+}
+
+#[tokio::test]
 async fn a_name_that_two_logins_share_is_not_found() {
     let database = empty_database().await;
     let store = open(&database).await;
     for (label, tool) in [("a_", "x"), ("a", "_x")] {
         let id = add_login(&store, label).await;
-        store.save_tools(id, &plain(&[tool])).await.unwrap();
+        store.replace_tools(id, &plain(&[tool])).await.unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "first", &["a_"]).await;
@@ -175,12 +262,15 @@ async fn saving_tools_replaces_the_old_ones() {
     let work = add_login(&store, "work").await;
     let home = add_login(&store, "home").await;
     add_profile(&store, "a", &["work", "home"]).await;
-    store.save_tools(home, &plain(&["x"])).await.unwrap();
+    store.replace_tools(home, &plain(&["x"])).await.unwrap();
 
-    store.save_tools(work, &plain(&["x", "y"])).await.unwrap();
-    // A server may name a tool twice.
     store
-        .save_tools(work, &plain(&["y", "z", "z"]))
+        .replace_tools(work, &plain(&["x", "y"]))
+        .await
+        .unwrap();
+    let with_one_named_twice = plain(&["y", "z", "z"]);
+    store
+        .replace_tools(work, &with_one_named_twice)
         .await
         .unwrap();
 
@@ -191,6 +281,32 @@ async fn saving_tools_replaces_the_old_ones() {
 }
 
 #[tokio::test]
+async fn two_lists_saved_at_once_never_mix() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    let lists = [["a1", "a2"], ["b1", "b2"]].map(|names| plain(&names));
+
+    for _ in 0..20 {
+        store.replace_tools(work, &plain(&["old"])).await.unwrap();
+        let saves = lists.each_ref().map(|list| store.replace_tools(work, list));
+        for saved in join_all(saves).await {
+            saved.unwrap();
+        }
+        let mut kept = Vec::new();
+        for name in ["a1", "a2", "b1", "b2"] {
+            let tool = find(&store, "a", &format!("work__{name}")).await;
+            kept.extend(tool.map(|_| name));
+        }
+        assert!(
+            [["a1", "a2"], ["b1", "b2"]].contains(&kept[..].try_into().unwrap()),
+            "{kept:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn it_knows_which_tools_want_headers() {
     let database = empty_database().await;
     let store = open(&database).await;
@@ -198,16 +314,16 @@ async fn it_knows_which_tools_want_headers() {
     add_profile(&store, "a", &["work"]).await;
     let wants = async |tool: &str| {
         let found = store.find("a", &format!("work__{tool}")).await.unwrap();
-        found.unwrap().2
+        found.unwrap().wants_headers
     };
 
-    // The second time, only that changes. A server may name a tool twice, and either may want them.
     for (x, y) in [(false, true), (true, false)] {
-        let tools = [("x", x), ("y", y), ("z", x), ("z", y)];
-        let tools = tools.map(|(tool, wants)| (tool.to_owned(), wants));
-        store.save_tools(work, &tools).await.unwrap();
-        assert_eq!([wants("x").await, wants("y").await], [x, y]);
-        assert!(wants("z").await);
+        let tools = [("x", x), ("y", y), ("twice", x), ("twice", y)];
+        let tools = tools.map(|(name, wants)| tool(name, wants));
+        store.replace_tools(work, &tools).await.unwrap();
+        let saved = [wants("x").await, wants("y").await];
+        assert_eq!(saved, [x, y], "the names stay, and only this changes");
+        assert!(wants("twice").await, "one of the two wants them");
     }
 }
 
@@ -233,7 +349,41 @@ async fn a_key_moved_to_another_login_is_refused() {
     }
 }
 
-/// An update can be undone. The version before then reads what this one wrote, with this query.
+#[tokio::test]
+async fn the_error_about_a_damaged_key_doesnt_hold_it() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    let not_text = [&[0xff], key_of("work").as_bytes()].concat();
+    let nonce = [1; 24];
+    let encrypted = XChaCha20Poly1305::new(&KEY_FILE.into())
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &not_text,
+                aad: &work.to_be_bytes(),
+            },
+        )
+        .unwrap();
+    let hex = |bytes: &[u8]| -> String { bytes.iter().map(|it| format!("{it:02x}")).collect() };
+    database.sql(&format!(
+        "update logins set key_encrypted = '\\x{}{}'",
+        hex(&nonce),
+        hex(&encrypted)
+    ));
+
+    let error = store.logins("a").await.err().unwrap();
+    assert!(format!("{error:?}").contains("it isn't text"), "{error:?}");
+    let bytes_of_the_key = format!("{:?}", key_of("work").as_bytes());
+    let bytes_of_the_key = bytes_of_the_key.trim_matches(['[', ']']);
+    for cause in error.chain() {
+        let shown = format!("{cause} {cause:?}");
+        assert!(!shown.contains(&key_of("work")), "{shown}");
+        assert!(!shown.contains(bytes_of_the_key), "{shown}");
+    }
+}
+
 #[tokio::test]
 async fn the_version_before_can_still_use_its_logins() {
     let database = empty_database().await;
@@ -245,11 +395,11 @@ async fn the_version_before_can_still_use_its_logins() {
     let store = open(&database).await;
 
     let pool = PgPool::connect(&database.url()).await.unwrap();
-    let logins: Vec<(String, String, Vec<u8>)> =
-        sqlx::query_as("select label, url, key_encrypted from logins order by label")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let query_of_the_version_before = "select label, url, key_encrypted from logins order by label";
+    let logins: Vec<(String, String, Vec<u8>)> = sqlx::query_as(query_of_the_version_before)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(logins[0].0, "notes");
     assert_eq!(logins[1].0, "work");
     assert_eq!(logins[1].1, "http://example.com/mcp");
@@ -259,7 +409,6 @@ async fn the_version_before_can_still_use_its_logins() {
     assert_eq!(shown, [origin("notes"), origin("work")]);
 }
 
-/// The version before saves no more than names. Its tools may want headers until they're listed again.
 #[tokio::test]
 async fn an_older_version_starts_on_a_newer_database() {
     let database = empty_database().await;
@@ -274,25 +423,39 @@ async fn an_older_version_starts_on_a_newer_database() {
 
     let store = open(&database).await;
 
-    let login = (work, "work".to_owned(), key_of("work"), false);
+    let login = SavedLogin {
+        id: work,
+        label: "work".to_owned(),
+        key: key_of("work"),
+        tools_read: false,
+    };
     assert_eq!(logins(&store, "a").await, [login]);
 }
 
 #[tokio::test]
-async fn it_can_use_the_tools_that_the_version_before_saved() {
+async fn tools_that_the_version_before_saved_may_want_headers_until_they_are_listed_again() {
     let database = empty_database().await;
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    store.save_tools(work, &plain(&["x"])).await.unwrap();
-    let wants = async || store.find("a", "work__x").await.unwrap().unwrap().2;
+    store.replace_tools(work, &plain(&["x"])).await.unwrap();
+    let wants = async || {
+        store
+            .find("a", "work__x")
+            .await
+            .unwrap()
+            .unwrap()
+            .wants_headers
+    };
 
-    // This is how it saves them.
-    database.sql("delete from tools");
-    database.sql("insert into tools (login_id, name) select id, 'x' from logins");
+    let save_as_the_version_before = || {
+        database.sql("delete from tools");
+        database.sql("insert into tools (login_id, name) select id, 'x' from logins");
+    };
+    save_as_the_version_before();
     assert!(wants().await);
 
-    store.save_tools(work, &plain(&["x"])).await.unwrap();
+    store.replace_tools(work, &plain(&["x"])).await.unwrap();
     assert!(!wants().await);
 }
 
@@ -325,7 +488,8 @@ async fn bad_labels_are_refused() {
     let key = SecretString::from(key_of("work"));
     let url = "http://example.com/mcp";
 
-    for label in ["a", "_a_", "a_b-c1", "abcdefghijklmnop", "work"] {
+    let taken = "work";
+    for label in ["a", "_a_", "a_b-c1", "abcdefghijklmnop", taken] {
         let added = store.add_login(label, url, &key).await;
         assert!(added.is_ok(), "{label:?}: {added:?}");
     }
@@ -337,7 +501,7 @@ async fn bad_labels_are_refused() {
         "é",
         "b\n",
         "abcdefghijklmnopq",
-        "work", // It's taken.
+        taken,
     ];
     for label in bad {
         let added = store.add_login(label, url, &key).await;
@@ -357,7 +521,6 @@ async fn a_profile_with_an_unknown_login_is_refused() {
     let error = format!("{:?}", added.unwrap_err());
     assert!(error.contains("nobody"), "{error}");
     assert!(!store.opens("a", &app_key("a")).await.unwrap());
-    // Nothing is left of it, so it can be added again.
     add_profile(&store, "a", &["work"]).await;
     assert!(store.opens("a", &app_key("a")).await.unwrap());
 }
@@ -366,7 +529,7 @@ async fn a_profile_with_an_unknown_login_is_refused() {
 async fn a_wrong_key_file_is_explained() {
     let database = empty_database().await;
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-wrong-key-file");
-    let _ = fs::remove_dir_all(&folder); // A failed run leaves it behind.
+    let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let error = || {
         let done = program("seed", &database, &folder)
@@ -395,10 +558,11 @@ async fn odd_text_from_outside_breaks_nothing() {
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
 
-    // Postgres can't hold the first, or look up the second.
-    let odd = ["x\0", &"x".repeat(10_000)];
+    let with_a_zero = "x\0";
+    let too_long_for_an_index = "x".repeat(10_000);
+    let odd = [with_a_zero, &too_long_for_an_index];
     let names = plain(&[odd[0], odd[1], "y"]);
-    store.save_tools(work, &names).await.unwrap();
+    store.replace_tools(work, &names).await.unwrap();
 
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
     for name in odd {
@@ -407,4 +571,106 @@ async fn odd_text_from_outside_breaks_nothing() {
     }
     assert!(Store::can_hold("y"));
     assert!(!store.opens("a\0", &app_key("a")).await.unwrap());
+}
+
+#[tokio::test]
+async fn an_app_hears_soon_that_the_database_is_down() {
+    let nobody_listens = "postgres://postgres:postgres@127.0.0.1:1/postgres";
+    let started = Instant::now();
+    let error = try_to_open(nobody_listens.to_owned()).await.err().unwrap();
+    assert!(error.to_string().contains("can't be reached"), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn an_app_session_is_nobodys_until_it_is_given_to_one_app() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let state = SessionState::new(InitializeRequestParams::default());
+    store.store("session", &state).await.unwrap();
+    let [owner, other] = ["owner", "other"].map(|name| Caller(name.to_owned()));
+    let may_use = async |caller| store.use_app_session("session", caller).await.unwrap();
+    let give = async |caller| store.give_app_session("session", caller).await.unwrap();
+
+    assert!(!may_use(&owner).await);
+    assert!(give(&owner).await);
+    assert!(may_use(&owner).await);
+
+    assert!(!give(&other).await);
+    assert!(!may_use(&other).await);
+    assert!(may_use(&owner).await);
+}
+
+async fn proxy_with_an_app() -> (Proxy, Session, SmallApp, Tokens) {
+    let profile = json!({ "id": PROFILE, "logins": [], "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": [], "profiles": [profile] })).await;
+    let me = proxy.signed_in().await;
+    let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &proxy.url()).await;
+    (proxy, me, app, tokens)
+}
+
+#[tokio::test]
+async fn a_first_use_and_a_repeated_renewal_at_once_dont_deadlock() {
+    let (proxy, _, app, first) = proxy_with_an_app().await;
+    let renewed = Tokens::from(&app.renew(&proxy, &first).await);
+    proxy.sql(
+        "create function wait_for_the_renewal() returns trigger language plpgsql as $$ begin
+           for tenth in 1..100 loop
+             exit when exists (select from pg_locks where not granted);
+             perform pg_sleep(0.1);
+           end loop;
+           return null;
+         end $$;
+         create trigger wait_for_the_renewal after update on app_tokens for each row
+           when (old.first_used_at is null and new.first_used_at is not null)
+           execute function wait_for_the_renewal()",
+    );
+    let renew_during_the_use = async {
+        let used = "exists (select from pg_stat_activity where wait_event = 'PgSleep')";
+        wait_for("The first use", async || proxy.holds(used).then_some(())).await;
+        app.renew(&proxy, &first).await
+    };
+    let url = proxy.url();
+    let (used, again) = tokio::join!(
+        Proxy::list_tools(&url, &renewed.access),
+        renew_during_the_use
+    );
+    assert_eq!(used.status, 200, "{used:?}");
+    assert_eq!(Tokens::from(&again).access, renewed.access);
+}
+
+#[tokio::test]
+async fn the_last_use_of_an_app_is_written_down_once_a_minute() {
+    let (proxy, me, _, tokens) = proxy_with_an_app().await;
+    let last_use_after_a_call = async || {
+        let reply = Proxy::list_tools(&proxy.url(), &tokens.access).await;
+        assert_eq!(reply.status, 200, "{reply:?}");
+        me.apps(PROFILE).await[0]["last_used_at"].clone()
+    };
+    let first = last_use_after_a_call().await;
+    assert!(first.is_string(), "{first}");
+    proxy.wait(30);
+    assert_eq!(last_use_after_a_call().await, first);
+    proxy.wait(31);
+    assert_ne!(last_use_after_a_call().await, first);
+}
+
+#[tokio::test]
+async fn the_cleaning_leaves_what_a_lost_answer_needs_to_be_repeated() {
+    let (mut proxy, _, app, first) = proxy_with_an_app().await;
+    let lost = Tokens::from(&app.renew(&proxy, &first).await);
+    proxy.wait(2 * 60 * 60);
+    proxy.sql(
+        "insert into app_tokens (hash, access_id, ends_at)
+         select 'long over', id, now() - interval '1 year' from app_access",
+    );
+    proxy.restart().await;
+    wait_for("The cleaning", async || {
+        let cleaned = "not exists (select from app_tokens where hash = 'long over')";
+        proxy.holds(cleaned).then_some(())
+    })
+    .await;
+
+    let again = Tokens::from(&app.renew(&proxy, &first).await);
+    assert_eq!(again.access, lost.access);
 }

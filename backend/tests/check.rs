@@ -1,5 +1,3 @@
-//! Which servers can be used, and what someone hears about the others.
-
 mod common;
 
 use axum::{
@@ -24,7 +22,6 @@ use std::{
 };
 use tokio::net::TcpListener;
 
-/// Listens at every address of this machine and closes each connection at once.
 struct Trap {
     port: u16,
     connections: Arc<AtomicUsize>,
@@ -49,7 +46,6 @@ impl Trap {
     }
 }
 
-/// Why this URL can't be used.
 async fn reason(client: &reqwest::Client, url: &str) -> String {
     match usable(client, url).await {
         Ok(_) => panic!("{url} can be used"),
@@ -82,14 +78,12 @@ async fn localhost_is_refused_in_every_form() {
     }
     assert_eq!(trap.sprung(), 0);
 
-    // It would have noticed one.
     let url = format!("http://{}:{}/mcp", outside(), trap.port);
     let reason = reason(&client, &url).await;
     assert!(reason.contains("can't be reached"), "{reason}");
-    assert_eq!(trap.sprung(), 1);
+    assert_eq!(trap.sprung(), 1, "the trap notices nothing");
 }
 
-/// A login like that can only come from before, or from a name that led somewhere else then.
 #[tokio::test]
 async fn a_saved_name_cant_lead_to_localhost_either() {
     let trap = Trap::set().await;
@@ -106,13 +100,11 @@ async fn a_saved_name_cant_lead_to_localhost_either() {
     assert!(reply.text.contains("can't be reached"), "{reply:?}");
     assert_eq!(trap.sprung(), 0);
 
-    // It would have noticed one.
     let proxy = start(&outside().to_string()).await;
     proxy.call(&call).await;
-    assert_ne!(trap.sprung(), 0);
+    assert_ne!(trap.sprung(), 0, "the trap notices nothing");
 }
 
-/// A server that answers in the way that the path says.
 async fn odd_server() -> String {
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -131,8 +123,8 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         let body = Body::from_stream(stream::iter(parts));
         ([("content-type", kind)], body).into_response()
     };
-    // It ends properly, but the answer never came.
-    let end = ([("content-type", "text/event-stream")], Body::empty()).into_response();
+    let ends_without_an_answer =
+        ([("content-type", "text/event-stream")], Body::empty()).into_response();
     let challenge = [("www-authenticate", "Bearer")];
     let result = |mut result: Value| {
         result["resultType"] = json!("complete");
@@ -143,18 +135,18 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         "401/challenge" => (StatusCode::UNAUTHORIZED, challenge).into_response(),
         "403" => StatusCode::FORBIDDEN.into_response(),
         "403/challenge" => (StatusCode::FORBIDDEN, challenge).into_response(),
+        "303" => Redirect::to("/404").into_response(),
         "404" => StatusCode::NOT_FOUND.into_response(),
         "503" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         "html" => Html("<h1>Welcome</h1>").into_response(),
         "half" => half("application/json"),
         "half/stream" => half("text/event-stream"),
-        "end/stream" => end,
+        "end/stream" => ends_without_an_answer,
         "silence" => std::future::pending().await,
-        // Only the first message says what kind of server it is.
         "tools/401" if !discovers => StatusCode::UNAUTHORIZED.into_response(),
         "tools/half" if !discovers => half("application/json"),
         "tools/half/stream" if !discovers => half("text/event-stream"),
-        "tools/end/stream" if !discovers => end,
+        "tools/end/stream" if !discovers => ends_without_an_answer,
         "tools/silence" if !discovers => std::future::pending().await,
         "tools/none" if !discovers => {
             let error = json!({ "code": -32601, "message": "made-up-key-detail" });
@@ -176,6 +168,7 @@ async fn each_reason_is_named() {
     let server = odd_server().await;
     let client = upstream::client().unwrap();
     let at = |how: &str| format!("{server}/{how}");
+    let with_login = |login: &str| at("404").replace("//", &format!("//{login}@"));
     let to_localhost = format!("localhost:{}/mcp", trap.port);
     let elsewhere = format!("{}:{}/mcp", outside(), trap.port);
     let cases = [
@@ -187,6 +180,7 @@ async fn each_reason_is_named() {
         (at("404"), "isn't an MCP server"),
         (at("html"), "isn't an MCP server"),
         (at("tools/none"), "isn't an MCP server"),
+        (at("303"), "leads to another one"),
         (at(&to_localhost), "leads to another one"),
         (at(&elsewhere), "leads to another one"),
         (at("503"), "can't be reached"),
@@ -205,10 +199,9 @@ async fn each_reason_is_named() {
         ("notes.example:80/mcp".into(), "isn't a web address"),
         ("ftp://notes.example/mcp".into(), "isn't a web address"),
         (String::new(), "isn't a web address"),
-        (
-            server.replace("//", "//me:made-up-key-a@") + "/404",
-            "needs a sign-in",
-        ),
+        (with_login("me:made-up-key-a"), "needs a sign-in"),
+        (with_login("made-up-key-a"), "needs a sign-in"),
+        (with_login(":made-up-key-a"), "needs a sign-in"),
     ];
     let started = Instant::now();
     let reasons = join_all(cases.iter().map(|(url, _)| reason(&client, url))).await;
@@ -221,7 +214,6 @@ async fn each_reason_is_named() {
     assert_eq!(trap.sprung(), 0);
 }
 
-/// The server took so long to list its tools that the app heard "didn't work", as if it had to sign in again.
 #[tokio::test]
 async fn a_server_that_stalls_cant_be_reached() {
     let server = odd_server().await;
@@ -243,26 +235,36 @@ async fn a_server_that_can_be_used_shows_its_tools() {
     let server = TestServer::open().await;
     let client = upstream::client().unwrap();
     let url = format!(" {}#part", server.url());
-    let mut found = usable(&client, &url)
+    let found = usable(&client, &url)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    found.tools.sort();
+    let mut tools: Vec<_> = found
+        .tools
+        .into_iter()
+        .map(|tool| (tool.name, tool.wants_headers))
+        .collect();
+    tools.sort();
     assert_eq!(found.url.as_str(), server.url());
     let expected = ["delete", "delete_all", "search", "send", "visit"];
-    assert_eq!(found.tools, expected.map(|tool| (tool.to_owned(), false)));
+    assert_eq!(tools, expected.map(|tool| (tool.to_owned(), false)));
 }
 
 #[tokio::test]
 async fn it_notices_which_tools_want_headers() {
     let server = TestServer::routing().await;
     let client = upstream::client().unwrap();
-    let mut found = usable(&client, &server.url())
+    let found = usable(&client, &server.url())
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    found.tools.sort();
+    let mut tools: Vec<_> = found
+        .tools
+        .into_iter()
+        .map(|tool| (tool.name, tool.wants_headers))
+        .collect();
+    tools.sort();
     let expected = [("route", true), ("search", false), ("send", false)];
     assert_eq!(
-        found.tools,
+        tools,
         expected.map(|(tool, wants)| (tool.to_owned(), wants))
     );
 }

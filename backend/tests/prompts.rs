@@ -1,6 +1,3 @@
-//! Questions that a server asks before it does something, as apps on both versions get them.
-//! What the server has deleted, and the calls in its record, are the judge.
-
 mod common;
 
 use axum::{
@@ -12,30 +9,31 @@ use common::{
     old_app::{OldApp, answer},
     *,
 };
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::Barrier, task::JoinSet, time::sleep};
+use tokio::{
+    net::TcpListener,
+    sync::Barrier,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 
-/// The key of another app on the same profile.
-const THIRD_APP_KEY: &str = "made-up-key-third-app";
+const KEY_OF_ANOTHER_APP: &str = "made-up-key-third-app";
 
-/// Whether the server deleted this for the app that was asked, or says that it didn't.
 fn deleted(answer: &Value) -> bool {
     let text = answer["result"]["content"][0]["text"].as_str();
     text.unwrap_or_else(|| panic!("no result: {answer}"))
         .contains("deleted")
 }
 
-/// What the app shows for an open question.
 fn message(question: &Value) -> &str {
     question["params"]["message"].as_str().unwrap()
 }
 
-/// Calls as an app on the newest version, which adds the answers and the state to the call itself.
 async fn new_app(proxy: &Proxy, call: &Call, more: Value) -> Reply {
     let mut parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
     for (name, value) in more.as_object().unwrap() {
@@ -47,8 +45,7 @@ async fn new_app(proxy: &Proxy, call: &Call, more: Value) -> Reply {
         .await
 }
 
-/// How often the server was called with this text, and from which accounts.
-async fn callers(server: &TestServer, text: &str) -> Vec<String> {
+async fn accounts_that_sent(server: &TestServer, text: &str) -> Vec<String> {
     let calls = server.calls().await.into_iter();
     calls
         .filter(|call| call.text.as_deref() == Some(text))
@@ -56,8 +53,6 @@ async fn callers(server: &TestServer, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Gives each of these calls to an app of its own, old and new by turns, and answers all of them after all are asked.
-/// Every other pair of old ones shares a session. Returns what the person allowed.
 async fn ask_all_at_once(proxy: &Arc<Proxy>, calls: Vec<Call>) -> Vec<String> {
     let mut random = random();
     let everyone = Arc::new(Barrier::new(calls.len()));
@@ -72,12 +67,14 @@ async fn ask_all_at_once(proxy: &Arc<Proxy>, calls: Vec<Call>) -> Vec<String> {
             allowed.push(call.text.clone());
         }
         let expected = format!("[{}] Delete {}?", call.login, call.text);
-        if number % 2 == 0 {
+        let app_is_old = number % 2 == 0;
+        let next_old_app_shares_the_session = number % 8 == 0;
+        if app_is_old {
             let app = match shared.take() {
                 Some(app) => app,
                 None => {
                     let app = Arc::new(OldApp::open(&proxy, APP_KEY).await);
-                    if number % 8 == 0 {
+                    if next_old_app_shares_the_session {
                         shared = Some(Arc::clone(&app));
                     }
                     app
@@ -85,7 +82,9 @@ async fn ask_all_at_once(proxy: &Arc<Proxy>, calls: Vec<Call>) -> Vec<String> {
             };
             running.spawn(async move {
                 let mut running = app.begin(&call).await;
-                let question = running.question().await;
+                let question = timeout(Duration::from_secs(30), running.question())
+                    .await
+                    .expect("the question didn't come on the stream of its call");
                 assert_eq!(message(&question), expected);
                 everyone.wait().await;
                 sleep(wait).await;
@@ -129,7 +128,11 @@ async fn each_question_reaches_its_own_call() {
     assert_eq!(deleted, allowed);
     assert!(!allowed.is_empty() && allowed.len() < texts.len());
     for text in texts {
-        assert_eq!(callers(&server, &text).await, ["work"; 2], "{text}");
+        assert_eq!(
+            accounts_that_sent(&server, &text).await,
+            ["work"; 2],
+            "{text}"
+        );
     }
 }
 
@@ -152,7 +155,7 @@ async fn the_answer_goes_through_the_right_login() {
     deleted.sort();
     assert_eq!(deleted, allowed);
     for call in calls {
-        let accounts = callers(&server, &call.text).await;
+        let accounts = accounts_that_sent(&server, &call.text).await;
         assert_eq!(accounts, [&*call.login; 2], "{call:?}");
     }
 }
@@ -172,13 +175,11 @@ async fn an_app_that_leaves_does_nothing() {
             "loses its connection" => drop(call),
             _ => {
                 app.cancel(&call).await;
-                // Too late.
                 app.answer(&question, "accept").await;
             }
         }
         left.push(way);
     }
-    // One that stays, so it's clear that an answer would have had an effect.
     let app = OldApp::open(&proxy, APP_KEY).await;
     let mut call = app.begin(&Call::new("work", "delete", "stays")).await;
     let question = call.question().await;
@@ -188,7 +189,7 @@ async fn an_app_that_leaves_does_nothing() {
     sleep(Duration::from_secs(5)).await;
 
     for way in left {
-        assert_eq!(callers(&server, way).await.len(), 1, "{way}");
+        assert_eq!(accounts_that_sent(&server, way).await.len(), 1, "{way}");
     }
     assert_eq!(server.deleted().await, ["stays"]);
 }
@@ -213,7 +214,7 @@ async fn an_answer_that_is_no_yes_does_nothing() {
     let expected = "The login \"work\" asked a question that nobody answered, so nothing was done.";
     assert_eq!(end["error"]["message"], expected);
 
-    assert_eq!(callers(&server, "broken").await.len(), 1);
+    assert_eq!(accounts_that_sent(&server, "broken").await.len(), 1);
     assert_eq!(server.deleted().await, [""; 0]);
 }
 
@@ -222,20 +223,18 @@ async fn a_session_belongs_to_its_app() {
     let server = TestServer::asking(&["work"]).await;
     let proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
     proxy.sql(&format!(
-        "insert into app_keys values (sha256('{THIRD_APP_KEY}'), '{PROFILE}')"
+        "insert into app_keys values (sha256('{KEY_OF_ANOTHER_APP}'), '{PROFILE}')"
     ));
     let owner = OldApp::open(&proxy, APP_KEY).await;
     let mut call = owner.begin(&Call::new("work", "delete", "mine")).await;
     let question = call.question().await;
     let before = server.record().await;
 
-    // An app on the same profile, and one that has its own.
-    let mut others = [
-        OldApp::open(&proxy, THIRD_APP_KEY).await,
-        OldApp::open(&proxy, THIRD_APP_KEY).await,
-    ];
-    others[1].key = OTHER_APP_KEY.into();
-    others[1].url = proxy.url().replace(PROFILE, "another1");
+    let on_same_profile = OldApp::open(&proxy, KEY_OF_ANOTHER_APP).await;
+    let mut on_other_profile = OldApp::open(&proxy, KEY_OF_ANOTHER_APP).await;
+    on_other_profile.key = OTHER_APP_KEY.into();
+    on_other_profile.url = proxy.url().replace(PROFILE, "another1");
+    let mut others = [on_same_profile, on_other_profile];
     let mut random = random();
     let made_up = (0..50).map(|_| {
         let digits = format!("{:032x}", random.u128(..));
@@ -260,9 +259,18 @@ async fn a_session_belongs_to_its_app() {
             }
         }
     }
+    let unreadable = HeaderValue::from_bytes(b"\xff").unwrap();
+    let request = reqwest::Client::new()
+        .post(&owner.url)
+        .bearer_auth(APP_KEY)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25")
+        .header("mcp-session-id", unreadable)
+        .json(&send);
+    let status = request.send().await.unwrap().status();
+    assert_eq!(status, StatusCode::NOT_FOUND, "an unreadable session");
 
     assert_eq!(server.record().await, before);
-    // The owner's session and its question are as they were.
     assert_eq!(
         owner.answer(&question, "accept").await,
         StatusCode::ACCEPTED
@@ -284,7 +292,6 @@ async fn a_session_survives_a_restart() {
     for round in 0..5 {
         proxy.restart().await;
 
-        // An app may continue with several calls at once.
         let mut running = JoinSet::new();
         for number in 0..20 {
             let app = Arc::clone(&app);
@@ -302,7 +309,6 @@ async fn a_session_survives_a_restart() {
     assert_eq!(server.deleted().await.len(), 100);
 }
 
-/// An app can still show a question from before a restart, and the session is the same.
 #[tokio::test]
 async fn a_yes_from_before_a_restart_answers_nothing_else() {
     let server = TestServer::asking(&["work"]).await;
@@ -325,12 +331,14 @@ async fn a_yes_from_before_a_restart_answers_nothing_else() {
     sleep(Duration::from_secs(2)).await;
     assert_eq!(server.deleted().await, [""; 0]);
 
-    // The new one still waits for its own answer. Some apps send the number back as text.
     let number = question["id"].as_u64().unwrap();
     assert!(number < 1 << 53, "JavaScript rounds {number}");
     let as_text = json!({ "id": number.to_string() });
     app.answer(&as_text, "accept").await;
-    assert!(deleted(&call.next().await.unwrap()));
+    let end = timeout(Duration::from_secs(30), call.next())
+        .await
+        .expect("a number sent back as text answers nothing");
+    assert!(deleted(&end.unwrap()));
     assert_eq!(server.deleted().await, ["new"]);
 }
 
@@ -353,7 +361,6 @@ async fn a_session_that_nobody_uses_ends_after_a_week() {
     assert_eq!(status(&unused).await, StatusCode::NOT_FOUND);
     assert_eq!(status(&used).await, StatusCode::OK);
 
-    // What has expired is deleted at the start, and then once a day.
     assert!(proxy.stored().contains(&unused.session));
     proxy.restart().await;
     wait_for("The end of the unused session", async || {
@@ -402,12 +409,11 @@ const OTHER_KIND: &str = "The login \"work\" asked for something that isn't a fo
 
 #[tokio::test]
 async fn an_unknown_kind_of_question_is_refused() {
-    // A server that keeps to the rules, and one that asks no matter what the app can do.
     let server = TestServer::asking(&["work"]).await;
     let polite = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
     let scripted = ScriptedServer::start().await;
     let rude = scripted.proxy().await;
-    let ask = |request: Value| wants(json!({ "other": request }));
+    let ask = |request: Value| asking_for(json!({ "other": request }));
     let page = json!({ "mode": "url", "message": "Open this", "url": "https://example.com", "elicitationId": "1" });
     let model = json!({ "messages": [], "maxTokens": 9 });
     let calls = [
@@ -447,7 +453,7 @@ async fn an_app_that_cant_show_questions_is_told() {
     let form =
         json!({ "message": "Sure?", "requestedSchema": { "type": "object", "properties": {} } });
     let question = json!({ "method": "elicitation/create", "params": form });
-    let asks = wants(json!({ "sure": question })).to_string();
+    let asks = asking_for(json!({ "sure": question })).to_string();
 
     for (proxy, call) in [
         (&polite, Call::new("work", "delete", "unseen")),
@@ -463,17 +469,14 @@ async fn an_app_that_cant_show_questions_is_told() {
     assert_eq!(server.deleted().await, [""; 0]);
 }
 
-/// A server that answers each call with what the call's text says. Is that a list, it goes through it call by call.
 struct ScriptedServer {
     url: String,
     calls: Calls,
 }
 
-/// The parameters of each call.
 type Calls = Arc<Mutex<Vec<Value>>>;
 
-/// An answer that asks for these.
-fn wants(requests: Value) -> Value {
+fn asking_for(requests: Value) -> Value {
     json!({ "resultType": "input_required", "inputRequests": requests })
 }
 
@@ -495,7 +498,6 @@ impl ScriptedServer {
         Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await
     }
 
-    /// With `?slow` in its address, it takes its time to say what it can do.
     async fn answer(
         State(calls): State<Calls>,
         RawQuery(query): RawQuery,
@@ -535,11 +537,11 @@ impl ScriptedServer {
     }
 }
 
-/// The states that came with the calls, and the calls' answers to questions.
-fn sent(server: &ScriptedServer) -> Vec<(Value, Value)> {
+fn take_states_and_answers(server: &ScriptedServer) -> Vec<(Value, Value)> {
     let calls = std::mem::take(&mut *server.calls.lock().unwrap());
-    let sent = |call: &Value| (call["requestState"].clone(), call["inputResponses"].clone());
-    calls.iter().map(sent).collect()
+    let take_states_and_answers =
+        |call: &Value| (call["requestState"].clone(), call["inputResponses"].clone());
+    calls.iter().map(take_states_and_answers).collect()
 }
 
 #[tokio::test]
@@ -557,54 +559,78 @@ async fn a_server_that_isnt_ready_is_called_again() {
         .map(|state| (state, json!(null)))
         .collect();
 
-    // Ten times is all right.
     let patient = Call::new("work", "send", &json!(answers).to_string());
     let end = app.call(&patient).await;
     assert_eq!(end["result"]["content"][0]["text"], "done", "{end}");
-    assert_eq!(sent(&server), states);
+    assert_eq!(take_states_and_answers(&server), states);
 
-    // More isn't.
     let never = Call::new("work", "send", &later("never".into()).to_string());
     let end = app.call(&never).await;
     let expected = "The login \"work\" didn't work.";
     assert_eq!(end["error"]["message"], expected, "{end}");
-    assert_eq!(sent(&server).len(), 11);
+    assert_eq!(take_states_and_answers(&server).len(), 11);
 
-    // An app on the newest version does that itself.
     let reply = new_app(&proxy, &patient, json!({ "requestState": "from before" })).await;
     let result = &reply.message["result"];
     assert_eq!(result["requestState"], "state 1", "{reply:?}");
-    assert_eq!(sent(&server), [(json!("from before"), json!(null))]);
+    assert_eq!(
+        take_states_and_answers(&server),
+        [(json!("from before"), json!(null))]
+    );
 }
 
 #[tokio::test]
-async fn a_cancelled_call_isnt_sent_anymore() {
-    // While the server isn't ready.
-    let mut server = ScriptedServer::start().await;
+async fn a_call_cancelled_while_the_server_isnt_ready_isnt_repeated() {
+    let server = ScriptedServer::start().await;
     let proxy = server.proxy().await;
     let app = OldApp::open(&proxy, APP_KEY).await;
     let later = json!({ "resultType": "input_required", "requestState": "later" });
     let mut answers = vec![later; 6];
     answers.push(json!({ "resultType": "complete" }));
     let send = Call::new("work", "send", &json!(answers).to_string());
+    let time_for_all_answers = Duration::from_secs(3);
     let call = app.begin(&send).await;
     while server.calls.lock().unwrap().is_empty() {
         sleep(Duration::from_millis(10)).await;
     }
     app.cancel(&call).await;
-    // Long enough for all of them.
-    sleep(Duration::from_secs(3)).await;
-    let calls = sent(&server).len();
+    sleep(time_for_all_answers).await;
+    let calls = take_states_and_answers(&server).len();
     assert!(calls < answers.len(), "it was called {calls} times");
+}
 
-    // While the proxy connects.
+#[tokio::test]
+async fn a_call_cancelled_while_the_proxy_connects_isnt_sent() {
+    let mut server = ScriptedServer::start().await;
     server.url += "?slow";
     let proxy = server.proxy().await;
     let app = OldApp::open(&proxy, APP_KEY).await;
+    let done = json!({ "resultType": "complete" }).to_string();
+    let send = Call::new("work", "send", &done);
     let call = app.begin(&send).await;
     app.cancel(&call).await;
     sleep(Duration::from_secs(3)).await;
-    assert_eq!(sent(&server), []);
+    assert_eq!(take_states_and_answers(&server), []);
+
+    app.call(&send).await;
+    assert_eq!(take_states_and_answers(&server).len(), 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_call_stops_waiting_for_its_answer() {
+    let server = TestServer::asking(&["work"]).await;
+    let proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut call = app.begin(&Call::new("work", "delete", "ignored")).await;
+    call.question().await;
+    app.cancel(&call).await;
+
+    wait_for("The end of the cancelled call", async || {
+        let ended = "asked a question that nobody answered, so nothing was done.";
+        proxy.logs().contains(ended).then_some(())
+    })
+    .await;
+    assert_eq!(server.deleted().await, [""; 0]);
 }
 
 #[tokio::test]
@@ -617,10 +643,10 @@ async fn every_question_of_one_answer_is_asked() {
         let form = json!({ "mode": "form", "message": text, "requestedSchema": schema });
         json!({ "method": "elicitation/create", "params": form })
     };
-    let mut asks = wants(json!({ "a": question("First?"), "b": question("Second?") }));
+    let mut asks = asking_for(json!({ "a": question("First?"), "b": question("Second?") }));
     asks["requestState"] = json!("both");
-    // Some servers leave out the content when there's nothing to say.
-    let script = json!([asks, { "resultType": "complete" }]);
+    let without_content = json!({ "resultType": "complete" });
+    let script = json!([asks, without_content]);
 
     let mut call = app
         .begin(&Call::new("work", "send", &script.to_string()))
@@ -637,5 +663,8 @@ async fn every_question_of_one_answer_is_asked() {
 
     let answers = json!({ "a": answer("decline"), "b": answer("accept") });
     let nothing = (json!(null), json!(null));
-    assert_eq!(sent(&server), [nothing, (json!("both"), answers)]);
+    assert_eq!(
+        take_states_and_answers(&server),
+        [nothing, (json!("both"), answers)]
+    );
 }

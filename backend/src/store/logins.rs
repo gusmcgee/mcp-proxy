@@ -1,26 +1,19 @@
-//! Logins, each with its own key.
-
 use super::Store;
 use anyhow::Context;
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::FromRow;
 use url::Url;
 
-/// One account on a server.
 pub struct Login {
     pub id: i64,
     pub label: String,
-    /// The whole address. It can hold a key, so it isn't shown or logged.
     pub url: String,
-    /// None if its server needs no sign-in.
     pub key: Option<SecretString>,
-    /// Whether the names of its tools have ever been saved.
     pub tools_read: bool,
 }
 
-/// A login as Postgres holds it.
 #[derive(FromRow)]
-pub(super) struct Row {
+pub(super) struct LoginRow {
     id: i64,
     label: String,
     url: String,
@@ -37,7 +30,6 @@ impl Store {
         key: &SecretString,
     ) -> anyhow::Result<i64> {
         let mut transaction = self.pool.begin().await?;
-        // The key is encrypted for this one id, so the row has to exist first.
         let id = sqlx::query_scalar(
             "insert into logins (label, url, key_encrypted) values ($1, $2, '') returning id",
         )
@@ -47,16 +39,15 @@ impl Store {
         .await?;
         sqlx::query("update logins set key_encrypted = $2 where id = $1")
             .bind(id)
-            .bind(self.encrypt(id, key.expose_secret())?)
+            .bind(self.encrypt_for(id, key.expose_secret())?)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
         Ok(id)
     }
 
-    /// The logins of a profile, by label.
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
-        let rows: Vec<Row> = sqlx::query_as(
+        let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
@@ -67,9 +58,9 @@ impl Store {
         rows.into_iter().map(|row| self.login(row)).collect()
     }
 
-    pub(super) fn login(&self, row: Row) -> anyhow::Result<Login> {
+    pub(super) fn login(&self, row: LoginRow) -> anyhow::Result<Login> {
         let open = |stored: Vec<u8>| {
-            self.decrypt(row.id, &stored)
+            self.decrypt_for(row.id, &stored)
                 .with_context(|| format!("the key of the login {:?} can't be used", row.label))
         };
         let url = row.url_encrypted.map(open).transpose()?;
@@ -84,7 +75,6 @@ impl Store {
     }
 }
 
-/// The part of an address that is shown. What comes after the port can hold a key, and so can a user name.
 pub(super) fn origin(url: &str) -> String {
     Url::parse(url).map_or_else(|_| String::new(), |url| url.origin().ascii_serialization())
 }

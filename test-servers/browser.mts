@@ -26,6 +26,11 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
   fill: ({ name, value }) => page.getByLabel(name!, { exact: true }).fill(value!),
   choose: ({ name, value }) => choose(page.getByRole("combobox", { name, exact: true }), value!),
   press: (instruction) => within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).click(),
+  follow: ({ name }) => page.getByRole("link", { name, exact: true }).click(),
+  pick: async (instruction) => {
+    await within(page, instruction).getByRole("button", { name: /^More for / }).click();
+    await page.getByRole("menuitem", { name: instruction.name, exact: true }).click();
+  },
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
   gone: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor({ state: "detached" }),
   /** The page's error, once it shows one. */

@@ -7,8 +7,7 @@ import { queryClient, Refused } from "../src/api";
 
 const DASHBOARD = "http://localhost:4173";
 
-/** Stands in for the backend while `use` runs. Every request gets this answer. Returns the requests. */
-async function withBackend(status: number, answer: object | null, use: () => Promise<unknown>) {
+async function withBackend(status: number, answer: object | null, visit: () => Promise<unknown>) {
   const requests: (Pick<IncomingMessage, "method" | "url" | "headers"> & { body: string })[] = [];
   const server = createServer(async (request, response) => {
     const { method, url, headers } = request;
@@ -19,7 +18,7 @@ async function withBackend(status: number, answer: object | null, use: () => Pro
   server.listen(4174);
   await once(server, "listening");
   try {
-    await use();
+    await visit();
   } finally {
     server.close();
     server.closeAllConnections();
