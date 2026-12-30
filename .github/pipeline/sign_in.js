@@ -1,8 +1,9 @@
-// Sets the dashboard's password with CODE, the one-time code, then signs in with it, as a reviewer will.
-// ADDRESS is the app's. Exit 0: it works. 2: nobody can sign in. 1: the browser itself doesn't work.
 const { chromium } = require("/app/node_modules/playwright");
 
-const { ADDRESS, PASSWORD, CODE } = process.env;
+const { ADDRESS, PASSWORD, CODE: ONE_TIME_CODE } = process.env;
+
+const BROWSER_IS_BROKEN = 1;
+const NOBODY_CAN_SIGN_IN = 2;
 
 async function enter(page, fields, button) {
   const fill = (name, text) => page.getByLabel(name, { exact: true }).fill(text);
@@ -16,19 +17,19 @@ async function enter(page, fields, button) {
 
 (async () => {
   const browser = await chromium.launch({ channel: "chromium", args: ["--no-sandbox"] });
-  // Each has a page of its own that remembers nothing of the other, however the app keeps someone signed in.
-  let page = await browser.newPage();
+  const openAsSomeoneNew = () => browser.newPage();
+  let page = await openAsSomeoneNew();
   try {
-    await enter(page, { "One-time code": CODE, "New password": PASSWORD }, "Set password");
-    page = await browser.newPage();
+    await enter(page, { "One-time code": ONE_TIME_CODE, "New password": PASSWORD }, "Set password");
+    page = await openAsSomeoneNew();
     await enter(page, { Password: PASSWORD }, "Sign in");
   } catch (error) {
     const text = await page.innerText("body").catch(() => "");
     console.log(`The browser can't sign in: ${error}\n\nThe page says:\n${text}`);
-    process.exit(2);
+    process.exit(NOBODY_CAN_SIGN_IN);
   }
   process.exit(0);
 })().catch((error) => {
   console.log(`${error}`);
-  process.exit(1);
+  process.exit(BROWSER_IS_BROKEN);
 });

@@ -1,4 +1,3 @@
-"""planted_bugs.py on a small real project, because the ways to miss something are in cargo and git."""
 import subprocess
 import sys
 import tempfile
@@ -28,7 +27,6 @@ fn reads_the_other_folder() {
 
 
 def patch(line, instead, must_fail="doubles", before=CODE, path="backend/src/lib.rs"):
-    """What `git diff` prints for one changed line of the code, below the name of the test."""
     lines = before.splitlines()
     at = lines.index(line)
     changed = [f" {text}" for text in lines]
@@ -45,12 +43,12 @@ BUG = patch("    number * 2", "    number * 3")
 NO_BUG = patch("// Nothing yet.", "// Still nothing.", before=NOTES, path="backend/src/notes.rs")
 
 
-class PlantedBugs(unittest.TestCase):
+class PlantedInASmallRealProject(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        # As in the real repository, where git would otherwise skip a patch below its top folder without a word.
+        # Below the top folder of a repository, `git apply` skips files without a word.
         subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
         self.write("backend/Cargo.toml", '[package]\nname = "small"\nversion = "0.0.0"\nedition = "2024"\n')
         self.write("backend/src/lib.rs", CODE)
@@ -76,13 +74,11 @@ class PlantedBugs(unittest.TestCase):
         self.assertIn("tripled: noticed", output)
         self.assertEqual((self.root / "backend/src/lib.rs").read_text(), CODE)
 
-    def test_a_bug_that_nothing_notices_is_red(self):
-        # The first one is noticed. It's in another file, so if cargo didn't see that this file is back to normal,
-        # the second would be tested with the first one's code and seem noticed too.
-        code, output = self.run_with(a=BUG, b=NO_BUG)
+    def test_a_bug_that_nothing_notices_is_red_even_after_one_in_another_file_that_was_noticed(self):
+        code, output = self.run_with(first=BUG, second=NO_BUG)
         self.assertEqual(code, 1, output)
-        self.assertIn("a: noticed", output)
-        self.assertIn("b: nothing noticed this bug", output)
+        self.assertIn("first: noticed", output)
+        self.assertIn("second: nothing noticed this bug", output)
 
     def test_a_patch_that_no_longer_fits_is_red(self):
         code, output = self.run_with(old=patch("    number + 2", "    number + 3", before=CODE.replace("*", "+")))
