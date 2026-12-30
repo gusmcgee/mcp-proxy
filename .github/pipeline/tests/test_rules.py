@@ -256,30 +256,20 @@ class Protected(Case):
 
 
 class Tests(Case):
-    TEST = "#[test]\nfn x() {\n    assert_eq!(n(), 3);\n}\n"
-
     def test_deleting_a_test_file_asks(self):
-        self.assert_only_the_reviewer_is_told(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
+        self.assert_only_the_reviewer_is_told(self.judge(File(TESTS, status="D")), "deletes the test file")
 
     def test_renaming_it_so_it_never_runs_asks(self):
-        verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R", before=self.TEST, after=self.TEST))
+        verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R"))
         self.assert_only_the_reviewer_is_told(verdict, "deletes the test file")
 
     def test_the_pipelines_own_tests_still_go_to_the_maintainer(self):
-        verdict = self.judge(File(".github/pipeline/tests/test_a.py", before="def test_a(self):\n    self.assertEqual(n(), 3)\n", after="def test_a(self):\n    n()\n"))
+        verdict = self.judge(File(".github/pipeline/tests/test_a.py", status="D"))
         self.assert_asks(verdict, ".github/pipeline/tests/test_a.py")
         self.assertTrue(verdict["tests"])
 
     def test_moving_it_is_fine(self):
-        self.assert_clean(self.judge(File("app/tests/any.rs", old_path=TESTS, status="R", before=self.TEST, after=self.TEST)))
-
-    def test_loosening_a_test_asks(self):
-        verdict = self.judge(File(TESTS, before=self.TEST, after=self.TEST.replace("3", "4")))
-        self.assert_only_the_reviewer_is_told(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
-
-    def test_tests_inside_app_files_count(self):
-        module = f"#[cfg(test)]\nmod tests {{\n{self.TEST}}}\n"
-        self.assert_only_the_reviewer_is_told(self.judge(File(APP, before=module, after="")), "removes a test")
+        self.assert_clean(self.judge(File("app/tests/any.rs", old_path=TESTS, status="R")))
 
     def test_changing_a_file_that_tests_compare_against_asks(self):
         for f in [File("web/tests/a.snap", removed=["x"], added=["y"]), File("web/tests/a.json", status="D")]:
@@ -287,15 +277,13 @@ class Tests(Case):
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
-        verdict = self.judge(File("app/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
-        self.assert_only_the_reviewer_is_told(verdict, "changes what a test checks")
+        self.assert_only_the_reviewer_is_told(self.judge(File("app/web/a.test.ts", status="D")), "deletes the test file")
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
         self.assert_asks(self.judge(File(APP, added=["#![allow(warnings)]"])), "switches off code warnings")
 
     def test_text_from_the_change_can_neither_notify_anyone_nor_start_a_line(self):
-        test = '#[test]\nfn x() { assert_eq!(a, "@someone\n::error::`x`"); }'
-        reason = self.judge(File(TESTS, before=test, after="#[test]\nfn x() { assert!(b); }"))["tests"][0]
+        reason = self.judge(File("app/tests/@someone\n::error::`x`.rs", status="D"))["tests"][0]
         self.assertNotIn("\n", reason)
         self.assertEqual(reason.count("`"), 2)
         self.assertRegex(reason, "`.*@someone.*`")
@@ -432,10 +420,12 @@ class LoadFromGit(unittest.TestCase):
                 files = {file.path: file for file in self.load().files}
                 self.assertEqual(files[path].added, ["leak();"])
 
-    def test_reads_whole_files_and_commit_messages(self):
-        self.write(APP, "one\n")
+    def test_reads_whole_examples_and_commit_messages(self):
+        self.write(EXAMPLES, "fn a() {}\n")
+        self.base = self.commit()
+        self.write(EXAMPLES, "fn b() {}\n")
         loaded = self.load()
-        self.assertEqual((loaded.files[0].before, loaded.files[0].after), ("one\ntwo\nthree\nfour\nfive\n", "one\n"))
+        self.assertEqual((loaded.files[0].before, loaded.files[0].after), ("fn a() {}\n", "fn b() {}\n"))
         self.assertTrue(loaded.commit_messages.startswith("x\n"))
 
     def test_names_are_never_patterns_and_may_be_any_bytes(self):
