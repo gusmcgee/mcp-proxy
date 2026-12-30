@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SETUP = ROOT / ".claude/cloud-setup.sh"
 CLAUDE = "Co-Authored-By: Claude <noreply@anthropic.com>"
 GUS = "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
+SESSION = "Claude-Session: https://claude.ai/code/session_01AbC"
 
 
 class CloudSetup(unittest.TestCase):
@@ -57,6 +58,15 @@ class CloudSetup(unittest.TestCase):
 
     def test_a_commit_credits_gus_beside_claude(self):
         self.assertEqual(self.commit("-m", f"Add a thing\n\n{CLAUDE}"), ["Add a thing", "", CLAUDE, GUS])
+
+    def test_a_commit_has_no_link_to_the_session(self):
+        for message, expected in [
+            (f"Add a thing\n\nWhy.\n\n{CLAUDE}\n{SESSION}", ["Add a thing", "", "Why.", "", CLAUDE, GUS]),
+            (f"Add a thing\n\n{SESSION}", ["Add a thing", "", GUS]),
+            ("Drop the Claude-Session: line", ["Drop the Claude-Session: line", "", GUS]),
+        ]:
+            with self.subTest(message):
+                self.assertEqual(self.commit("-m", message), expected)
 
     def test_amending_a_commit_credits_gus_only_once(self):
         self.commit("-m", "Add a thing")

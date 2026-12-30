@@ -7,10 +7,12 @@ hooks=${1:-/etc/git-hooks}
 seconds=${2:-200} # The environment cuts off the whole script after 270.
 cd "$(dirname "$0")/.."
 
-# Credit Gus on every commit.
+# Credit Gus on every commit, and take out the link to Claude's session. Claude Code has a setting for the link, but
+# project threads start in the folder above this one, so they don't read the settings here.
 mkdir -p "$hooks"
 cat > "$hooks/prepare-commit-msg" << 'EOF'
 #!/bin/sh
+sed -i '/^Claude-Session: /d' "$1"
 git interpret-trailers --in-place --if-exists addIfDifferent \
   --trailer "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>" "$1"
 EOF
