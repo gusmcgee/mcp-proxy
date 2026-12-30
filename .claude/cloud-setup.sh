@@ -34,8 +34,7 @@ build_images_as_the_tests_do() {
     sleep 0.5
   done
   docker pull "$(grep -o 'postgres:[^"]*@sha256:[^"]*' backend/tests/common/mod.rs)"
-  docker build --network host --build-arg HTTPS_PROXY \
-    ${NODE_EXTRA_CA_CERTS:+"--secret=id=ca,src=$NODE_EXTRA_CA_CERTS"} test-servers
+  docker build ${NODE_EXTRA_CA_CERTS:+"--secret=id=ca,src=$NODE_EXTRA_CA_CERTS"} test-servers
 }
 export -f build_backend build_images_as_the_tests_do
 

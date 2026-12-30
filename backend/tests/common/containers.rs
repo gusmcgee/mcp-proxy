@@ -50,14 +50,7 @@ pub(super) static DASHBOARD: LazyLock<String> = LazyLock::new(|| build("dashboar
 
 fn build(folder: &str, arguments: &[&str]) -> String {
     let mut build = Command::new("docker");
-    build.args([
-        "build",
-        "--quiet",
-        "--network",
-        "host",
-        "--build-arg",
-        "HTTPS_PROXY",
-    ]);
+    build.args(["build", "--quiet"]);
     if let Ok(certificates) = env::var("NODE_EXTRA_CA_CERTS") {
         build.arg(format!("--secret=id=ca,src={certificates}"));
     }

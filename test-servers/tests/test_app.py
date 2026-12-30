@@ -102,6 +102,15 @@ class TheApp(unittest.TestCase):
         mounted = {mount["Name"] for container in json.loads(docker("inspect", *APP.containers())) for mount in container["Mounts"] if mount["Type"] == "volume"}
         self.assertEqual(mounted, set(APP.volumes()), "a container left a volume without a name")
 
+    def test_a_part_that_answers_requests_can_change_nothing_but_its_volumes(self):
+        APP.works("up", "--wait")
+        for part in ("backend", "dashboard"):
+            with self.subTest(part):
+                rights = APP.works("exec", "--no-TTY", part, "grep", "-E", "CapBnd|NoNewPrivs", "/proc/1/status").split()
+                self.assertEqual(rights, ["CapBnd:", "0000000000000000", "NoNewPrivs:", "1"])
+                code, output = APP.compose("exec", "--no-TTY", "--user", "root", part, "touch", "/made-up")
+                self.assertEqual((code, "Read-only file system" in output), (1, True), output)
+
     def test_the_backend_has_a_database_user_of_its_own(self):
         APP.works("up", "--wait")
         APP.set_password(APP.works("logs", "backend"))
