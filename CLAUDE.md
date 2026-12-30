@@ -27,7 +27,7 @@ Now, each copy of the app has one user, who can have several logins to one serve
 
 ## Checks
 
-- Run `uv run .github/pipeline/check_all.py` before you open or update a pull request.
+- Before you push, run the checks your change could break: `uv run .github/pipeline/check_all.py NAME`, with the names from `checks.json`. GitHub runs all of them before a merge, so that's enough where a skill asks for the full test suite.
 - Run Python only through `uv run`, never `python3` or `pip`.
 - Every test must fail when the code it covers is wrong.
 - A library has to earn its place: only common, well-supported ones, and only when they save more than a few lines. Say in the pull request what a new one does and why it's needed.
