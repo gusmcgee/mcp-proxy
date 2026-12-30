@@ -32,8 +32,16 @@ impl OldApp {
     }
 
     pub async fn open_with(proxy: &Proxy, key: &str, capabilities: Value) -> Self {
+        Self::open_at_with(&proxy.url(), key, capabilities).await
+    }
+
+    pub async fn open_at(url: &str, key: &str) -> Self {
+        Self::open_at_with(url, key, json!({})).await
+    }
+
+    async fn open_at_with(url: &str, key: &str, capabilities: Value) -> Self {
         let mut app = Self {
-            url: proxy.url(),
+            url: url.into(),
             key: key.into(),
             session: String::new(),
             last_id: AtomicU64::new(0),
@@ -92,6 +100,26 @@ impl OldApp {
     pub async fn begin(&self, call: &Call) -> Running {
         let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
         self.start("tools/call", parameters).await
+    }
+
+    pub async fn tools(&self) -> Vec<String> {
+        let mut asked = self.start("tools/list", json!({})).await;
+        let answer = asked.next().await.unwrap();
+        let tools = answer["result"]["tools"].as_array();
+        let mut names: Vec<_> = tools
+            .unwrap_or_else(|| panic!("no tools: {answer}"))
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub async fn try_call(&self, call: &Call) -> (bool, String) {
+        let answer = self.call(call).await;
+        let result = &answer["result"];
+        let worked = result["content"].is_array() && result["isError"] != true;
+        (worked, answer.to_string())
     }
 
     pub async fn call(&self, call: &Call) -> Value {

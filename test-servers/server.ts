@@ -1,6 +1,12 @@
 import { createServer, type Server } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { acceptedContent, createMcpHandler, inputRequired, McpServer } from "@modelcontextprotocol/server";
+import {
+  acceptedContent,
+  createMcpHandler,
+  inputRequired,
+  McpServer,
+  type ToolAnnotations,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { signInPages, type SignInPages } from "./sign-in.ts";
 
@@ -13,6 +19,11 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 
   const deletedAfterAYes: string[] = [];
 
+  const says: Record<string, ToolAnnotations> = { search: { readOnlyHint: true } };
+  const added = new Set<string>();
+
+  let silent = false;
+
   const mcp = createMcpHandler(({ authInfo }) => {
     const account = authInfo!.clientId;
     const server = new McpServer({ name: "test-server", version: "1.0.0" });
@@ -23,9 +34,16 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     );
     server.registerTool(
       "search",
-      { description: "Search the messages", inputSchema: z.object({ text }), annotations: { readOnlyHint: true } },
+      { description: "Search the messages", inputSchema: z.object({ text }), annotations: says.search },
       ({ text }) => reply(`${account} found ${text}`),
     );
+    for (const name of added) {
+      server.registerTool(
+        name,
+        { description: "Came later", inputSchema: z.object({ text }), annotations: says[name] },
+        ({ text }) => reply(`${account} used ${name} for ${text}`),
+      );
+    }
     if (settings.routes) {
       const region = z.string().meta({ "x-mcp-header": "Region" });
       server.registerTool(
@@ -85,6 +103,15 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     }
     const body = Buffer.concat(await request.toArray()).toString();
     const message = body ? JSON.parse(body) : {};
+    if (request.url === "/says") {
+      for (const name of Object.keys(message)) if (!(name in says)) added.add(name);
+      Object.assign(says, message);
+      return response.end();
+    }
+    if (request.url === "/silent") {
+      silent = message;
+      return response.end();
+    }
     const change = signIn?.changes[request.url!];
     if (change) {
       change(message);
@@ -95,6 +122,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     const account = (signIn ? found?.account : accountsByKey[key]) ?? null;
     const tool = message.params?.name;
     record.push({ account, method: message.method, tool, text: message.params?.arguments?.text });
+    if (silent) return;
     const openToAnyone = signIn?.anyoneListsTools && message.method !== "tools/call";
     if (!account && !openToAnyone) return response.writeHead(401, signIn?.challenge()).end();
     const missing = found && signIn!.missing(found, tool);

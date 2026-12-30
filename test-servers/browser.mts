@@ -30,6 +30,19 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
       .click();
     await page.getByRole("menuitem", { name: instruction.name, exact: true }).click();
   },
+  tick: ({ name }) => page.getByRole("checkbox", { name, exact: true }).check(),
+  switch: async (instruction) => {
+    const found = within(page, instruction).getByRole("switch", { name: instruction.name, exact: true });
+    const wanted = instruction.value === "on";
+    if ((await found.isChecked()) !== wanted) await found.click();
+    await within(page, instruction)
+      .getByRole("switch", { name: instruction.name, exact: true, checked: wanted })
+      .waitFor();
+  },
+  switches: async (instruction) => {
+    const found = await within(page, instruction).getByRole("switch").all();
+    return Promise.all(found.map(async (one) => [await one.getAttribute("aria-label"), await one.isChecked()]));
+  },
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
   gone: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor({ state: "detached" }),
   error: async () => {

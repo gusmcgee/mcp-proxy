@@ -2,7 +2,10 @@ use crate::common;
 
 use common::*;
 use serde_json::json;
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::task::JoinSet;
 
 #[tokio::test]
@@ -354,6 +357,9 @@ async fn a_server_is_added_by_its_url() {
     me.see_in("Kitchen", "recipes");
     assert!(!me.profile("Garden").contains("recipes"));
 
+    let reads = connected_before.call(&Call::new("notes", "search", "plants"));
+    assert!(reads.worked, "{reads:?}\n{}", proxy.logs());
+    me.turn_on("Garden", "notes", "send");
     let call = Call::new("notes", "send", "water the plants");
     let outcome = connected_before.call(&call);
     assert!(outcome.worked, "{outcome:?}\n{}", proxy.logs());
@@ -367,7 +373,7 @@ async fn a_server_is_added_by_its_url() {
         .into_iter()
         .map(|call| call.text)
         .collect();
-    assert_eq!(texts, [Some(call.text)]);
+    assert_eq!(texts, [Some("plants".into()), Some(call.text)]);
     assert_eq!(other.calls().await, []);
 }
 
@@ -424,6 +430,7 @@ async fn an_app_signs_in_through_the_browser() {
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "send");
 
     for kind in [Kind::ClaudeCode, Kind::Codex] {
         let app = App::new(kind, &url);
@@ -455,6 +462,7 @@ async fn an_app_stays_signed_in() {
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "send");
     let apps = [
         App::signed_in(Kind::ClaudeCode, &url, &mut me).await,
         App::signed_in(Kind::Codex, &url, &mut me).await,
@@ -526,6 +534,7 @@ async fn a_removed_app_is_cut_off() {
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "send");
     let removed = App::signed_in(Kind::ClaudeCode, &url, &mut me).await;
     let kept = App::signed_in(Kind::Codex, &url, &mut me).await;
     for app in [&removed, &kept] {
@@ -557,6 +566,8 @@ async fn a_prompt_waits_for_my_answer() {
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "delete");
+    me.turn_on("Garden", "notes", "send");
     let other = App::signed_in(Kind::Codex, &url, &mut me).await;
     other
         .call_and_stay(&Call::new("notes", "send", "hello"))
@@ -593,6 +604,7 @@ async fn a_declined_prompt_does_nothing() {
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "delete");
 
     for kind in [Kind::ClaudeCode, Kind::Codex] {
         let app = App::signed_in(kind, &url, &mut me).await;
@@ -618,4 +630,305 @@ async fn a_declined_prompt_does_nothing() {
         ["approved"],
         "an approval counted for another app's call, or a call ran without one"
     );
+}
+
+#[tokio::test]
+async fn an_app_has_the_name_i_gave_it() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    me.turn_on("Garden", "notes", "send");
+    let laptop = App::signed_in_as("laptop", Kind::ClaudeCode, &url, &mut me).await;
+    let desk = App::signed_in_as("desk", Kind::ClaudeCode, &url, &mut me).await;
+    for app in [&laptop, &desk] {
+        let outcome = app.call(&Call::new("notes", "send", "before"));
+        assert!(outcome.worked, "{outcome:?}\n{}", proxy.logs());
+    }
+    me.go("/");
+    me.see_in("Garden", "laptop");
+    me.see_in("Garden", "desk");
+
+    me.remove_app("Garden", "laptop");
+    let before = server.calls().await;
+    let refused = laptop.call(&Call::new("notes", "send", "from the laptop"));
+    assert!(!refused.worked, "{refused:?}");
+    assert_eq!(server.calls().await, before);
+    let works = desk.call(&Call::new("notes", "send", "from the desk"));
+    assert!(works.worked, "{works:?}\n{}", proxy.logs());
+    me.go("/");
+    me.see_in("Garden", "desk");
+    assert!(!me.profile("Garden").contains("laptop"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_local_pages_cant_use_the_dashboard() {
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    me.make_profile("Garden");
+    let program = OtherProgram::start(&proxy).await;
+
+    me.go(&program.url);
+    me.see(TRIED);
+    let text = me.text();
+    assert!(!text.contains("Garden"), "it can read my profiles:\n{text}");
+
+    let heard = program.heard();
+    assert!(!heard.is_empty());
+    for headers in heard {
+        let list = proxy.ask_with(headers.clone(), "GET", "/api/profiles", &json!(null));
+        let list = list.await;
+        assert_eq!(list.status, 401, "{headers:?} opens it: {list:?}");
+    }
+
+    me.go("/");
+    me.see_in("Garden", "/p/");
+    assert!(!me.text().contains("Theirs"));
+}
+
+#[tokio::test]
+async fn a_profile_shows_only_its_logins() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let both = me.make_profile("Garden");
+    for login in ["work", "home"] {
+        me.add_server(&server.url(), login, "Garden");
+        me.see_in("Garden", login);
+    }
+    let one = me.make_profile("Office");
+    me.add_login("Office", "work");
+    assert!(!me.profile("Office").contains("home"));
+
+    let (gardener, clerk) = (proxy.key_for(&both), proxy.key_for(&one));
+    let shown = Proxy::tools_of(&both, &gardener).await;
+    assert_eq!(shown, ["home__search", "work__search"]);
+    let home = Call::new("home", "search", "from the garden");
+    assert!(Proxy::call_at(&both, &gardener, &home).await.worked());
+
+    assert_eq!(Proxy::tools_of(&one, &clerk).await, ["work__search"]);
+    let before = server.calls().await;
+    let home = Call::new("home", "search", "from the office");
+    let refused = Proxy::call_at(&one, &clerk, &home).await;
+    assert!(!refused.worked(), "{refused:?}");
+    assert_eq!(server.calls().await, before);
+    let work = Call::new("work", "search", "from the office");
+    assert!(Proxy::call_at(&one, &clerk, &work).await.worked());
+}
+
+#[tokio::test]
+async fn only_reading_is_on_at_first() {
+    let server = TestServer::open().await;
+    let both = json!({ "readOnlyHint": true, "destructiveHint": true });
+    server.says("empty", both).await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+
+    let mut switches = me.switches("Garden", "notes");
+    switches.sort();
+    let off = ["delete", "delete_all", "empty", "send", "visit"];
+    let mut expected: Vec<_> = off.map(|tool| (tool.to_owned(), false)).into();
+    expected.push(("search".into(), true));
+    expected.sort();
+    assert_eq!(switches, expected);
+
+    let app = proxy.key_for(&url);
+    assert_eq!(Proxy::tools_of(&url, &app).await, ["notes__search"]);
+    for tool in off {
+        let refused = Proxy::call_at(&url, &app, &Call::new("notes", tool, "off")).await;
+        assert!(!refused.worked(), "{tool}: {refused:?}");
+        assert!(refused.text.contains("switched off"), "{refused:?}");
+    }
+    let search = Call::new("notes", "search", "on");
+    assert!(Proxy::call_at(&url, &app, &search).await.worked());
+    let tools: Vec<_> = server.calls().await.into_iter().map(|it| it.tool).collect();
+    assert_eq!(tools, [Some("search".into())]);
+}
+
+#[tokio::test]
+async fn a_switch_works_at_once() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    let app = old_app::OldApp::open_at(&url, &proxy.key_for(&url)).await;
+    assert_eq!(app.tools().await, ["notes__search"]);
+    let search = |text: &str| Call::new("notes", "search", text);
+    let (worked, answer) = app.try_call(&search("on")).await;
+    assert!(worked, "{answer}");
+
+    me.turn_off("Garden", "notes", "search");
+    let before = server.calls().await;
+    let (worked, answer) = app.try_call(&search("off")).await;
+    assert!(!worked && answer.contains("switched off"), "{answer}");
+    assert_eq!(server.calls().await, before);
+
+    me.turn_on("Garden", "notes", "search");
+    let (worked, answer) = app.try_call(&search("on again")).await;
+    assert!(worked, "{answer}");
+    let texts: Vec<_> = server.calls().await.into_iter().map(|it| it.text).collect();
+    assert_eq!(texts, [Some("on".into()), Some("on again".into())]);
+}
+
+#[tokio::test]
+async fn a_switch_is_for_one_profile() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let garden = me.make_profile("Garden");
+    let kitchen = me.make_profile("Kitchen");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    me.add_login("Kitchen", "notes");
+    me.turn_on("Garden", "notes", "send");
+
+    let send = ("send".to_owned(), true);
+    assert!(me.switches("Garden", "notes").contains(&send));
+    assert!(!me.switches("Kitchen", "notes").contains(&send));
+    let (gardener, cook) = (proxy.key_for(&garden), proxy.key_for(&kitchen));
+    let shown = Proxy::tools_of(&garden, &gardener).await;
+    assert_eq!(shown, ["notes__search", "notes__send"]);
+    assert_eq!(Proxy::tools_of(&kitchen, &cook).await, ["notes__search"]);
+    let refused = Proxy::call_at(&kitchen, &cook, &Call::new("notes", "send", "soup")).await;
+    assert!(!refused.worked(), "{refused:?}");
+    let works = Proxy::call_at(&garden, &gardener, &Call::new("notes", "send", "seeds")).await;
+    assert!(works.worked(), "{works:?}");
+    let texts: Vec<_> = server.calls().await.into_iter().map(|it| it.text).collect();
+    assert_eq!(texts, [Some("seeds".into())]);
+}
+
+#[tokio::test]
+async fn a_new_tool_starts_off() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    let app = proxy.key_for(&url);
+    assert_eq!(Proxy::tools_of(&url, &app).await, ["notes__search"]);
+
+    server.says("count", json!({ "readOnlyHint": true })).await;
+    proxy.wait(61);
+    let on = wait_for("The new tool", async || {
+        let switches = me.switches("Garden", "notes");
+        let found = switches.into_iter().find(|(tool, _)| tool == "count");
+        found.map(|(_, on)| on)
+    })
+    .await;
+    assert!(!on);
+    assert_eq!(Proxy::tools_of(&url, &app).await, ["notes__search"]);
+    let refused = Proxy::call_at(&url, &app, &Call::new("notes", "count", "off")).await;
+    assert!(!refused.worked(), "{refused:?}");
+    assert_eq!(server.calls().await, []);
+
+    me.turn_on("Garden", "notes", "count");
+    let shown = Proxy::tools_of(&url, &app).await;
+    assert_eq!(shown, ["notes__count", "notes__search"]);
+    let works = Proxy::call_at(&url, &app, &Call::new("notes", "count", "on")).await;
+    assert!(works.worked(), "{works:?}");
+}
+
+#[tokio::test]
+async fn a_tool_that_stops_being_read_only_turns_off() {
+    let server = TestServer::open().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let garden = me.make_profile("Garden");
+    let kitchen = me.make_profile("Kitchen");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    me.add_login("Kitchen", "notes");
+    me.turn_on("Garden", "notes", "send");
+    let profiles = [
+        ("Garden", &garden, proxy.key_for(&garden)),
+        ("Kitchen", &kitchen, proxy.key_for(&kitchen)),
+    ];
+    for (_, url, app) in &profiles {
+        let works = Proxy::call_at(url, app, &Call::new("notes", "search", "before")).await;
+        assert!(works.worked(), "{works:?}");
+    }
+
+    server.says("search", json!({})).await;
+    proxy.wait(61);
+    let before = server.calls().await;
+    for (name, url, app) in &profiles {
+        wait_for("The change", async || {
+            let switches = me.switches(name, "notes");
+            switches.contains(&("search".into(), false)).then_some(())
+        })
+        .await;
+        let shown = Proxy::tools_of(url, app).await;
+        assert!(!shown.contains(&"notes__search".into()), "{shown:?}");
+        let refused = Proxy::call_at(url, app, &Call::new("notes", "search", "after")).await;
+        assert!(!refused.worked(), "{refused:?}");
+    }
+    assert_eq!(server.calls().await, before);
+    let shown = Proxy::tools_of(&garden, &profiles[0].2).await;
+    assert_eq!(shown, ["notes__send"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_slow_server_holds_up_nobody() {
+    let (good, slow, never) = (
+        TestServer::open().await,
+        TestServer::open().await,
+        TestServer::open().await,
+    );
+    never.stop_answering().await;
+    let login = |label: &str, server: &TestServer| json!({ "label": label, "url": server.url(), "key": "" });
+    let profile =
+        json!({ "id": PROFILE, "logins": ["good", "slow", "never"], "key": APP_KEY, "tools": {} });
+    let logins = [
+        login("good", &good),
+        login("slow", &slow),
+        login("never", &never),
+    ];
+    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
+    let known = ["good__search", "slow__search"];
+    wait_for("The first list", async || {
+        let mut tools = proxy.tools().await;
+        tools.sort();
+        (tools == known).then_some(())
+    })
+    .await;
+
+    slow.stop_answering().await;
+    let before = slow.record().await.len();
+    proxy.wait(61);
+    let proxy = Arc::new(proxy);
+    let mut stuck = JoinSet::new();
+    for login in ["slow", "never"] {
+        let proxy = proxy.clone();
+        let call = Call::new(login, "search", "gets no answer");
+        stuck.spawn(async move { proxy.call(&call).await });
+    }
+    wait_for("The call that gets stuck", async || {
+        (slow.record().await.len() > before).then_some(())
+    })
+    .await;
+    for round in 0..5 {
+        let start = Instant::now();
+        let mut tools = proxy.tools().await;
+        tools.sort();
+        assert_eq!(tools, known);
+        let call = Call::new("good", "search", &format!("round {round}"));
+        let works = proxy.call(&call).await;
+        assert!(works.worked(), "{works:?}");
+        let time = start.elapsed();
+        assert!(time < Duration::from_secs(3), "it took {time:?}");
+        proxy.wait(61);
+    }
+    assert_eq!(good.calls().await.len(), 5);
+
+    slow.answer_again().await;
+    let works = proxy.call(&Call::new("slow", "search", "back")).await;
+    assert!(works.worked(), "{works:?}");
 }

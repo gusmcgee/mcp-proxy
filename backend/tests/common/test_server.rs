@@ -154,6 +154,18 @@ impl TestServer {
             .ok()
     }
 
+    pub async fn says(&self, tool: &str, annotations: Value) {
+        self.set("says", &json!({ tool: annotations })).await;
+    }
+
+    pub async fn stop_answering(&self) {
+        self.set("silent", &json!(true)).await;
+    }
+
+    pub async fn answer_again(&self) {
+        self.set("silent", &json!(false)).await;
+    }
+
     pub(super) async fn set(&self, what: &str, value: &Value) {
         let url = format!("http://{}/{what}", self.address);
         let done = reqwest::Client::new()

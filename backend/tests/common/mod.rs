@@ -11,6 +11,7 @@ mod containers;
 mod database;
 mod oauth;
 pub mod old_app;
+mod other_program;
 mod pages {
     mod home;
 }
@@ -25,13 +26,14 @@ pub use browser::*;
 pub use containers::*;
 pub use database::*;
 pub use oauth::*;
+pub use other_program::*;
 pub use proxy::*;
 pub use session::*;
 pub use sign_in::*;
 pub use test_server::*;
 pub use trap::*;
 
-use reqwest::StatusCode;
+use reqwest::{StatusCode, header::HeaderMap};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Connection;
