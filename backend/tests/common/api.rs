@@ -59,3 +59,10 @@ pub(super) async fn send_api(
     };
     (reply, cookie)
 }
+
+impl Proxy {
+    /// The dashboard's part of the backend, without its web server.
+    pub fn dashboard_api(&self) -> String {
+        format!("http://127.0.0.1:{}", self.ports.api)
+    }
+}

@@ -1,15 +1,20 @@
 //! The apps that may use a profile, and the approval of a new one.
 
-use super::{App, Body, Problem, Refusal};
-use axum::{Json, extract::Path, http::StatusCode};
+use super::{App, Body, Problem, Refusal, Shared};
+use axum::{
+    Json,
+    extract::{Path, RawQuery, State},
+    http::StatusCode,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct ConnectedApp {
+    // Of its access. The same app can have several, such as on two computers.
     id: String,
     /// The app chose it.
     name: String,
@@ -24,17 +29,16 @@ pub struct ConnectedApp {
 #[derive(Serialize, ToSchema)]
 pub struct Approval {
     /// The name that the app chose.
-    app: String,
+    pub app: String,
     /// The profile's name.
-    profile: String,
+    pub profile: String,
     /// The names of its servers.
-    servers: Vec<String>,
+    pub servers: Vec<String>,
     /// Where the browser goes afterwards.
-    returns_to: String,
+    pub returns_to: String,
 }
 
 #[derive(Deserialize, ToSchema)]
-#[expect(dead_code, reason = "no app can be approved yet")]
 pub struct Answer {
     /// What the app opened the page with, unchanged.
     query: String,
@@ -54,8 +58,8 @@ pub fn routes() -> OpenApiRouter<Arc<App>> {
 }
 
 /// The apps that signed in to this profile.
-pub async fn of_profile(_: &App, _: &str) -> anyhow::Result<Vec<ConnectedApp>> {
-    Ok(Vec::new())
+pub async fn of_profile(app: &App, profile: &str) -> anyhow::Result<Vec<ConnectedApp>> {
+    app.access.apps(profile).await
 }
 
 /// End an app's access. It's no problem if that's already gone.
@@ -66,11 +70,15 @@ async fn remove_app(Path(_): Path<String>) -> Result<StatusCode, Problem> {
 
 /// What the app asks for that opened the page. The request has the page's whole query, unchanged.
 #[utoipa::path(get, path = "/api/approval", responses((status = OK, body = Approval), (status = "default", body = Refusal)))]
-async fn approval() -> Result<Json<Approval>, Problem> {
-    Err(Problem::not_built())
+async fn approval(
+    State(app): Shared,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Approval>, Problem> {
+    Ok(Json(app.access.asked(&query.unwrap_or_default()).await?))
 }
 
 #[utoipa::path(post, path = "/api/approval", request_body = Answer, responses((status = OK, body = Next), (status = "default", body = Refusal)))]
-async fn answer(Body(_): Body<Answer>) -> Result<Json<Next>, Problem> {
-    Err(Problem::not_built())
+async fn answer(State(app): Shared, Body(answer): Body<Answer>) -> Result<Json<Next>, Problem> {
+    let go = app.access.answer(&answer.query, answer.approve).await?;
+    Ok(Json(Next { go }))
 }

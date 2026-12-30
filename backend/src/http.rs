@@ -19,7 +19,7 @@ pub fn router(app: Arc<App>) -> Router {
     sessions::service(&app)
         .route_layer(from_fn_with_state(app.clone(), callers::check))
         .route("/health", get(health))
-        .merge(access::routes(&app))
+        .merge(access::routes())
         // In front of everything, also of what doesn't exist.
         .layer(from_fn_with_state(app.clone(), check_address))
         .with_state(app)

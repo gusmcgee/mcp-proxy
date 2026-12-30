@@ -1,5 +1,6 @@
 //! Everything that is kept in Postgres. Here is what opens it, and the keys that apps use.
 
+pub(crate) mod access;
 mod dashboard;
 
 mod app_sessions;

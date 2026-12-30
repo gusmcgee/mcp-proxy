@@ -81,9 +81,9 @@ test("a name can't paint over the rest of the page", async ({ page }) => {
 });
 
 for (const [returns_to, shown] of [
-  ["http://localhost:5555/callback", "An app on this computer"],
-  ["http://127.8.9.1/", "An app on this computer"],
-  ["http://[::1]:5555/", "An app on this computer"],
+  ["http://localhost:5555/callback", "An app on this computer (localhost:5555)"],
+  ["http://127.8.9.1/", "An app on this computer (127.8.9.1)"],
+  ["http://[::1]:5555/", "An app on this computer ([::1]:5555)"],
   ["https://localhost.example/callback", "localhost.example"],
   ["https://127.0.0.1.example:8443/callback", "127.0.0.1.example:8443"],
   ["https://localhost@app.example/", "app.example"],
