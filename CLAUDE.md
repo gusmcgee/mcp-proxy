@@ -40,7 +40,7 @@ When the current milestone has no issues yet, its description says what to find 
 
 1. Write the milestone's examples: "when I do X, Y happens". Open one pull request with the examples in `docs/design.md`, a test for each in the examples file that `pipeline/config.json` names, and the tests' names on the not-built-yet list. The maintainer's approval of that pull request is the approval of the examples.
 2. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
-3. When both have merged, file all of the milestone's issues together: one per result a user would notice, with the names of its examples, without the label `triage`. Take the label off issues that were filed for this milestone earlier. Link what blocks what.
+3. When both have merged, file all of the milestone's issues together: one per result a user would notice, with the names of its examples and that milestone, without the label `triage`. Take the label off issues that were filed for this milestone earlier. Link what blocks what.
 
 Whoever wrote the example tests doesn't build the code for them.
 

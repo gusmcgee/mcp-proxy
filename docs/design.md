@@ -260,7 +260,7 @@ Postgres is on its own isolated network. The backend runs as an unused user numb
 
 ### On any other host
 
-It's the same app and the same three containers. What it adds is an address that your other devices can reach. That takes HTTPS, from whatever you already use for it, such as a reverse proxy or a private network with certificates.
+It's the same app and the same three containers. What it adds is an address that your other devices can reach, and only those: keep it inside a private network, because this version isn't made for the public internet. The address needs HTTPS, from whatever you already use for it, such as a reverse proxy in that network.
 
 | Address | What it serves |
 |---|---|
