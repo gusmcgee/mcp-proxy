@@ -7,8 +7,7 @@
   { "name": "test servers", "run": ["npm", "run", "check"], "in": "test-servers" },
   { "name": "trying it out", "run": ["uv", "run", "python", "-m", "unittest", "discover", "-s", "test-servers/tests"] },
   { "name": "tests", "run": ["uv", "run", "pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] },
-  { "name": "planted bug script", "run": ["uv", "run", "python", "-I", "-m", "unittest", "discover", "-s", "backend/tests"] },
-  { "name": "planted bugs", "run": ["uv", "run", "backend/planted_bugs.py"] },
+  { "name": "planted bugs", "run": ["uv", "run", "pipeline/planted_bugs.py"] },
   { "name": "forgotten keys", "run": ["go", "run", "github.com/zricethezav/gitleaks/v8@v8.30.1", "git", "--no-banner", "--redact", "--verbose", "--ignore-gitleaks-allow", "--log-opts=--diff-merges=first-parent HEAD", "."] },
   { "name": "dashboard", "run": ["npm", "run", "check"], "in": "dashboard" }
 ]

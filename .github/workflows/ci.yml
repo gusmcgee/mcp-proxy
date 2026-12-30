@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - { name: Backend tests, checks: '"tests"' }
-          - { name: Backend tests catch planted bugs, checks: '"planted bugs" "planted bug script"' }
+          - { name: Backend tests catch planted bugs, checks: '"planted bugs"' }
           - { name: Backend formatting and linting, checks: '"format" "lint"' }
           - { name: Dashboard build and tests, checks: '"dashboard"' }
           - { name: Start commands and test servers, checks: '"trying it out" "test servers"' }
