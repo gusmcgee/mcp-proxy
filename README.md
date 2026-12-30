@@ -95,6 +95,6 @@ Issues and pull requests are limited to collaborators, so ask the [maintainer](h
 
   An issue counts as yours once your pull request is open and says `Part of #n`.
 
-- **To run every check,** run `uv run .github/pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
+- **To run every check,** run `uv run .github/pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
 
 Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.
