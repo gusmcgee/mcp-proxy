@@ -30,7 +30,7 @@ runs:
         TASK: ${{ inputs.task }}
         FINDINGS: ${{ inputs.findings }}
         KNOWN: ${{ inputs.known }}
-      run: python3 pipeline/review.py prepare "$TASK"
+      run: uv run pipeline/review.py prepare "$TASK"
     # Its lower part, which only runs Claude: it takes a long prompt from a file and has no access to GitHub.
     - if: ${{ !steps.prepare.outputs.answer }}
       id: claude
@@ -52,4 +52,4 @@ runs:
         ANSWER: ${{ steps.claude.outputs.structured_output }}
         WORD: ${{ steps.prepare.outputs.word }}
         FINDINGS: ${{ inputs.findings }}
-      run: python3 pipeline/review.py accept
+      run: uv run pipeline/review.py accept
