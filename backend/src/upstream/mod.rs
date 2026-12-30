@@ -1,4 +1,6 @@
-//! Connections to the servers of logins, and what an app hears when one doesn't work.
+//! Connections to the servers of logins.
+
+mod failure;
 
 use crate::{
     prompts,
@@ -13,12 +15,9 @@ use reqwest::{
 use rmcp::{
     ErrorData, RoleClient,
     model::{ClientConfig, Implementation, ProtocolVersion, Tool},
-    service::{
-        ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService, ServiceError,
-    },
+    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
-        DynamicTransportError, StreamableHttpClientTransport,
-        streamable_http_client::{StreamableHttpClientTransportConfig, StreamableHttpError},
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
 use rustls::{client::Resumption, crypto::aws_lc_rs::default_provider};
@@ -30,12 +29,13 @@ use std::{
     fmt,
     future::ready,
     io,
-    iter::successors,
     net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 use tokio::{net::lookup_host, time::timeout};
+
+pub use failure::{Failure, explain_failure, failed, never_connected, unanswered};
 
 /// The largest message in either direction. An attachment easily passes the library's own 4 MB.
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
@@ -122,96 +122,6 @@ impl fmt::Display for LeadsHere {
 }
 
 impl Error for LeadsHere {}
-
-/// Why a server can't be used.
-pub enum Failure {
-    /// Its name leads to this machine.
-    Here,
-    /// Its certificate isn't valid, so nothing was sent to it.
-    Certificate,
-    /// Nothing answered, or not to the end, or only to say that it's not working now.
-    Unreachable,
-    SignIn,
-    /// It leads to another server, which wasn't asked.
-    Moved,
-    /// Something else answered.
-    Unusable,
-}
-
-impl From<ClientInitializeError> for Failure {
-    fn from(error: ClientInitializeError) -> Self {
-        match error {
-            ClientInitializeError::TransportError { error, .. } => error.into(),
-            ClientInitializeError::LegacyFallbackFailed { fallback, .. } => (*fallback).into(),
-            ClientInitializeError::ConnectionClosed(_) => Self::Unreachable,
-            _ => Self::Unusable,
-        }
-    }
-}
-
-impl From<ServiceError> for Failure {
-    fn from(error: ServiceError) -> Self {
-        match error {
-            ServiceError::TransportSend(error) => error.into(),
-            ServiceError::TransportClosed => Self::Unreachable,
-            _ => Self::Unusable,
-        }
-    }
-}
-
-impl From<DynamicTransportError> for Failure {
-    fn from(error: DynamicTransportError) -> Self {
-        let Some(error) = error
-            .error
-            .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-        else {
-            return Self::Unusable;
-        };
-        match error {
-            StreamableHttpError::Client(error) if leads_here(error) => Self::Here,
-            StreamableHttpError::Client(error) if distrusts(error) => Self::Certificate,
-            // The second is only for 429 and from 500 on.
-            StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
-                Self::Unreachable
-            }
-            StreamableHttpError::AuthRequired(_) | StreamableHttpError::InsufficientScope(_) => {
-                Self::SignIn
-            }
-            // The library passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
-            StreamableHttpError::UnexpectedServerResponse(text) => {
-                match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
-                    Some("401" | "403") => Self::SignIn,
-                    Some(status) if status.starts_with('3') => Self::Moved,
-                    _ => Self::Unusable,
-                }
-            }
-            _ => Self::Unusable,
-        }
-    }
-}
-
-fn leads_here(error: &reqwest::Error) -> bool {
-    causes(error).any(|error| error.is::<LeadsHere>())
-}
-
-fn distrusts(error: &reqwest::Error) -> bool {
-    causes(error).any(|error| {
-        let error = error.downcast_ref();
-        matches!(error, Some(rustls::Error::InvalidCertificate(_)))
-    })
-}
-
-/// The error and everything that led to it.
-fn causes(error: &reqwest::Error) -> impl Iterator<Item = &(dyn Error + 'static)> {
-    let first: &(dyn Error + 'static) = error;
-    successors(Some(first), |&error| {
-        match error.downcast_ref::<io::Error>() {
-            // Its source skips the error that it was made from.
-            Some(error) => error.get_ref().map(|error| error as _),
-            None => error.source(),
-        }
-    })
-}
 
 /// The tools that a login's server has now, under its own names.
 pub async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, ErrorData> {
@@ -314,54 +224,13 @@ fn follow(attempt: Attempt) -> Action {
     }
 }
 
-/// Whether the server can't have received anything.
-pub fn never_connected(error: &DynamicTransportError) -> bool {
-    matches!(
-        error.error.downcast_ref(),
-        Some(StreamableHttpError::<reqwest::Error>::Client(error)) if error.is_connect()
-    )
-}
-
 pub fn own_name() -> Implementation {
     Implementation::new("mcp-proxy", env!("CARGO_PKG_VERSION"))
 }
 
-// What an app hears when a call doesn't work out. The library's own errors can hold the server's whole URL or parts of
-// its answer, and either can hold a key, so they aren't passed on or logged.
-
-pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
-    match failure {
-        Failure::Certificate => explain(format!(
-            "The certificate of the login {:?}'s server isn't valid, so nothing was sent to it.",
-            login.label
-        )),
-        Failure::Here | Failure::Unreachable => explain(format!(
-            "The server of the login {:?} can't be reached.",
-            login.label
-        )),
-        Failure::SignIn | Failure::Moved | Failure::Unusable => failed(login),
-    }
-}
-
-pub fn failed(login: &Login) -> ErrorData {
-    explain(format!("The login {:?} didn't work.", login.label))
-}
-
-pub fn unanswered(login: &Login) -> ErrorData {
-    explain(format!(
-        "The login {:?} didn't answer, so it isn't known whether the call went through.",
-        login.label
-    ))
-}
-
-fn explain(message: String) -> ErrorData {
-    tracing::warn!("{message}");
-    ErrorData::internal_error(message, None)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{failure::leads_here, *};
     use std::{
         net::{Ipv4Addr, UdpSocket},
         sync::atomic::{AtomicUsize, Ordering::SeqCst},
