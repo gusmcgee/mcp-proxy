@@ -8,13 +8,15 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 
 ## Run it on your own computer
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io), and the first time takes a few minutes:
 
 ```
 python3 app.py start
 ```
 
 It prints the dashboard's address, `http://localhost:8800`, and the one-time code to set its password with. Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
+
+**With Podman,** you still need the command `docker` with its parts Compose and Buildx, but Docker itself can stay off. `start` finds Podman by itself and prints an `export` line. Run that line before the `docker` commands below. After Podman restarts, run `start` again.
 
 | To | Do |
 |---|---|
