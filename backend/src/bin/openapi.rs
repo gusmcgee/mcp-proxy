@@ -1,4 +1,3 @@
-//! Prints the description of `/api`, which the dashboard's types are made from. It isn't part of the app.
 #![cfg_attr(
     not(test),
     warn(

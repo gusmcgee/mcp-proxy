@@ -1,7 +1,3 @@
-//! Sends each tool call to the server of the login that it names, with that login's key.
-//!
-//! Nothing about a login is kept between requests, so there is nothing to mix up.
-
 use crate::{
     api::App,
     callers::Profile,
@@ -25,55 +21,60 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub struct Proxy {
     app: Arc<App>,
-    /// Held while reading the tools of logins that nobody has listed yet.
-    reading: Arc<Mutex<()>>,
+    reading_missing_lists: Arc<Mutex<()>>,
 }
 
 impl Proxy {
     pub fn new(app: Arc<App>) -> Self {
         Self {
             app,
-            reading: Arc::default(),
+            reading_missing_lists: Arc::default(),
         }
     }
 
-    /// What `Store::find` finds, after reading the lists that nobody has read yet.
     async fn route(&self, profile: &str, name: &str) -> Result<Route, ErrorData> {
         let store = &self.app.store;
-        let find = async || store.find(profile, name).await.map_err(own_problem);
+        let find = async || {
+            store
+                .find(profile, name)
+                .await
+                .map_err(failed_before_any_call)
+        };
         if let Some(found) = find().await? {
             return Ok(found);
         }
-        // An app may call before anyone has listed anything. One request at a time reads the missing lists,
-        // so hundreds of first calls read each of them once.
-        let _reading = self.reading.lock().await;
+        let _one_request_at_a_time = self.reading_missing_lists.lock().await;
         if let Some(found) = find().await? {
             return Ok(found);
         }
-        let mut logins = store.logins(profile).await.map_err(own_problem)?;
+        let mut logins = store
+            .logins(profile)
+            .await
+            .map_err(failed_before_any_call)?;
         logins.retain(|login| !login.tools_read);
-        let lists = self.read(&logins).await?;
+        let lists = self.read_and_save_tools(&logins).await?;
         if let Some(found) = find().await? {
             return Ok(found);
         }
-        // It may be a tool of a login whose list couldn't be read.
-        let failures = lists.iter().filter_map(|list| list.as_ref().err());
-        let message = failures.fold(
+        let unreadable_lists = lists.iter().filter_map(|list| list.as_ref().err());
+        let message = unreadable_lists.fold(
             format!("No single login has a tool called {name:?}."),
             |message, failure| format!("{message} {}", failure.message),
         );
         Err(ErrorData::invalid_params(message, None))
     }
 
-    /// Asks the servers of these logins for their tools, all at the same time, and saves what calls need.
-    async fn read(&self, logins: &[Login]) -> Result<Vec<Result<Vec<Tool>, ErrorData>>, ErrorData> {
+    async fn read_and_save_tools(
+        &self,
+        logins: &[Login],
+    ) -> Result<Vec<Result<Vec<Tool>, ErrorData>>, ErrorData> {
         let ask = |login| upstream::list(&self.app.client, login);
         let lists = join_all(logins.iter().map(ask)).await;
         for (login, list) in logins.iter().zip(&lists) {
             if let Ok(tools) = list {
                 let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
                 let saved = self.app.store.replace_tools(login.id, &tools).await;
-                saved.map_err(own_problem)?;
+                saved.map_err(failed_before_any_call)?;
             }
         }
         Ok(lists)
@@ -92,11 +93,19 @@ impl ServerHandler for Proxy {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let profile = profile(&context)?;
-        let logins = self.app.store.logins(profile).await.map_err(own_problem)?;
-        let lists = self.read(&logins).await?;
+        let logins = self
+            .app
+            .store
+            .logins(profile)
+            .await
+            .map_err(failed_before_any_call)?;
+        let lists = self.read_and_save_tools(&logins).await?;
 
         let shared = self.app.store.shared_names(profile).await;
-        let mut taken: HashSet<_> = shared.map_err(own_problem)?.into_iter().collect();
+        let mut taken: HashSet<_> = shared
+            .map_err(failed_before_any_call)?
+            .into_iter()
+            .collect();
         let mut tools = Vec::new();
         for (login, list) in logins.iter().zip(lists) {
             for mut tool in list.unwrap_or_default() {
@@ -127,16 +136,15 @@ fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
     let profile = parts.and_then(|parts| parts.extensions.get::<Profile>());
     match profile {
         Some(Profile(id)) => Ok(id),
-        None => Err(own_problem(anyhow::anyhow!("a request has no profile"))),
+        None => Err(failed_before_any_call(anyhow::anyhow!(
+            "a request has no profile"
+        ))),
     }
 }
 
-/// What an app hears when the proxy can't do its own part. That's all done before it calls a tool.
-///
-/// When more requests come than it can handle, they wait for their turn at the database. After 5 seconds they get this.
 pub const OWN_PROBLEM: &str = "The proxy itself has a problem, or too much to do. No tool was called, so it's safe to try again. Its log says more.";
 
-fn own_problem(error: anyhow::Error) -> ErrorData {
+fn failed_before_any_call(error: anyhow::Error) -> ErrorData {
     tracing::error!("A request failed: {error:#}");
     ErrorData::internal_error(OWN_PROBLEM, None)
 }

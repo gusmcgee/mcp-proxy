@@ -1,5 +1,3 @@
-//! What opens connections to servers, and which addresses it refuses.
-
 use anyhow::Context;
 use axum::http::StatusCode;
 use reqwest::{
@@ -18,11 +16,8 @@ use std::{
 };
 use tokio::net::lookup_host;
 
-/// What opens every connection. The system's certificates are all that logins share through it.
-///
-/// Reading those is slow and holds up everything else, so it happens only once.
 pub fn client() -> anyhow::Result<reqwest::Client> {
-    client_with(Names(look_up))
+    client_with(NamesOfOtherMachines(look_up))
 }
 
 fn client_with(names: impl Resolve + 'static) -> anyhow::Result<reqwest::Client> {
@@ -32,43 +27,39 @@ fn client_with(names: impl Resolve + 'static) -> anyhow::Result<reqwest::Client>
         .context("the system's certificates can't be used")?
         .with_no_client_auth();
     tls.alpn_protocols = vec!["http/1.1".into()];
-    // Otherwise a new connection could continue the encrypted session of another login.
     tls.resumption = Resumption::disabled();
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
-        // No connection is kept after its request, so none is ever used for another login.
         .pool_max_idle_per_host(0)
-        // A web proxy would look the names up itself, so the check below wouldn't see where they lead.
+        // A web proxy looks names up itself, so reqwest wouldn't ask the resolver below.
         .no_proxy()
-        .redirect(Policy::custom(follow))
+        .redirect(Policy::custom(follow_on_same_server))
         .dns_resolver(names)
         .build()?;
     Ok(client)
 }
 
-/// Looks names up with the function in it, and refuses those that lead to this machine.
-///
-/// A name can lead somewhere else later, so this happens for every connection. Only the addresses that were checked are
-/// connected to. An address made of numbers never gets here: `check::usable` refuses it before it's saved, and only
-/// `seed`, which isn't part of the app, saves one without asking.
-struct Names<L>(L);
+// reqwest never asks a resolver about an address made of numbers.
+struct NamesOfOtherMachines<L>(L);
 
-impl<L, F> Resolve for Names<L>
+impl<L, F> Resolve for NamesOfOtherMachines<L>
 where
     L: Fn(String) -> F + Send + Sync,
     F: Future<Output = io::Result<Vec<SocketAddr>>> + Send + 'static,
 {
     fn resolve(&self, name: Name) -> Resolving {
-        let plain = name.as_str().trim_end_matches('.').to_ascii_lowercase();
-        // These always mean this machine, but not every system knows the second kind.
-        if plain == "localhost" || plain.ends_with(".localhost") {
+        let without_dot = name.as_str().trim_end_matches('.').to_ascii_lowercase();
+        // Not every system knows that names under `localhost` always mean this machine.
+        if without_dot == "localhost" || without_dot.ends_with(".localhost") {
             return Box::pin(ready(Err(LeadsHere.into())));
         }
-        // With a dot at its end, a name can lead somewhere else than without.
         let found = (self.0)(name.as_str().to_owned());
         Box::pin(async move {
             let found = found.await?;
-            if found.iter().any(|address| is_here(address.ip())) {
+            if found
+                .iter()
+                .any(|address| always_means_this_machine(address.ip()))
+            {
                 return Err(LeadsHere.into());
             }
             Ok(Box::new(found.into_iter()) as Addrs)
@@ -80,13 +71,11 @@ async fn look_up(name: String) -> io::Result<Vec<SocketAddr>> {
     Ok(lookup_host((name, 0)).await?.collect())
 }
 
-/// Whether this address always means the machine that uses it.
-pub fn is_here(address: IpAddr) -> bool {
+pub fn always_means_this_machine(address: IpAddr) -> bool {
     let address = address.to_canonical();
     address.is_loopback() || address.is_unspecified()
 }
 
-/// Why a name was refused.
 #[derive(Debug)]
 pub(super) struct LeadsHere;
 
@@ -98,9 +87,7 @@ impl fmt::Display for LeadsHere {
 
 impl Error for LeadsHere {}
 
-/// Follows a server that moved its address, but not to another server, which would get the message.
-/// The other kinds of redirect lose the message.
-fn follow(attempt: Attempt) -> Action {
+fn follow_on_same_server(attempt: Attempt) -> Action {
     let keeps_message = [
         StatusCode::TEMPORARY_REDIRECT,
         StatusCode::PERMANENT_REDIRECT,
@@ -123,14 +110,15 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering::SeqCst},
     };
 
-    /// Every request looks the name up again, so what it leads to is checked each time.
-    #[tokio::test]
-    async fn a_name_cant_lead_to_localhost_later() {
-        // This only asks the system which of its addresses it would use. It sends nothing.
+    fn own_address_in_the_network() -> IpAddr {
         let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
         socket.connect("192.0.2.1:9").unwrap();
-        let outside = socket.local_addr().unwrap().ip();
+        socket.local_addr().unwrap().ip()
+    }
 
+    #[tokio::test]
+    async fn a_name_cant_lead_to_localhost_later() {
+        let outside = own_address_in_the_network();
         let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
         let url = format!(
             "http://machine.example.:{}",
@@ -149,14 +137,16 @@ mod tests {
         });
 
         let looked_up = AtomicUsize::new(0);
-        let client = client_with(Names(move |name| {
-            assert_eq!(name, "machine.example.");
-            let own = IpAddr::from(Ipv4Addr::LOCALHOST);
+        let client = client_with(NamesOfOtherMachines(move |name| {
+            assert_eq!(
+                name, "machine.example.",
+                "without its dot, it's another name"
+            );
+            let localhost = IpAddr::from(Ipv4Addr::LOCALHOST);
             let found = match looked_up.fetch_add(1, SeqCst) {
                 0 => vec![outside],
-                1 => vec![own],
-                // One that's fine doesn't make up for one that isn't.
-                _ => vec![outside, own],
+                1 => vec![localhost],
+                _ => vec![outside, localhost],
             };
             async move { Ok(found.into_iter().map(|ip| (ip, 0).into()).collect()) }
         }))
