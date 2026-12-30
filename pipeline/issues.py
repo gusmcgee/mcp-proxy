@@ -70,7 +70,7 @@ def between_milestones(issues, milestones, to_release=None):
     early = [issue["number"] for each in milestones if not is_planned(each, issues) for issue in in_milestone(each, issues)]
     unsorted = sorted(issue["number"] for issue in issues if issue["state"] == "open" and waits(issue) and is_ours(issue) and issue["number"] not in early)
     under_way = milestone and {issue["state"] for issue in in_milestone(milestone, issues) if not waits(issue)} == {"open", "closed"}
-    if unsorted and not under_way:
+    if unsorted and (to_release or not under_way):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
     if to_release and not startable(in_milestone(to_release, issues)):
         return f'release "{to_release["title"]}". pipeline/README.md says how.'

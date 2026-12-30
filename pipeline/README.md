@@ -26,9 +26,9 @@ Review's jobs, in order:
 
 ## Releases
 
-`main` always works, but it can hold half a milestone. So each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes.
+Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
-`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then takes the newest commit of `main` on which CI passed, and publishes it:
+`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then waits until CI passed on `main`'s newest commit, and publishes that one:
 
 ```
 gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name=v0.1.0 -f target_commitish=COMMIT \
@@ -37,7 +37,7 @@ gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name=v0.1.0 -f target_co
 
 GitHub puts the list of merged pull requests under that text.
 
-**Versions** are `v0.MINOR.PATCH` until the maintainer calls one 1.0. A milestone raises MINOR and sets PATCH to 0. A fix that can't wait for the next milestone raises PATCH, and that release holds everything else that is on `main` by then.
+**Versions** are `v0.MINOR.PATCH` until the maintainer calls one 1.0. A milestone raises MINOR and sets PATCH to 0. A fix that can't wait for the next milestone raises PATCH, and that release holds everything else that is on `main` by then. While a milestone waits for its release, there's no PATCH, because `issues.py` would take it for that release.
 
 ## How a reviewer runs
 

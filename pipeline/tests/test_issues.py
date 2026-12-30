@@ -114,6 +114,7 @@ class Release(unittest.TestCase):
 
     def test_it_is_released_only_after_what_its_review_found_is_sorted_and_fixed(self):
         self.assertIn("sort #5", self.due(closed(1, 2), waiting(5)))
+        self.assertIn("sort #5", self.due(closed(1, 2), waiting(5), closed(8, 3), issue(9, 3)))
         self.assertIsNone(self.due(closed(1, 2), issue(5, 2, milestone_state="closed")))
 
 
