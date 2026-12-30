@@ -36,23 +36,37 @@ struct Found {
 }
 
 impl Store {
-    /// Saves an approval, unless this request has one already.
-    pub(crate) async fn approve(&self, request: &Request, code: &str) -> anyhow::Result<bool> {
+    /// Saves an approval, unless this request has one already or another app of the profile has this name.
+    pub(crate) async fn approve(
+        &self,
+        request: &Request,
+        name: &str,
+        code: &str,
+    ) -> anyhow::Result<bool> {
         let now = clock::now();
+        let mut transaction = self.pool.begin().await?;
+        // This locks the profile, so of two approvals with one name at the same time the second sees the first.
+        sqlx::query("select from profiles where id = $1 for no key update")
+            .bind(&request.profile.id)
+            .execute(&mut *transaction)
+            .await?;
         let added = sqlx::query(
             "insert into app_access (app_id, name, profile_id, connected_at, ends_at, code_hash, returns_to, challenge)
-             values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (challenge) do nothing",
+             select $1, $2, $3, $4, $5, $6, $7, $8
+             where not exists (select from app_access where profile_id = $3 and name = $2 and ends_at > $4)
+             on conflict (challenge) do nothing",
         )
         .bind(&request.app_id)
-        .bind(&request.app)
+        .bind(name)
         .bind(&request.profile.id)
         .bind(now)
         .bind(now + CODE_LASTS)
         .bind(hash(code))
         .bind(&request.returns_to)
         .bind(&request.challenge)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(added.rows_affected() == 1)
     }
 

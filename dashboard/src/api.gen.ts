@@ -2,27 +2,31 @@
 
 export type Answer = {
   approve: boolean;
+  /** The app's name from now on. Only an approval needs it. If it can't have this one, the answer is a 409. */
+  name?: string;
   /** What the app opened the page with, unchanged. */
   query: string;
 };
 
 /** What an app asks for. */
 export type Approval = {
-  /** The name that the app chose. */
-  app: string;
+  /** What the profile's servers are used with. */
+  logins: Array<ProfileLogin>;
+  /** A name for it that's free in the profile. */
+  name: string;
   /** The profile's name. */
   profile: string;
   /** Where the browser goes afterwards. */
   returns_to: string;
-  /** The names of its servers. */
-  servers: Array<string>;
+  /** What the app calls itself. Nobody checks it. */
+  says: string;
 };
 
 export type ConnectedApp = {
   connected_at: string;
   id: string;
   last_used_at: string | null;
-  /** The app chose it. */
+  /** You gave it when you approved the app. No other app of the profile has it. */
   name: string;
 };
 
@@ -55,6 +59,10 @@ export type Profile = {
   servers: Array<Server>;
   /** What an app needs to use it. */
   url: string;
+};
+
+export type ProfileLogin = {
+  name: string;
 };
 
 /** How a `Problem` is answered. */

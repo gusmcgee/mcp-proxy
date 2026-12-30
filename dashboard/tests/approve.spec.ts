@@ -5,7 +5,13 @@ import { fake } from "./fake";
 // The router and `URLSearchParams` would both write this differently, and an app compares `state` letter by letter.
 const QUERY = "client_id=https%3A%2F%2Fapp.example%2Fid&state=12345678901234567890&scope=a+b%20c&n=1e3&n=%221%22&empty";
 const APP = "http://127.0.0.1:5555/callback?code=made-up&state=12345678901234567890";
-const approval = { app: "Claude Code", profile: "Garden", servers: ["notes", "maps"], returns_to: "http://127.0.0.1:5555/callback" };
+const approval = {
+  says: "Claude Code",
+  name: "Claude Code 2",
+  profile: "Garden",
+  returns_to: "http://127.0.0.1:5555/callback",
+  logins: [{ name: "notes" }, { name: "maps" }],
+};
 
 /** Opens the page as an app does. `go` is an address of that app, which is another website. */
 async function open(page: Page, start: Parameters<typeof fake>[1] = {}) {
@@ -30,6 +36,7 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
 
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
+  await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
   for (const text of ["Garden", "notes", "maps", "on this computer", "chose this name itself"]) await expect(main).toContainText(text);
   await expect(buttons(page)).toHaveText(["Approve", "Decline"]);
   await expectAccessible(page);
@@ -41,11 +48,11 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
 for (const width of [1280, 360]) {
   test(`a hostile name stays plain text and in its place, ${width} pixels wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    const app = "<b>Dashboard</b>".padEnd(200, "x");
+    const says = "<b>Dashboard</b>".padEnd(200, "x");
     const host = `${"long-".repeat(12)}a.`.repeat(3) + "example";
-    await open(page, { approval: { app, profile: "P".repeat(60), servers: ["s".repeat(16)], returns_to: `https://${host}/` } });
+    await open(page, { approval: { says, name: "N".repeat(60), profile: "P".repeat(60), logins: [{ name: "s".repeat(16) }], returns_to: `https://${host}/` } });
 
-    await expect(page.getByRole("heading", { name: app })).toBeVisible();
+    await expect(page.getByRole("heading", { name: says })).toBeVisible();
     await expect(page.getByRole("main")).toContainText(host);
     const edges = await page.getByRole("main").evaluate((main) => [...main.querySelectorAll("*")].map((element) => element.getBoundingClientRect().right));
     expect(Math.max(...edges)).toBeLessThanOrEqual(width);
@@ -55,7 +62,7 @@ for (const width of [1280, 360]) {
 }
 
 test("a name can't turn around the words next to it", async ({ page }) => {
-  await open(page, { approval: { ...approval, app: "\u202Eevil" } });
+  await open(page, { approval: { ...approval, says: "\u202Eevil" } });
   // The question mark comes after the name, so it's on its right.
   const [name, mark] = await page.getByRole("heading", { name: "evil" }).evaluate((heading) => {
     const texts = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
@@ -71,11 +78,11 @@ test("a name can't turn around the words next to it", async ({ page }) => {
 });
 
 test("a name can't paint over the rest of the page", async ({ page }) => {
-  const { backend } = await open(page, { approval: { ...approval, app: "Z" } });
+  const { backend } = await open(page, { approval: { ...approval, says: "Z" } });
   const rest = page.locator("dl");
   const clean = await rest.screenshot();
   // Each of these marks sits above or below the one before it.
-  backend.approval = { ...approval, app: `Z${"\u0301\u0323".repeat(99)}` };
+  backend.approval = { ...approval, says: `Z${"\u0301\u0323".repeat(99)}` };
   await page.reload();
   expect((await rest.screenshot()).equals(clean)).toBe(true);
 });
@@ -96,7 +103,7 @@ for (const [returns_to, shown] of [
 }
 
 test("a profile without servers says so", async ({ page }) => {
-  await open(page, { approval: { ...approval, servers: [] } });
+  await open(page, { approval: { ...approval, logins: [] } });
   await expect(page.getByRole("main")).toContainText("the app won't have any tools yet");
   await expect(button(page, "Approve")).toBeEnabled();
 });
@@ -107,7 +114,7 @@ for (const [name, approve] of [["Approve", true], ["Decline", false]] as const) 
     await button(page, name).dblclick();
     await page.waitForURL(APP);
     await expect(page.locator("body")).toHaveText("Back at the app");
-    expect(answers()).toEqual([{ query: QUERY, approve }]);
+    expect(answers()).toEqual([approve ? { query: QUERY, approve, name: "Claude Code 2" } : { query: QUERY, approve }]);
   });
 
   test(`after ${name} no button can be pressed again`, async ({ page }) => {
@@ -135,6 +142,110 @@ for (const [name, approve] of [["Approve", true], ["Decline", false]] as const) 
     await expectAccessible(page);
   });
 }
+
+test("the app gets the name that I give it", async ({ page }) => {
+  const { answers } = await open(page);
+  await expect(button(page, "Approve")).toBeEnabled();
+  await page.getByLabel("Name", { exact: true }).fill("Claude Code (laptop)");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(APP);
+  expect(answers()).toEqual([{ query: QUERY, approve: true, name: "Claude Code (laptop)" }]);
+});
+
+test("a name that's taken can be changed", async ({ page }) => {
+  const { backend, answers } = await open(page);
+  backend.refuse = { "POST /api/approval": [409, "This profile already has an app with this name."] };
+  await page.getByLabel("Name", { exact: true }).fill("Codex");
+  await button(page, "Approve").click();
+  await expect(page.getByRole("alert")).toHaveText("This profile already has an app with this name.");
+  await expect(page.getByRole("main")).not.toContainText("Start again");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Codex");
+  await expectAccessible(page);
+
+  backend.refuse = {};
+  await page.getByLabel("Name", { exact: true }).fill("Codex (desk)");
+  await button(page, "Approve").click();
+  await page.waitForURL(APP);
+  expect(answers()).toMatchObject([{ name: "Codex" }, { name: "Codex (desk)" }]);
+});
+
+// Another page could ask for a double click, and take itself away after the first one.
+test("Approve works only a moment after the page appears", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = ((window as any).seen = {} as Record<string, number>);
+    const look = () => {
+      const approve = [...document.querySelectorAll("button")].find((button) => button.textContent === "Approve");
+      if (approve) seen[approve.matches(":disabled, [aria-disabled=true]") ? "waits" : "works"] ??= performance.now();
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await open(page);
+  await expect(button(page, "Approve")).toBeEnabled();
+  const { waits, works } = await page.evaluate(() => (window as any).seen);
+  expect(works - waits).toBeGreaterThan(900);
+});
+
+// Each time with only the event that a browser sends then.
+for (const [name, away, back] of [
+  [
+    "another window has the focus",
+    () => {
+      document.hasFocus = () => false;
+      window.dispatchEvent(new Event("blur"));
+    },
+    () => {
+      document.hasFocus = () => true;
+      window.dispatchEvent(new Event("focus"));
+    },
+  ],
+  [
+    "another tab is shown",
+    () => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    },
+    () => {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    },
+  ],
+] as const) {
+  test(`Approve doesn't work while ${name}, and for a moment after`, async ({ page }) => {
+    const { answers } = await open(page);
+    await expect(button(page, "Approve")).toBeEnabled();
+    await page.evaluate(away);
+    await expect(button(page, "Approve")).toBeDisabled();
+    await page.waitForTimeout(1500);
+    await expect(button(page, "Approve")).toBeDisabled();
+    await page.getByLabel("Name", { exact: true }).press("Enter");
+    expect(answers()).toEqual([]);
+
+    const start = Date.now();
+    await page.evaluate(back);
+    await expect(button(page, "Approve")).toBeEnabled();
+    expect(Date.now() - start).toBeGreaterThan(900);
+    await button(page, "Approve").click();
+    await page.waitForURL(APP);
+  });
+}
+
+// The window behind doesn't always hear that it was covered, only that it's in front again.
+test("coming back to the front starts the wait again", async ({ page }) => {
+  await open(page);
+  await expect(button(page, "Approve")).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(page, "Approve")).toBeDisabled();
+  await expect(button(page, "Approve")).toBeEnabled();
+});
+
+test("Decline doesn't wait", async ({ page }) => {
+  await page.addInitScript(() => void (document.hasFocus = () => false));
+  await open(page);
+  await expect(button(page, "Approve")).toBeDisabled();
+  await button(page, "Decline").click();
+  await page.waitForURL(APP);
+});
 
 test("an invalid request says what's wrong and what to do", async ({ page }) => {
   await open(page, { refuse: { "GET /api/approval": [422, "This profile is gone."] } });
@@ -190,8 +301,8 @@ test("a session that has ended doesn't lose the request", async ({ page }) => {
   await button(page, "Approve").click();
   await page.waitForURL(APP);
   expect(answers()).toEqual([
-    { query: QUERY, approve: true },
-    { query: QUERY, approve: true },
+    { query: QUERY, approve: true, name: "Claude Code 2" },
+    { query: QUERY, approve: true, name: "Claude Code 2" },
   ]);
 });
 
