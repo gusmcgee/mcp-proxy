@@ -1,5 +1,3 @@
-//! Why a server can't be used, and what an app hears then.
-
 use super::clients::LeadsHere;
 use crate::store::Login;
 use rmcp::{
@@ -9,18 +7,12 @@ use rmcp::{
 };
 use std::{error::Error, io, iter::successors};
 
-/// Why a server can't be used.
 pub enum Failure {
-    /// Its name leads to this machine.
-    Here,
-    /// Its certificate isn't valid, so nothing was sent to it.
-    Certificate,
-    /// Nothing answered, or not to the end, or only to say that it's not working now.
+    LeadsToThisMachine,
+    InvalidCertificate,
     Unreachable,
     SignIn,
-    /// It leads to another server, which wasn't asked.
-    Moved,
-    /// Something else answered.
+    LeadsToAnotherServer,
     Unusable,
 }
 
@@ -54,20 +46,20 @@ impl From<DynamicTransportError> for Failure {
             return Self::Unusable;
         };
         match error {
-            StreamableHttpError::Client(error) if leads_here(error) => Self::Here,
-            StreamableHttpError::Client(error) if distrusts(error) => Self::Certificate,
-            // The second is only for 429 and from 500 on.
+            StreamableHttpError::Client(error) if leads_here(error) => Self::LeadsToThisMachine,
+            StreamableHttpError::Client(error) if distrusts(error) => Self::InvalidCertificate,
+            // rmcp uses `HttpStatus` only for 429 and from 500 on.
             StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
                 Self::Unreachable
             }
             StreamableHttpError::AuthRequired(_) | StreamableHttpError::InsufficientScope(_) => {
                 Self::SignIn
             }
-            // The library passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
+            // rmcp passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
             StreamableHttpError::UnexpectedServerResponse(text) => {
                 match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
                     Some("401" | "403") => Self::SignIn,
-                    Some(status) if status.starts_with('3') => Self::Moved,
+                    Some(status) if status.starts_with('3') => Self::LeadsToAnotherServer,
                     _ => Self::Unusable,
                 }
             }
@@ -87,19 +79,17 @@ fn distrusts(error: &reqwest::Error) -> bool {
     })
 }
 
-/// The error and everything that led to it.
 fn causes(error: &reqwest::Error) -> impl Iterator<Item = &(dyn Error + 'static)> {
     let first: &(dyn Error + 'static) = error;
     successors(Some(first), |&error| {
         match error.downcast_ref::<io::Error>() {
-            // Its source skips the error that it was made from.
+            // The source of an `io::Error` skips the error that it was made from.
             Some(error) => error.get_ref().map(|error| error as _),
             None => error.source(),
         }
     })
 }
 
-/// Whether the server can't have received anything.
 pub fn never_connected(error: &DynamicTransportError) -> bool {
     matches!(
         error.error.downcast_ref(),
@@ -107,20 +97,17 @@ pub fn never_connected(error: &DynamicTransportError) -> bool {
     )
 }
 
-// What an app hears when a call doesn't work out. The library's own errors can hold the server's whole URL or parts of
-// its answer, and either can hold a key, so they aren't passed on or logged.
-
 pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
     match failure {
-        Failure::Certificate => explain(format!(
+        Failure::InvalidCertificate => explain(format!(
             "The certificate of the login {:?}'s server isn't valid, so nothing was sent to it.",
             login.label
         )),
-        Failure::Here | Failure::Unreachable => explain(format!(
+        Failure::LeadsToThisMachine | Failure::Unreachable => explain(format!(
             "The server of the login {:?} can't be reached.",
             login.label
         )),
-        Failure::SignIn | Failure::Moved | Failure::Unusable => failed(login),
+        Failure::SignIn | Failure::LeadsToAnotherServer | Failure::Unusable => failed(login),
     }
 }
 

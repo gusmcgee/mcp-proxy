@@ -1,11 +1,8 @@
-//! A call to a server's tool, with everything that the server wants to know before it answers.
-//!
-//! The person answers in the app that made the call. The proxy never answers for them.
-
 use crate::{
     store::{Login, Route},
     upstream::{
-        Connection, connect, explain_failure, failed, learn_headers, never_connected, unanswered,
+        Connection, connect_for_one_call, explain_failure, failed, learn_headers, never_connected,
+        unanswered,
     },
 };
 use rmcp::{
@@ -21,18 +18,13 @@ use rmcp::{
 use std::time::Duration;
 use tokio::time::sleep;
 
-/// How often a server may say that it isn't ready yet.
-const MAX_WAITS: usize = 10;
-const WAIT: Duration = Duration::from_millis(250);
+const MAX_TIMES_NOT_READY: usize = 10;
+const PAUSE_WHEN_NOT_READY: Duration = Duration::from_millis(250);
 
-/// What the proxy tells a server that it can do for it, on every connection.
-///
-/// Whether someone can answer a question depends on the app, so each call says that itself.
-pub fn capabilities() -> ClientCapabilities {
+pub fn capabilities_without_an_app() -> ClientCapabilities {
     ClientCapabilities::default()
 }
 
-/// Calls the tool that `Store::find` found for an app's request.
 pub async fn call(
     client: &reqwest::Client,
     route: Route,
@@ -41,10 +33,9 @@ pub async fn call(
 ) -> Result<CallToolResponse, ErrorData> {
     let mut call = CallToolRequestParams::new(route.name_on_server);
     call.arguments = request.arguments;
-    // An app on the newest version calls again with these, and nothing is kept until then.
     call.input_responses = request.input_responses;
     call.request_state = request.request_state;
-    let asks_itself = context
+    let app_asks_and_calls_again = context
         .protocol_version()
         .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
     let shows_forms = context
@@ -53,50 +44,48 @@ pub async fn call(
         .is_some_and(|elicitation| elicitation.supports_form());
 
     let login = &route.login;
-    let connection = connect(client, login).await?;
+    let connection = connect_for_one_call(client, login).await?;
     if route.wants_headers {
         learn_headers(&connection, login).await?;
     }
-    let mut waits = 0;
+    let mut times_not_ready = 0;
     loop {
-        // The app may have cancelled while the proxy connected or waited.
         if context.ct.is_cancelled() {
             return Err(explain(login, "isn't needed anymore"));
         }
-        let mut wanted = match send(&connection, login, call.clone(), shows_forms).await? {
+        let mut wanted = match send_once(&connection, login, call.clone(), shows_forms).await? {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
             _ => return Err(failed(login)),
         };
-        let forms = forms(&mut wanted, login)?;
+        let forms = labeled_forms(&mut wanted, login)?;
         if !forms.is_empty() && !shows_forms {
             return Err(cant_show(login));
         }
-        if asks_itself {
+        if app_asks_and_calls_again {
             return Ok(wanted.into());
         }
         if forms.is_empty() {
-            if waits == MAX_WAITS {
+            if times_not_ready == MAX_TIMES_NOT_READY {
                 return Err(failed(login));
             }
-            waits += 1;
-            sleep(WAIT).await;
+            times_not_ready += 1;
+            sleep(PAUSE_WHEN_NOT_READY).await;
             call.input_responses = None;
         } else {
-            call.input_responses = Some(ask(forms, login, &context).await?);
+            call.input_responses = Some(ask_in_older_app(forms, login, &context).await?);
         }
         call.request_state = wanted.request_state;
     }
 }
 
-/// Calls the server once.
-async fn send(
+async fn send_once(
     connection: &Connection,
     login: &Login,
     call: CallToolRequestParams,
     shows_forms: bool,
 ) -> Result<CallToolResponse, ErrorData> {
-    let mut can = capabilities();
+    let mut can = capabilities_without_an_app();
     if shows_forms {
         let forms = ElicitationCapability::new().with_form(FormElicitationCapability::default());
         can.elicitation = Some(forms);
@@ -114,12 +103,11 @@ async fn send(
     match answer.await {
         Ok(ServerResult::CallToolResult(result)) => Ok(result.into()),
         Ok(ServerResult::InputRequiredResult(wanted)) => Ok(wanted.into()),
-        // It worked, and the server left out that there's nothing to say.
+        // rmcp reads a tool's result that has no `content` as one of these.
         Ok(ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_)) => {
             Ok(CallToolResult::success(Vec::new()).into())
         }
         Ok(ServerResult::CreateTaskResult(_)) => Err(failed(login)),
-        // The server wants to ask something that nobody could answer, and stopped there.
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {
@@ -138,8 +126,7 @@ async fn send(
     }
 }
 
-/// The questions, after putting the login's label in front of each.
-fn forms(
+fn labeled_forms(
     wanted: &mut InputRequiredResult,
     login: &Login,
 ) -> Result<Vec<(String, ElicitRequestParams)>, ErrorData> {
@@ -158,8 +145,7 @@ fn forms(
         .collect()
 }
 
-/// Asks an older app, on the stream of the call that it made. This waits for as long as the app is there.
-async fn ask(
+async fn ask_in_older_app(
     forms: Vec<(String, ElicitRequestParams)>,
     login: &Login,
     context: &RequestContext<RoleServer>,
@@ -168,7 +154,6 @@ async fn ask(
     for (name, form) in forms {
         let answer = tokio::select! {
             biased;
-            // The app doesn't want the call anymore. A yes that comes now is too late.
             () = context.ct.cancelled() => return Err(nobody_answered(login)),
             answer = context.peer.create_elicitation(form) => answer,
         };
