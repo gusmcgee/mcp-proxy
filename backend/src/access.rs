@@ -7,7 +7,7 @@
 use crate::{
     api::{
         App, Problem,
-        apps::{Approval, ConnectedApp},
+        apps::{Approval, ConnectedApp, ProfileLogin},
     },
     http::unavailable,
     settings::Addresses,
@@ -32,8 +32,10 @@ use std::{
 };
 use url::{Host, Url, form_urlencoded};
 
-/// The most characters in an app's name.
+/// The most characters in what an app calls itself.
 const LONGEST_NAME: usize = 200;
+/// The most characters in the name that you give an app.
+const LONGEST_GIVEN: usize = 60;
 /// The most characters in an app's ID. It has to fit into an address.
 const LONGEST_ID: usize = 4000;
 /// The most bytes in a registration.
@@ -56,7 +58,8 @@ struct About {
 /// What an app opened the approval page with, after all checks.
 pub(crate) struct Request {
     pub app_id: String,
-    pub app: String,
+    /// What the app calls itself.
+    says: String,
     pub profile: Profile,
     /// As the app wrote it, because it writes the same when it swaps the code.
     pub returns_to: String,
@@ -120,22 +123,38 @@ impl Access {
     /// Only for someone who is signed in.
     pub async fn asked(&self, query: &str) -> Result<Approval, Problem> {
         let request = self.checked(query).await?;
-        let servers = request.profile.servers.into_iter();
+        let apps = self.apps(&request.profile.id).await?;
+        let logins = request.profile.servers.into_iter();
         Ok(Approval {
-            app: request.app,
+            name: free_name(&request.says, &apps),
+            says: request.says,
             profile: request.profile.name,
-            servers: servers.map(|(name, _)| name).collect(),
             returns_to: request.back.into(),
+            logins: logins.map(|(name, _)| ProfileLogin { name }).collect(),
         })
     }
 
-    /// Approves or declines a request. Returns the address of the app, where the browser goes with the answer.
-    pub async fn answer(&self, query: &str, approve: bool) -> Result<String, Problem> {
+    /// Approves a request under this name, or declines it without one. Returns the address of the app, where the
+    /// browser goes with the answer.
+    pub async fn answer(&self, query: &str, name: Option<&str>) -> Result<String, Problem> {
         let request = self.checked(query).await?;
-        let outcome = if approve {
+        let outcome = if let Some(name) = name {
+            let name = name.trim();
+            if !(1..=LONGEST_GIVEN).contains(&name.chars().count())
+                || name.contains(char::is_control)
+            {
+                return Err(wrong_name(
+                    "An app's name needs 1 to 60 characters, without tabs or line breaks.",
+                ));
+            }
             let code = BASE64.encode(random()?);
-            if !self.store.approve(&request, &code).await? {
-                return Err(wrong("This request was approved already."));
+            if !self.store.approve(&request, name, &code).await? {
+                // Either another answer to the same request was faster, or another app has the name.
+                return Err(if self.store.was_approved(&request.challenge).await? {
+                    wrong("This request was approved already.")
+                } else {
+                    wrong_name("This profile already has an app with this name.")
+                });
             }
             ("code", code)
         } else {
@@ -185,7 +204,7 @@ impl Access {
         }
         Ok(Request {
             app_id,
-            app: about.client_name,
+            says: about.client_name,
             profile,
             returns_to,
             back,
@@ -284,8 +303,30 @@ impl Access {
     }
 }
 
+/// The request can't be approved at all.
 fn wrong(sentence: &str) -> Problem {
     Problem(StatusCode::UNPROCESSABLE_ENTITY, sentence.to_owned())
+}
+
+/// It can be approved under another name. The page tells the two apart by the status.
+fn wrong_name(sentence: &str) -> Problem {
+    Problem(StatusCode::CONFLICT, sentence.to_owned())
+}
+
+/// What the app calls itself, with a number if one of these has that name already.
+fn free_name(says: &str, apps: &[ConnectedApp]) -> String {
+    let shortened = |space: usize| -> String { says.trim().chars().take(space).collect() };
+    let numbered = (2..).map(|number| {
+        let number = format!(" {number}");
+        shortened(LONGEST_GIVEN - number.len())
+            .trim_end()
+            .to_owned()
+            + &number
+    });
+    std::iter::once(shortened(LONGEST_GIVEN).trim_end().to_owned())
+        .chain(numbered)
+        .find(|name| apps.iter().all(|app| app.name != *name))
+        .expect("numbers don't run out")
 }
 
 /// The fields of a query or a form, unless one is there twice or Postgres couldn't hold it. An empty one is like none.

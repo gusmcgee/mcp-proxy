@@ -3,7 +3,7 @@ description: Has Claude look at the code in look/code with one of our instructio
 
 inputs:
   task:
-    description: A file in pipeline/reviewers, without .md
+    description: A file in .github/pipeline/reviewers, without .md
     required: true
   token:
     description: Claude's
@@ -30,15 +30,14 @@ runs:
         TASK: ${{ inputs.task }}
         FINDINGS: ${{ inputs.findings }}
         KNOWN: ${{ inputs.known }}
-      run: uv run pipeline/review.py prepare "$TASK"
-    # Its lower part, which only runs Claude: it takes a long prompt from a file and has no access to GitHub.
-    - if: ${{ !steps.prepare.outputs.answer }}
+      run: uv run .github/pipeline/review.py prepare "$TASK"
+    - name: Run Claude without access to GitHub
+      if: ${{ !steps.prepare.outputs.answer }}
       id: claude
       uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
       env:
-        # Never the change's own folder: the action's tools would run what settings there say, with Claude's token.
+        # Claude Code runs commands that the settings in its folder name, and Claude's token is in reach of them.
         CLAUDE_WORKING_DIR: ${{ steps.prepare.outputs.folder }}
-        # The change's own CLAUDE.md would be read as an instruction.
         CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       with:
@@ -52,4 +51,4 @@ runs:
         ANSWER: ${{ steps.claude.outputs.structured_output }}
         WORD: ${{ steps.prepare.outputs.word }}
         FINDINGS: ${{ inputs.findings }}
-      run: uv run pipeline/review.py accept
+      run: uv run .github/pipeline/review.py accept

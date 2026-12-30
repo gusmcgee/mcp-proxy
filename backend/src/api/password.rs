@@ -11,12 +11,9 @@ use axum::{
     Json,
     body::Bytes,
     extract::Request,
-    http::{
-        HeaderMap, StatusCode,
-        header::{COOKIE, SET_COOKIE},
-    },
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     middleware::Next,
-    response::{AppendHeaders, IntoResponse, Response},
+    response::{IntoResponse, Response},
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -25,11 +22,8 @@ use tokio::{sync::Mutex, task::spawn_blocking};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-const COOKIE_NAME: &str = "__Host-session";
 /// How long a session lasts after its last use.
 const SESSION: Duration = Duration::days(30);
-/// 400 days, the longest that browsers keep a cookie. When a session ends is only decided here.
-const LONGEST: u32 = 400 * 24 * 60 * 60;
 /// So many wrong passwords are allowed in this time, whoever sends them.
 const GUESSES: u32 = 5;
 const GUESSING: Duration = Duration::minutes(1);
@@ -84,21 +78,18 @@ fn new_code() -> anyhow::Result<String> {
         .collect())
 }
 
-fn new_session() -> anyhow::Result<String> {
+fn new_secret() -> anyhow::Result<String> {
     let mut random = vec![0; 32];
     getrandom::fill(&mut random)?;
     Ok(format!("{:x}", Bytes::from(random)))
 }
 
-/// An answer that makes the browser keep this session for so many seconds.
-fn answer(session: &str, seconds: u32) -> impl IntoResponse + use<> {
-    let cookie = format!(
-        "{COOKIE_NAME}={session}; Max-Age={seconds}; Path=/; Secure; HttpOnly; SameSite=Lax"
-    );
-    (
-        StatusCode::NO_CONTENT,
-        AppendHeaders([(SET_COOKIE, cookie)]),
-    )
+// Not a cookie: browsers send those to every port of `localhost`, so to other programs too.
+/// What signing in gives the page.
+#[derive(Serialize, ToSchema)]
+pub struct Session {
+    /// The page keeps it and sends it with every request, as `Authorization: Bearer`.
+    secret: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -118,7 +109,7 @@ enum Stage {
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewPassword {
-    /// The one from the log.
+    /// The one-time code.
     #[schema(value_type = String)]
     code: SecretString,
     #[schema(value_type = String)]
@@ -152,11 +143,11 @@ pub async fn signed_in(
 
 /// The one check for everything that needs the password.
 async fn check(app: &App, headers: &HeaderMap) -> Result<(), Problem> {
-    let Some(session) = session(headers) else {
+    let Some(secret) = secret(headers) else {
         return Err(signed_out());
     };
     let now = clock::now();
-    if app.store.use_session(session, now - SESSION, now).await? {
+    if app.store.use_session(secret, now - SESSION, now).await? {
         Ok(())
     } else {
         Err(signed_out())
@@ -167,15 +158,10 @@ fn signed_out() -> Problem {
     Problem(StatusCode::UNAUTHORIZED, "Sign in first.".to_owned())
 }
 
-/// The session that the request's cookie names, whether it still lasts or not.
-fn session(headers: &HeaderMap) -> Option<&str> {
-    // Other apps on the same machine may have set cookies too, with anything in them.
-    headers
-        .get_all(COOKIE)
-        .iter()
-        .flat_map(|cookies| cookies.as_bytes().split(|byte| *byte == b';'))
-        .filter_map(|cookie| str::from_utf8(cookie).ok()?.trim().split_once('='))
-        .find_map(|(name, value)| (name == COOKIE_NAME).then_some(value))
+/// The secret that the request comes with, whether its session still lasts or not.
+fn secret(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(AUTHORIZATION)?;
+    value.to_str().ok()?.strip_prefix("Bearer ")
 }
 
 /// Which page to show.
@@ -196,14 +182,13 @@ async fn state(
 }
 
 /// Set the first password.
-#[utoipa::path(post, path = "/api/password", request_body = NewPassword, responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
+#[utoipa::path(post, path = "/api/password", request_body = NewPassword, responses((status = OK, body = Session), (status = "default", body = Refusal)))]
 async fn set_password(
     axum::extract::State(app): Shared,
     Body(NewPassword { code, password }): Body<NewPassword>,
-) -> Result<impl IntoResponse, Problem> {
+) -> Result<Json<Session>, Problem> {
     let wrong_code = || {
-        let sentence =
-            "That code is wrong or was already used. Look for the newest one in the log.";
+        let sentence = "That code is wrong or was already used. Use the newest one, or start the app again to get another.";
         Problem(StatusCode::FORBIDDEN, sentence.to_owned())
     };
     if password.expose_secret().chars().count() < 8 {
@@ -218,24 +203,24 @@ async fn set_password(
         return Err(wrong_code());
     }
     let hash = hash(password).await?;
-    let session = new_session()?;
+    let secret = new_secret()?;
     let code = code.expose_secret();
     let done = app
         .store
-        .set_password(code, &hash, &session, clock::now())
+        .set_password(code, &hash, &secret, clock::now())
         .await?;
     if done {
-        Ok(answer(&session, LONGEST))
+        Ok(Json(Session { secret }))
     } else {
         Err(wrong_code())
     }
 }
 
-#[utoipa::path(post, path = "/api/session", request_body = SignIn, responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
+#[utoipa::path(post, path = "/api/session", request_body = SignIn, responses((status = OK, body = Session), (status = "default", body = Refusal)))]
 async fn sign_in(
     axum::extract::State(app): Shared,
     Body(SignIn { password }): Body<SignIn>,
-) -> Result<impl IntoResponse, Problem> {
+) -> Result<Json<Session>, Problem> {
     let refuse = |sentence: &str| Problem(StatusCode::FORBIDDEN, sentence.to_owned());
     let Some(hash) = app.store.password().await? else {
         return Err(refuse(
@@ -262,9 +247,9 @@ async fn sign_in(
     }
     guesses.wrong -= 1;
     drop(guesses);
-    let session = new_session()?;
-    if app.store.add_session(&hash, &session, clock::now()).await? {
-        Ok(answer(&session, LONGEST))
+    let secret = new_secret()?;
+    if app.store.add_session(&hash, &secret, clock::now()).await? {
+        Ok(Json(Session { secret }))
     } else {
         Err(refuse(
             "The password has just been reset. Reload the page to set a new one.",
@@ -276,12 +261,12 @@ async fn sign_in(
 async fn sign_out(
     axum::extract::State(app): Shared,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, Problem> {
+) -> Result<StatusCode, Problem> {
     check(&app, &headers).await?;
-    if let Some(session) = session(&headers) {
-        app.store.end_session(session).await?;
+    if let Some(secret) = secret(&headers) {
+        app.store.end_session(secret).await?;
     }
-    Ok(answer("", 0))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Hashes a new password. Both this and checking one keep a processor busy, so other requests mustn't wait for them.

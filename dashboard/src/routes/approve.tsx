@@ -1,14 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRoute, useLocation } from "@tanstack/react-router";
-import { useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { api, Refused } from "../api";
 import type { Approval } from "../api.gen";
+import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { Button } from "../components/button";
 import { useSend } from "../send";
 import { rootRoute } from "./root";
 
 export const approveRoute = createRoute({ getParentRoute: () => rootRoute, path: "/approve", component: Approve });
+
+/** How long the page has to be in front before you can approve. The second click of two comes sooner. */
+const MOMENT = 1000;
 
 /** An app opens this page in the browser to ask for access to a profile. The query is its request. */
 function Approve() {
@@ -20,43 +24,37 @@ function Approve() {
     staleTime: Infinity,
   });
   const [approved, setApproved] = useState<boolean>();
-  const { send, isPending, error } = useSend(async (approve: boolean) => {
-    const { go } = await api("POST /api/approval", { body: { query, approve } });
-    setApproved(approve);
+  const { send, isPending, error } = useSend(async (answer: { approve: boolean; name?: string }) => {
+    const { go } = await api("POST /api/approval", { body: { query, ...answer } });
+    setApproved(answer.approve);
     location.assign(go);
   });
 
   // `failureReason` is there while it's still trying, too.
   const problem = asked.failureReason ?? error;
+  // The request can't be approved any more. A name that's taken has another status.
   const invalid = problem instanceof Refused && problem.status === 422;
   if (!asked.data && !problem) return null;
   return (
     <section className="mx-auto max-w-md space-y-4 panel p-5 wrap-anywhere">
       {asked.data && !invalid && <Asked {...asked.data} />}
-      <Problem error={problem} />
-      {invalid && <p>Start again in the app.</p>}
       {asked.data && !invalid && approved === undefined && (
-        <div className="flex gap-2">
-          <Button disabled={isPending} onClick={() => send(true)}>
-            Approve
-          </Button>
-          <Button variant="outline" disabled={isPending} onClick={() => send(false)}>
-            Decline
-          </Button>
-        </div>
+        <Answer suggestion={asked.data.name} isPending={isPending} problem={problem} onApprove={(name) => send({ approve: true, name })} onDecline={() => send({ approve: false })} />
       )}
+      {(!asked.data || invalid) && <Problem error={problem} />}
+      {invalid && <p>Start again in the app.</p>}
       {/* The page stays if the app's address opens a program. */}
       {approved !== undefined && <output className="block">{approved ? "Approved. Go back to the app." : "Declined. The app gets no access."}</output>}
     </section>
   );
 }
 
-function Asked({ app, profile, servers, returns_to }: Approval) {
+function Asked({ says, profile, logins, returns_to }: Approval) {
   return (
     <>
       <div>
         <h2 className="overflow-clip text-lg leading-6">
-          Approve <bdi>{app}</bdi>?
+          Approve <bdi>{says}</bdi>?
         </h2>
         <p className="mt-1 text-muted-foreground">The app chose this name itself. Approve it only if you just connected it.</p>
       </div>
@@ -67,10 +65,10 @@ function Asked({ app, profile, servers, returns_to }: Approval) {
         </dd>
         <dt>Servers</dt>
         <dd>
-          {servers.length ? (
-            <ul className="font-mono text-[13px]">
-              {servers.map((server) => (
-                <li key={server}>{server}</li>
+          {logins.length ? (
+            <ul>
+              {logins.map(({ name }) => (
+                <li key={name}>{name}</li>
               ))}
             </ul>
           ) : (
@@ -82,6 +80,58 @@ function Asked({ app, profile, servers, returns_to }: Approval) {
       </dl>
     </>
   );
+}
+
+function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { suggestion: string; isPending: boolean; problem: Error | null; onApprove: (name: string) => void; onDecline: () => void }) {
+  const [name, setName] = useState(suggestion);
+  const ready = useInFront();
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    onApprove(name);
+  }
+
+  return (
+    <form onSubmit={submit} className="grid gap-4">
+      <Field label="Name" hint="Shown in the dashboard. Add which computer it's on if you use it on several." value={name} onValue={setName} readOnly={isPending} autoComplete="off" required />
+      <Problem error={problem} />
+      <div className="flex gap-2">
+        <Button type="submit" disabled={isPending || !ready}>
+          Approve
+        </Button>
+        <Button variant="outline" disabled={isPending} onClick={onDecline}>
+          Decline
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Whether the page has been in front for a moment. Another page could ask for a double click and take its window away
+ * after the first one, so that the second one lands here.
+ */
+function useInFront() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let timer: number;
+    function start() {
+      clearTimeout(timer);
+      setReady(false);
+      if (document.visibilityState === "visible" && document.hasFocus()) timer = window.setTimeout(() => setReady(true), MOMENT);
+    }
+    start();
+    window.addEventListener("focus", start);
+    window.addEventListener("blur", start);
+    document.addEventListener("visibilitychange", start);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", start);
+      window.removeEventListener("blur", start);
+      document.removeEventListener("visibilitychange", start);
+    };
+  }, []);
+  return ready;
 }
 
 /** Where an address leads, as far as it matters for trusting it. */

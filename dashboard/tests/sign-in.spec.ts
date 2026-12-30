@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, type Route, test } from "@playwright/test";
-import { fake } from "./fake";
+import { fake, SECRET } from "./fake";
 
 // What an app opens, cut short.
 const APPROVE = "/approve?x=1";
@@ -18,7 +18,7 @@ test("the first visit sets the password", async ({ page }) => {
   await field(page, "One-time code").fill(" abc123 ");
   await field(page, "New password").fill("made up password");
   await expect(button(page, "Sign out")).toHaveCount(0);
-  await expect(page.locator("main")).toContainText("docker compose logs backend");
+  await expect(page.locator("main")).toContainText("in the terminal where you started the app");
 
   // The code works once, so a double click has to send it once.
   await button(page, "Set password").dblclick();
@@ -30,7 +30,7 @@ test("the first visit sets the password", async ({ page }) => {
 });
 
 for (const { request, state, status, sentence, fields, name } of [
-  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Look for the newest one in the log.", fields: ["One-time code", "New password"], name: "Set password" },
+  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Use the newest one.", fields: ["One-time code", "New password"], name: "Set password" },
   { request: "POST /api/password", state: "first_visit", status: 422, sentence: "Use at least 8 characters.", fields: ["One-time code", "New password"], name: "Set password" },
   { request: "POST /api/session", state: "signed_out", status: 403, sentence: "That's not the password.", fields: ["Password"], name: "Sign in" },
   { request: "POST /api/session", state: "signed_out", status: 429, sentence: "Too many tries. Wait a minute.", fields: ["Password"], name: "Sign in" },
@@ -127,13 +127,42 @@ test("signing out leaves nothing of the page behind", async ({ page }) => {
   await expect(field(page, "Password")).toBeVisible();
   await expect(page.getByText("There's no page here")).toHaveCount(0);
   expect(backend.state).toBe("signed_out");
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
 });
+
+for (const { state, fields, name } of [
+  { state: "first_visit", fields: ["One-time code", "New password"], name: "Set password" },
+  { state: "signed_out", fields: ["Password"], name: "Sign in" },
+] as const) {
+  test(`after "${name}" you stay signed in, and only one header says so`, async ({ page, context, baseURL }) => {
+    await fake(page, { state });
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      const { authorization: _, ...others } = request.headers();
+      sent.push(JSON.stringify([request.url(), others, request.postData()]));
+    });
+    await page.goto("/");
+    for (const label of fields) await field(page, label).fill("made up password");
+    await button(page, name).click();
+    await expect(button(page, "Sign out")).toBeVisible();
+    await page.reload();
+    await expect(button(page, "Sign out")).toBeVisible();
+
+    // This also holds in a new tab.
+    const { cookies, origins } = await context.storageState();
+    expect(cookies).toEqual([]);
+    expect(origins).toEqual([{ origin: baseURL, localStorage: [{ name: "session", value: SECRET }] }]);
+    expect(page.url() + sent.join()).not.toContain(SECRET);
+    expect(await page.content()).not.toContain(SECRET);
+  });
+}
 
 test("a sign-out that fails says so", async ({ page }) => {
   await fake(page, { refuse: { "DELETE /api/session": [500, "Something went wrong."] } });
   await page.goto("/");
   await button(page, "Sign out").click();
   await expect(page.getByRole("alert")).toHaveText("Something went wrong.");
+  await page.reload();
   await expect(button(page, "Sign out")).toBeVisible();
 });
 
@@ -145,11 +174,18 @@ const SILENCE: [what: string, answer: (route: Route) => Promise<void>][] = [
 for (const [what, answer] of SILENCE) {
   test(`when ${what} it says so, and works once the backend is there`, async ({ page }) => {
     await fake(page, { state: "signed_out" });
-    await page.route("/api/state", answer);
+    let asked = 0;
+    await page.route("/api/state", (route) => (asked++, answer(route)));
+    await page.clock.install();
     await page.goto("/");
     await expect(page.getByRole("alert")).toHaveText("The proxy doesn't answer. Try again in a moment.");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
+    // The page also asks again by itself, three times. A later answer would take the button away before it's pressed.
+    await expect(async () => {
+      await page.clock.runFor(4000);
+      expect(asked).toBe(4);
+    }).toPass();
     await page.unroute("/api/state");
     await button(page, "Try again").click();
     await expect(field(page, "Password")).toBeVisible();

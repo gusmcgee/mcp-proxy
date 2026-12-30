@@ -1,33 +1,37 @@
-// Written by types.ts. Don't change it by hand.
+// Written by write-api-types.ts. Don't change it by hand.
 
 export type Answer = {
   approve: boolean;
+  /** The app's name from now on. Only an approval needs it. If it can't have this one, the answer is a 409. */
+  name?: string;
   /** What the app opened the page with, unchanged. */
   query: string;
 };
 
 /** What an app asks for. */
 export type Approval = {
-  /** The name that the app chose. */
-  app: string;
+  /** What the profile's servers are used with. */
+  logins: Array<ProfileLogin>;
+  /** A name for it that's free in the profile. */
+  name: string;
   /** The profile's name. */
   profile: string;
   /** Where the browser goes afterwards. */
   returns_to: string;
-  /** The names of its servers. */
-  servers: Array<string>;
+  /** What the app calls itself. Nobody checks it. */
+  says: string;
 };
 
 export type ConnectedApp = {
   connected_at: string;
   id: string;
   last_used_at: string | null;
-  /** The app chose it. */
+  /** You gave it when you approved the app. No other app of the profile has it. */
   name: string;
 };
 
 export type NewPassword = {
-  /** The one from the log. */
+  /** The one-time code. */
   code: string;
   password: string;
 };
@@ -57,6 +61,10 @@ export type Profile = {
   url: string;
 };
 
+export type ProfileLogin = {
+  name: string;
+};
+
 /** How a `Problem` is answered. */
 export type Refusal = {
   error: string;
@@ -66,6 +74,12 @@ export type Server = {
   name: string;
   /** Only up to the port. The rest can hold a key. */
   url: string;
+};
+
+/** What signing in gives the page. */
+export type Session = {
+  /** The page keeps it and sends it with every request, as `Authorization: Bearer`. */
+  secret: string;
 };
 
 export type SignIn = {
@@ -83,13 +97,13 @@ export type Requests = {
   /** End an app's access. It's no problem if that's already gone. */
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
   /** Set the first password. */
-  "POST /api/password": { body: NewPassword; answer: undefined };
+  "POST /api/password": { body: NewPassword; answer: Session };
   /** All profiles. It doesn't contact any server. */
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };
   /** Add a server to a profile, if it can be used. */
   "POST /api/servers": { body: NewServer; answer: undefined };
-  "POST /api/session": { body: SignIn; answer: undefined };
+  "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };
   /** Which page to show. */
   "GET /api/state": { answer: State };

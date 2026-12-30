@@ -264,9 +264,10 @@ async fn only_a_whole_request_is_shown() {
     let whole = show(&asking.query).await;
     assert_eq!(whole.status, 200, "{whole:?}");
     let expected = json!({
-        "app": "Small <b>app</b>",
+        "says": "Small <b>app</b>",
+        "name": "Small <b>app</b>",
         "profile": "garden",
-        "servers": ["garden"],
+        "logins": [{ "name": "garden" }],
         "returns_to": RETURNS_TO,
     });
     assert_eq!(whole.message, expected);
@@ -343,7 +344,6 @@ async fn removing_one_leaves_the_others() {
     assert!(opens(&a, &first.access).await);
     let listed = me.apps("a").await;
     assert_eq!(listed.len(), 2, "{listed:?}");
-    assert!(listed.iter().all(|app| app["name"] == "Codex"));
     assert!(listed.iter().all(|app| app["connected_at"].is_string()));
     let (used, unused): (Vec<_>, Vec<_>) = listed
         .iter()
@@ -391,6 +391,128 @@ async fn removing_one_leaves_the_others() {
 
     let unknown = me.api("DELETE", "/api/apps/%00", &Value::Null).await;
     assert_eq!(unknown.status, 204, "{unknown:?}");
+}
+
+fn names(apps: &[Value]) -> Vec<&str> {
+    apps.iter()
+        .map(|app| app["name"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn two_copies_of_one_app_have_the_names_i_gave() {
+    let server = TestServer::start(&["a", "b"]).await;
+    let (proxy, me) = start(&server, &["a", "b"]).await;
+    let (a, b) = (proxy.profile_url("a"), proxy.profile_url("b"));
+    let app = SmallApp::register(&proxy, "Codex").await;
+    let sign_in = async |name: &str| {
+        let asking = app.ask(&a);
+        let reply = me.name(&asking, name).await;
+        assert_eq!(reply.status, 200, "{reply:?}");
+        let back = reply.message["go"].as_str().unwrap().parse().unwrap();
+        let code = parameter(&back, "code").unwrap();
+        Tokens::from(&app.swap(&proxy, &code, &asking.verifier).await)
+    };
+    let laptop = sign_in("  Codex (laptop) ").await;
+    let desk = sign_in("Codex (desk)").await;
+    let listed = me.apps("a").await;
+    assert_eq!(names(&listed), ["Codex (laptop)", "Codex (desk)"]);
+
+    let path = format!("/api/apps/{}", listed[0]["id"].as_str().unwrap());
+    me.api("DELETE", &path, &Value::Null).await;
+    assert_eq!(names(&me.apps("a").await), ["Codex (desk)"]);
+    assert!(!opens(&a, &laptop.access).await);
+    assert!(opens(&a, &desk.access).await);
+    // Its name is free again, and another profile may have the same one.
+    sign_in("Codex (laptop)").await;
+    let reply = me.name(&app.ask(&b), "Codex (desk)").await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(names(&me.apps("b").await), ["Codex (desk)"]);
+}
+
+#[tokio::test]
+async fn a_name_starts_with_what_the_app_says_and_counts_up() {
+    let server = TestServer::start(&["a", "b"]).await;
+    let (proxy, me) = start(&server, &["a", "b"]).await;
+    let (a, b) = (proxy.profile_url("a"), proxy.profile_url("b"));
+    let app = SmallApp::register(&proxy, "Codex").await;
+    for expected in ["Codex", "Codex 2", "Codex 3"] {
+        let asking = app.ask(&a);
+        let shown = me.asked(&asking).await.message;
+        assert_eq!(
+            (&shown["name"], &shown["says"]),
+            (&json!(expected), &json!("Codex"))
+        );
+        me.approve(&asking).await;
+    }
+    // The first number that's free, in this profile.
+    let second = me.apps("a").await[1]["id"].clone();
+    let path = format!("/api/apps/{}", second.as_str().unwrap());
+    me.api("DELETE", &path, &Value::Null).await;
+    assert_eq!(me.asked(&app.ask(&a)).await.message["name"], "Codex 2");
+    assert_eq!(me.asked(&app.ask(&b)).await.message["name"], "Codex");
+
+    // What the app says can be longer than a name, and the number still has to fit.
+    let long = SmallApp::register(&proxy, &"é".repeat(200)).await;
+    for expected in ["é".repeat(60), "é".repeat(58) + " 2"] {
+        let asking = long.ask(&a);
+        assert_eq!(me.asked(&asking).await.message["name"], expected);
+        me.approve(&asking).await;
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_doesnt_work_can_be_changed() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Codex").await;
+    me.approve(&app.ask(&url)).await;
+
+    let asking = app.ask(&url);
+    let taken = me.name(&asking, " Codex ").await;
+    assert_eq!(taken.status, 409, "{taken:?}");
+    let sentence = "This profile already has an app with this name.";
+    assert_eq!(taken.message["error"], sentence);
+    for name in ["", "  ", &"é".repeat(61), "a\nb", "a\0b"] {
+        let reply = me.name(&asking, name).await;
+        assert_eq!(reply.status, 409, "{name:?}: {reply:?}");
+    }
+    let without = json!({ "query": asking.query, "approve": true });
+    let reply = me.api("POST", "/api/approval", &without).await;
+    assert_eq!(reply.status, 409, "{reply:?}");
+    assert_eq!(me.apps("a").await.len(), 1);
+    let reply = me.name(&asking, &"é".repeat(60)).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+
+    // Of several at once, one gets it. The first takes a while to be saved, so the others come before that.
+    proxy.sql(
+        "create function wait() returns trigger language plpgsql as $$ begin
+           perform pg_sleep(1);
+           return null;
+         end $$;
+         create trigger wait after insert on app_access for each row execute function wait()",
+    );
+    let requests: Vec<_> = (0..8).map(|_| app.ask(&url)).collect();
+    let replies = join_all(requests.iter().map(|it| me.name(it, "Same"))).await;
+    let count = |status| replies.iter().filter(|it| it.status == status).count();
+    assert_eq!((count(200), count(409)), (1, 7), "{replies:?}");
+}
+
+/// Such as when the app was closed before it came for its access.
+#[tokio::test]
+async fn an_approval_that_ended_leaves_its_name() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let app = SmallApp::register(&proxy, "Codex").await;
+    let url = proxy.profile_url("a");
+    me.approve(&app.ask(&url)).await;
+    proxy.wait(2 * MINUTE);
+    let asking = app.ask(&url);
+    assert_eq!(me.asked(&asking).await.message["name"], "Codex");
+    let reply = me.name(&asking, "Codex").await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(names(&me.apps("a").await), ["Codex"]);
 }
 
 #[tokio::test]
@@ -495,7 +617,7 @@ async fn any_app_on_this_computer_can_register() {
                 &Value::Null,
             )
             .await;
-        assert_eq!(shown.message["app"], "Any app");
+        assert_eq!(shown.message["says"], "Any app");
         assert!(
             start.starts_with(shown.message["returns_to"].as_str().unwrap()),
             "{shown:?}"
@@ -573,8 +695,7 @@ async fn only_harmless_apps_can_register() {
     let url = proxy.profile_url("a");
     let name = "é".repeat(200);
     let app = SmallApp::register(&proxy, &name).await;
-    app.sign_in(&proxy, &me, &url).await;
-    assert_eq!(me.apps("a").await[0]["name"], name);
+    assert_eq!(me.asked(&app.ask(&url)).await.message["says"], name);
 
     let with =
         |name: &str, addresses: Value| json!({ "client_name": name, "redirect_uris": addresses });

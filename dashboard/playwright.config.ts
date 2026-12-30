@@ -1,11 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
+const machineHasItsOwnBrowser = process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD;
+
 export default defineConfig({
   forbidOnly: true,
   use: {
     baseURL: "http://localhost:4173",
-    // Where this is set, the machine has a browser of its own.
-    launchOptions: { executablePath: process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD ? "/opt/pw-browsers/chromium" : undefined },
+    launchOptions: { executablePath: machineHasItsOwnBrowser ? "/opt/pw-browsers/chromium" : undefined },
   },
   projects: [
     { name: "light", use: { colorScheme: "light" } },

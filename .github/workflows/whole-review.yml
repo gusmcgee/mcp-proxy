@@ -1,7 +1,5 @@
 name: Review the whole app
 
-# Started by an agent when issues.py says so. It reads the whole codebase, files issues and closes the finished milestone.
-
 on:
   workflow_dispatch:
 
@@ -14,6 +12,7 @@ env:
 
 jobs:
   review:
+    name: Claude's review
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -38,7 +37,7 @@ jobs:
       - id: start
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run pipeline/whole_review.py start
+        run: uv run .github/pipeline/whole_review.py start
       - id: review
         if: steps.start.outputs.milestones != '[]'
         uses: ./.github/actions/ask
@@ -48,6 +47,7 @@ jobs:
           known: ${{ steps.start.outputs.known }}
 
   file:
+    name: File issues and close the milestone
     needs: review
     if: needs.review.outputs.milestones != '[]'
     runs-on: ubuntu-24.04
@@ -65,4 +65,4 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MILESTONES: ${{ needs.review.outputs.milestones }}
           FINDINGS: ${{ needs.review.outputs.findings }}
-        run: uv run pipeline/whole_review.py file
+        run: uv run .github/pipeline/whole_review.py file

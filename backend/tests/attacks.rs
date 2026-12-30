@@ -398,7 +398,7 @@ async fn only_i_can_approve() {
     let asking = SmallApp::register(&proxy, "Codex")
         .await
         .ask(&proxy.profile_url("a"));
-    let body = json!({ "query": asking.query, "approve": true });
+    let body = json!({ "query": asking.query, "approve": true, "name": "Codex" });
     // Without a sign-in, and with one from another page's origin or from none.
     let reply = proxy.api("POST", "/api/approval", &body).await;
     assert_eq!(reply.status, 401, "{reply:?}");
@@ -420,7 +420,7 @@ async fn only_i_can_approve() {
         ] {
             let mut request = reqwest::Client::new()
                 .post(format!("{api}/api/approval"))
-                .header("cookie", format!("__Host-session={}", me.cookie))
+                .header("authorization", format!("Bearer {}", me.secret))
                 .header("content-type", kind)
                 .body(body.to_string());
             if let Some(origin) = origin {
@@ -1145,7 +1145,7 @@ async fn a_database_that_is_down_ends_nothing() {
     let asking = app.ask(&url);
     let code = me.approve(&asking).await;
     let next = app.ask(&url);
-    let answer = |approve| json!({ "query": next.query, "approve": approve });
+    let answer = |approve| json!({ "query": next.query, "approve": approve, "name": "Second" });
     let (yes, no) = (answer(true), answer(false));
 
     proxy.stop_database();

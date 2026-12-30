@@ -1,4 +1,4 @@
-//! The dashboard's password and its sessions. Codes and cookies are stored as hashes.
+//! The dashboard's password and its sessions. Codes and what opens a session are stored as hashes.
 
 use super::{Store, hash};
 use time::OffsetDateTime;
@@ -89,7 +89,7 @@ impl Store {
         Ok(added.rows_affected() == 1)
     }
 
-    /// Whether there's a session with this cookie that was last used after `oldest`. That counts as a use.
+    /// Whether this opens a session that was last used after `oldest`. That counts as a use.
     pub async fn use_session(
         &self,
         session: &str,
