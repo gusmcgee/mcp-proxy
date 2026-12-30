@@ -54,13 +54,6 @@ The first start takes a few minutes. Then `docker compose logs backend` shows a 
 
 4. Approve the app in the browser window that opens. It can now use the servers in that profile.
 
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
-    <img src="docs/images/dashboard-light.png" alt="The dashboard, showing the profile general with its five servers, the two apps that use it, and the URL to copy.">
-  </picture>
-</p>
-
 [Running it](docs/running.md) covers updates, other ports and a forgotten password.
 
 ## How it works
