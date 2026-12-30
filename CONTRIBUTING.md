@@ -1,0 +1,29 @@
+# Contributing
+
+Issues and pull requests are limited to collaborators, so ask the [maintainer](https://github.com/gusmcgee) for access first.
+
+Everyone can read this repository, its issues and its pull requests. Never put anything about real accounts, devices, networks or servers in them.
+
+## Asking for something
+
+Open an issue that says what you want to do and can't. It gets sorted before the next milestone.
+
+## Building
+
+AI agents write and review the code here, and no person reads it. So the tests and reviews have to be able to stop a mistake: each milestone starts with examples that become tests before the code exists, and Claude reviewers try to break every pull request. What passes merges by itself.
+
+1. Read [docs/design.md](docs/design.md), which says what the app does and why, and [CLAUDE.md](CLAUDE.md), the rules for whoever writes the code, person or agent. Claude Code reads the second one by itself.
+2. Ask what's next. With the [GitHub command line tool](https://cli.github.com) signed in, this lists the issues that are ready:
+
+   ```sh
+   GH_TOKEN=$(gh auth token) uv run .github/pipeline/issues.py
+   ```
+
+3. Open a small pull request that says `Part of #n`. From then on the issue counts as yours.
+4. Before you push, run every check. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
+
+   ```sh
+   uv run .github/pipeline/check_all.py
+   ```
+
+[.github/pipeline/README.md](.github/pipeline/README.md) explains what checks and merges a pull request, and when the maintainer is asked.

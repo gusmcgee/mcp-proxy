@@ -1,118 +1,91 @@
-# mcp-proxy
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="mcp-proxy" height="44">
+  </picture>
+</h1>
 
-One private place for all your MCP servers and their logins. Sign in to each server once, group logins into profiles, and connect Claude Code, Codex or any other MCP app to a profile with one browser sign-in. A server can have several logins, such as a work and a home account, and every call says which one it uses.
+<p align="center">One place for all your MCP servers and their logins.</p>
 
-You run it yourself, on any host with Docker. It's at an early stage: each copy is for one user and stays private, and several users come later.
+<p align="center">
+  <a href="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml"><img src="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00745d" alt="MIT license"></a>
+</p>
 
-**How far is it?** See the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones). Each ends with something you can try, and the [roadmap](docs/design.md#roadmap) has them in order.
+Claude Code, Codex and other AI apps each keep their own list of MCP servers. With mcp-proxy you set the servers up once, group them into profiles, and give each app the profile it should have. It runs on your own machine.
 
-## Run it on your own computer
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+    <img src="docs/images/how-it-works-light.svg" width="560" alt="Claude Code and Codex connect to the profile general, which has calendar, notes and mail. Any other MCP app connects to the profile work, which has mail and tickets.">
+  </picture>
+</p>
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. All it needs is [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer, which `docker compose version` shows. Compose 2.37 and 2.38 have a bug: after an update they keep the old version running. The first start takes a few minutes:
+> [!NOTE]
+> This is an early version for one user. For now it works with servers that have a URL and need no login. See [what works](#what-works).
 
-```
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer.
+
+```sh
+git clone https://github.com/gusmcgee/mcp-proxy.git
+cd mcp-proxy
 docker compose up -d
 ```
 
-Then open the dashboard at http://localhost:8800. It asks for a one-time code, which is in the backend's log:
+The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
-```
-docker compose logs backend
-```
+1. Open `http://localhost:8800` and set a password with that code.
+2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-test-servers).
+3. Copy the profile's URL and add it to your app.
 
-Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
+   Claude Code, where you then run `/mcp` to sign in:
 
-| To | Do |
-|---|---|
-| see what runs | `docker compose ps --all`. The parts `secrets` and `database-user` do one job and end, so `Exited (0)` is right for them |
-| see why something doesn't run | `docker compose logs`, with the part's name behind it |
-| stop it | `docker compose stop` |
-| update it | `git pull`, then `docker compose up -d` again. It builds the new version first, so the app is only gone for some seconds |
-| use other ports | Put `DASHBOARD_PORT=9000` and `APP_PORT=9001` in a file `.env` next to `compose.yaml`, then `docker compose up -d`. Apps then need the new address |
-| set a new password | `docker compose exec backend backend reset-password` prints a one-time code for it, and signs every browser out. Your apps stay connected |
+   ```sh
+   claude mcp add --scope user --transport http my-servers PROFILE_URL
+   ```
 
-**None of these deletes your data.** It's in three Docker volumes: `mcp-proxy_postgres` has the database, `mcp-proxy_key` the key that opens its logins, and `mcp-proxy_passwords` the database's passwords. Without the key the logins can't be opened, so the app doesn't start if the database is there and the key isn't.
+   Codex, which signs in right away:
 
-**To begin from nothing,** delete all of it. Nothing brings the logins back after this. It also helps if the very first start was interrupted and the database doesn't come up:
+   ```sh
+   codex mcp add my-servers --url PROFILE_URL
+   ```
 
-```
-docker compose down
-docker volume rm mcp-proxy_postgres mcp-proxy_key mcp-proxy_passwords
-```
+4. Approve the app in the browser window that opens. It can now use the servers in that profile.
 
-## Try it
+[Running it](docs/running.md) covers updates, other ports and a forgotten password.
 
-This starts a second copy of the app with test servers and two made-up accounts, `work` and `home`. It can run beside the real one and has its own data:
+## How it works
 
-```
-docker compose -f test-servers/try.yaml up -d
-docker compose -f test-servers/try.yaml logs backend
-```
+Your app talks only to mcp-proxy, which checks every call against the app's profile and passes it on. If a server asks for your approval, the question goes to the app that made the call.
 
-The second command shows the one-time code for its dashboard, http://localhost:8810. A test server to add there is `http://open-server:8000/mcp`.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/a-call-dark.svg">
+    <img src="docs/images/a-call-light.svg" width="560" alt="Your app calls a tool, and mcp-proxy passes the call to the server. The server needs approval, so mcp-proxy asks you in your app. You approve, the server gets the approval, and the result comes back to your app.">
+  </picture>
+</p>
 
-The two accounts are in a profile. This connects Claude Code to it:
+The backend is written in Rust, the dashboard in React, and the data is in Postgres. The [design](docs/design.md) explains the rest, including [what keeps it safe](docs/design.md#safety) and what it can't stop.
 
-```
-claude mcp add --transport http mcp-proxy-try http://localhost:8811/p/try/mcp --header "Authorization: Bearer made-up-key-app"
-```
+## What works
 
-Ask Claude Code to send one message from work and one from home. http://localhost:8812/record shows which account each of them really used.
+- [x] Profiles, and servers that need no login
+- [x] Browser sign-in for apps, and removing one app without touching the others
+- [x] Approval prompts from servers on the newest MCP version, also in older apps
+- [ ] Logins to servers, with several accounts on one server
+- [ ] A switch for every tool
+- [ ] Servers on `localhost`
+- [ ] Approval prompts from servers on older MCP versions
+- [ ] Access from your other devices, and backups
 
-If something doesn't work, `docker compose -f test-servers/try.yaml ps --all` shows which part doesn't run, and `logs` in place of `ps --all` shows why. `Exited (0)` is right for `secrets`, `database-user` and `seed`. Starting again from nothing helps if you can't tell: delete the copy, then start it.
+The [milestones](https://github.com/gusmcgee/mcp-proxy/milestones) show what is being built now.
 
-To delete the copy and its data:
+## Contributing
 
-```
-docker compose -f test-servers/try.yaml down
-docker volume rm mcp-proxy-try_postgres mcp-proxy-try_key mcp-proxy-try_passwords
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The images and Docker's build cache stay, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
+## License
 
-```
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server
-docker builder prune --all
-```
-
-## Where things are
-
-| Read | For |
-|---|---|
-| [docs/design.md](docs/design.md) | What the app does, why, how it's tested, and the order it's built in |
-| [CLAUDE.md](CLAUDE.md) | The rules for whoever writes the code, person or agent |
-| [Issues](https://github.com/gusmcgee/mcp-proxy/issues) | What is being worked on and what comes next |
-| `docs/superpowers/plans/` | How one milestone was planned. A plan isn't updated afterwards |
-| [.github/pipeline/README.md](.github/pipeline/README.md) | What checks and merges a pull request, and the GitHub settings behind it |
-
-## How work flows
-
-AI agents write and review the code here. No person reads it, so the tests and reviews have to be able to stop a mistake.
-
-1. **Each milestone starts with examples,** such as "an app calls a login that isn't in its profile, and it's refused". One agent writes them as tests before the code exists, and the maintainer approves them.
-2. **They sit on a "not built yet" list** until the code makes them pass.
-3. **The milestone is planned and split into issues,** one per result you would notice as a user.
-4. **An agent picks which ready issue to start,** and a builder opens small pull requests for it. Another agent builds than the one that wrote the tests.
-5. **GitHub runs all tests, then Claude reviewers try to break the change.** They report and can't change anything. A second reviewer throws out what is wrong.
-6. **A script counts up the results.** What passes merges into `main` by itself. What doesn't goes back to the builder.
-7. **When the milestone's issues are closed, the whole app is reviewed.** What it finds is sorted into fix now, fix in a later milestone, or close, before the next milestone starts.
-8. **Then it's released,** with a version number and notes. It can already hold unfinished parts of the next milestone.
-
-The maintainer is asked only about changed examples, a changed design, deleted data and changes to the pipeline or the copied skills. The pull request then says "Waits for the maintainer", who answers with a button there.
-
-## Taking part
-
-Issues and pull requests are limited to collaborators, so ask the [maintainer](https://github.com/gusmcgee) for access first.
-
-- **To ask for something,** open an issue that says what you want to do and can't. It gets sorted before the next milestone.
-- **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, this lists what is ready:
-
-  ```
-  GH_TOKEN=$(gh auth token) uv run .github/pipeline/issues.py
-  ```
-
-  An issue counts as yours once your pull request is open and says `Part of #n`.
-
-- **To run every check,** run `uv run .github/pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
-
-Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.
+[MIT](LICENSE)
