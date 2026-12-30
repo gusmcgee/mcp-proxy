@@ -48,14 +48,14 @@ impl Store {
 
     async fn read_profiles(&self, only: Option<&str>) -> anyhow::Result<Vec<Profile>> {
         let rows: Vec<(String, String, Vec<String>, Vec<String>)> = sqlx::query_as(
-            "select profiles.id, coalesce(name, profiles.id) as shown,
-               array_remove(array_agg(label order by label), null),
-               array_remove(array_agg(url order by label), null)
+            "select id, coalesce(name, id) as shown,
+               array(select label from logins join profile_logins on login_id = logins.id
+                     where profile_id = profiles.id order by label),
+               array(select url from logins join profile_logins on login_id = logins.id
+                     where profile_id = profiles.id)
              from profiles
-             left join profile_logins on profile_id = profiles.id
-             left join logins on login_id = logins.id
-             where $1 is null or profiles.id = $1
-             group by profiles.id order by shown",
+             where $1 is null or id = $1
+             order by shown",
         )
         .bind(only)
         .fetch_all(&self.pool)

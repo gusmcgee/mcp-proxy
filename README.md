@@ -8,7 +8,7 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 
 ## Try it
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. One command starts the app with test servers and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+On the dashboard you can make profiles and add servers that need no sign-in, but not your own logins yet. One command starts the app with test servers and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
 
 ```
 python3 test-servers/try.py start
