@@ -53,7 +53,7 @@ def main(root):
     root = Path(root).resolve()
     trial = root / "backend/target/planted-bugs"
     must_fail = {}
-    for patch in sorted((root / "backend/planted-bugs").glob("*.patch")):
+    for patch in sorted((root / "backend/planted-bugs").glob("*")):
         named = MUST_FAIL.fullmatch(patch.read_text().partition("\n")[0])
         if not named:
             return f'{patch.name}: the first line has to be "Must fail: " and the name of a test'

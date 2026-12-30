@@ -53,7 +53,7 @@ A reviewer can read the folder with the change and the source of its Rust librar
 
 Nothing runs on a timer to look for stuck work. `issues.py` names pull requests that nobody touched for hours.
 
-**To plant another bug,** change the code, save `git diff` as a new file in `backend/planted-bugs/`, put `Must fail: ` and the name of the test that has to notice it on a line above, and undo the change. `planted_bugs.py` plants each one in a copy of the code.
+**To plant another bug,** change the code, save `git diff` as a new `.patch` file in `backend/planted-bugs/`, put `Must fail: ` and the name of the test that has to notice it on a line above, and undo the change. `planted_bugs.py` plants each one in a copy of the code.
 
 All scripts run through [uv](https://docs.astral.sh/uv/), which gets the Python that `.python-version` names. `.github/actions/uv` installs it, and the commit that action is pinned to also decides uv's version.
 
