@@ -1,25 +1,18 @@
-//! A small made-up app that signs in by itself. It's faster than a real one, and it can misbehave.
-
 use super::*;
 use url::{Url, form_urlencoded};
 
-/// Where the browser would go back to the app. Nothing listens there.
 pub const RETURNS_TO: &str = "http://127.0.0.1:9/callback";
 
-/// An app that has registered itself.
 pub struct SmallApp {
     pub id: String,
 }
 
-/// What it asks for on the approval page.
 #[derive(Clone)]
 pub struct Asking {
     pub query: String,
-    /// Proves that whoever swaps the code is the app that asked.
     pub verifier: String,
 }
 
-/// What it gets for a code or a renewal.
 #[derive(Clone, Debug)]
 pub struct Tokens {
     pub access: String,
@@ -34,14 +27,12 @@ impl SmallApp {
         Self { id }
     }
 
-    /// One that made up its ID, to say what registering refuses.
     pub fn forged(details: &Value) -> Self {
         Self {
             id: base64url(&details.to_string()),
         }
     }
 
-    /// One that has signed in to the profile with this URL.
     pub async fn signed_in(proxy: &Proxy, me: &Session, name: &str, url: &str) -> (Self, Tokens) {
         let app = Self::register(proxy, name).await;
         let tokens = app.sign_in(proxy, me, url).await;
@@ -55,7 +46,6 @@ impl SmallApp {
         Tokens::from(&reply)
     }
 
-    /// A whole request for the profile with this URL.
     pub fn ask(&self, url: &str) -> Asking {
         let characters = std::iter::repeat_with(fastrand::alphanumeric);
         let verifier: String = characters.take(43).collect();
@@ -104,7 +94,6 @@ impl From<&Reply> for Tokens {
 }
 
 impl Proxy {
-    /// The URL of the profile with this ID.
     pub fn profile_url(&self, id: &str) -> String {
         format!("{}/p/{id}/mcp", self.ports.public())
     }
@@ -120,7 +109,6 @@ impl Proxy {
             .await
     }
 
-    /// Asks for tokens with this form.
     pub async fn token(&self, fields: &[(&str, &str)]) -> Reply {
         let kind = "application/x-www-form-urlencoded";
         self.post("/oauth/token", kind, form(fields)).await
@@ -128,31 +116,30 @@ impl Proxy {
 
     async fn post(&self, path: &str, kind: &str, body: String) -> Reply {
         let url = self.ports.public() + path;
-        let request = CLIENT.post(url).header("content-type", kind).body(body);
+        let request = CLIENT_FOR_CALLS_AT_ONCE
+            .post(url)
+            .header("content-type", kind)
+            .body(body);
         reply(request.send().await.unwrap()).await
     }
 
-    /// Reads one of the addresses for apps.
     pub async fn read(&self, path: &str) -> Reply {
-        let request = CLIENT.get(self.ports.public() + path);
+        let request = CLIENT_FOR_CALLS_AT_ONCE.get(self.ports.public() + path);
         reply(request.send().await.unwrap()).await
     }
 }
 
 impl Session {
-    /// What the approval page shows for this request.
     pub async fn asked(&self, asking: &Asking) -> Reply {
         let path = format!("/api/approval?{}", asking.query);
         self.api("GET", &path, &Value::Null).await
     }
 
-    /// Approves a request under this name.
     pub async fn name(&self, asking: &Asking, name: &str) -> Reply {
         let body = json!({ "query": asking.query, "approve": true, "name": name });
         self.api("POST", "/api/approval", &body).await
     }
 
-    /// Answers a request on the approval page, with the name that stands there. Returns where the browser goes.
     pub async fn answer(&self, asking: &Asking, approve: bool) -> Url {
         let name = &self.asked(asking).await.message["name"];
         let body = json!({ "query": asking.query, "approve": approve, "name": name });
@@ -161,14 +148,12 @@ impl Session {
         reply.message["go"].as_str().unwrap().parse().unwrap()
     }
 
-    /// Approves a request, and returns the code that the app gets.
     pub async fn approve(&self, asking: &Asking) -> String {
         let back = self.answer(asking, true).await;
         assert!(back.as_str().starts_with(RETURNS_TO), "{back}");
         parameter(&back, "code").unwrap_or_else(|| panic!("no code in {back}"))
     }
 
-    /// The apps of the profile with this ID, as the dashboard shows them.
     pub async fn apps(&self, id: &str) -> Vec<Value> {
         let reply = self.api("GET", "/api/profiles", &Value::Null).await;
         let profiles = reply.message.as_array().unwrap();
@@ -185,33 +170,30 @@ pub fn registration(name: &str) -> Value {
     })
 }
 
-/// Made with another tool than the backend's own code, so that a mistake there shows.
 pub fn pkce_challenge(verifier: &str) -> String {
-    shell(
+    independently_of_the_backend(
         "printf %s \"$1\" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =",
         verifier,
     )
 }
 
 fn base64url(text: &str) -> String {
-    shell(
+    independently_of_the_backend(
         "printf %s \"$1\" | openssl base64 -A | tr '+/' '-_' | tr -d =",
         text,
     )
 }
 
-fn shell(line: &str, input: &str) -> String {
-    run(Command::new("sh").args(["-c", line, "sh", input]))
+fn independently_of_the_backend(shell_line: &str, input: &str) -> String {
+    run(Command::new("sh").args(["-c", shell_line, "sh", input]))
 }
 
-/// What this parameter of an address holds.
 pub fn parameter(url: &Url, name: &str) -> Option<String> {
     let mut pairs = url.query_pairs();
     let (_, value) = pairs.find(|(key, _)| key == name)?;
     Some(value.into_owned())
 }
 
-/// These fields as a query or a form.
 pub fn form(fields: &[(&str, &str)]) -> String {
     form_urlencoded::Serializer::new(String::new())
         .extend_pairs(fields)
