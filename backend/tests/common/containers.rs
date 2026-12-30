@@ -1,6 +1,7 @@
 //! Docker: the images that tests need, and containers that go away with them.
 
 use super::*;
+use std::{collections::BTreeSet, sync::Mutex};
 
 const DOCKER_HINT: &str =
     "If Docker isn't running, start it. In a cloud thread: dockerd > /tmp/dockerd.log 2>&1 &";
@@ -73,11 +74,13 @@ fn build(folder: &str, arguments: &[&str]) -> String {
     run(build.args(arguments).arg(folder)).trim().to_owned()
 }
 
-/// A port that nobody uses. The system gives these to nobody by itself, so it's still free after a restart.
+/// A port that nobody uses. The system gives these to nobody by itself, and no other test gets the same one, so it's
+/// still free after a restart.
 pub(super) fn free_port() -> u16 {
+    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
     loop {
         let port = fastrand::u16(10_000..30_000);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() && GIVEN.lock().unwrap().insert(port) {
             return port;
         }
     }
