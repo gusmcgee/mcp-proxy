@@ -1,8 +1,4 @@
 #!/usr/bin/env -S uv run --script
-"""Run every check in checks.json, or only the ones named.
-
-Usage: check_all.py [--list FILE] [NAME ...]
-"""
 import argparse
 import json
 import subprocess
@@ -13,8 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run(check):
-    """Return whether the check passed. Its output goes straight to the log."""
+def run(check) -> bool:
     print(f"\n--- {check['name']}", flush=True)
     try:
         done = subprocess.run(
@@ -27,7 +22,7 @@ def run(check):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Run every check in checks.json, or only the ones named.")
     parser.add_argument("--list", default=ROOT / "pipeline/checks.json")
     parser.add_argument("names", nargs="*")
     options = parser.parse_args()

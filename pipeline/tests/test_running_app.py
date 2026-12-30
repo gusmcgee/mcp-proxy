@@ -35,10 +35,9 @@ class RealApp(Case):
         self.addCleanup(running_app.stop)
         word = running_app.start(ROOT, CONFIG)
         look = f"Promise.all(['{running_app.CHECK_PAGE}', '{running_app.ADDRESS}'].map((url) => fetch(url).then((page) => page.text()))).then(([word, app]) => console.log(word, app.includes('<script')))"
-        self.assertEqual(docker("run", "--rm", "--network", running_app.NETWORK, "--entrypoint", "node", CONFIG["browser"], "-e", look), f"{word} true\n")
-        # The servers that the reviewer is told about: one needs no sign-in, the other does.
-        ask = f"Promise.all({json.dumps(running_app.SERVERS)}.map((url) => fetch(url, {{ method: 'POST' }}))).then((all) => console.log(all.map((one) => one.status === 401)))"
-        self.assertEqual(docker("exec", f"{running_app.PROJECT}-test-server-1", "node", "-e", ask), "[ false, true ]\n")
+        self.assertEqual(docker("run", "--rm", "--network", running_app.DASHBOARD_NETWORK, "--entrypoint", "node", CONFIG["browser"], "-e", look), f"{word} true\n")
+        which_want_a_sign_in = f"Promise.all({json.dumps(running_app.TEST_SERVERS)}.map((url) => fetch(url, {{ method: 'POST' }}))).then((all) => console.log(all.map((one) => one.status === 401)))"
+        self.assertEqual(docker("exec", f"{running_app.PROJECT}-test-server-1", "node", "-e", which_want_a_sign_in), "[ false, true ]\n")
 
         containers = docker("ps", "--quiet", "--filter", f"label=com.docker.compose.project={running_app.PROJECT}").split()
         self.assertGreaterEqual(len(containers), 6)
@@ -48,21 +47,18 @@ class RealApp(Case):
             networks |= {network["NetworkID"] for network in container["NetworkSettings"]["Networks"].values()}
         networks = json.loads(docker("network", "inspect", *networks))
         self.assertEqual({network["Internal"] for network in networks}, {True})
-        # This machine would otherwise be at the first address of each network.
         with socket.create_server(("0.0.0.0", 0)) as here:
             port = here.getsockname()[1]
             socket.create_connection(("127.0.0.1", port), 5).close()
             for network in networks:
-                machine = next(ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"]).hosts())
-                reach = f"require('net').connect({port}, '{machine}').setTimeout(1000, () => process.exit(1)).on('error', () => process.exit(1)).on('connect', () => process.exit(0))"
+                where_docker_puts_this_machine = next(ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"]).hosts())
+                reach = f"require('net').connect({port}, '{where_docker_puts_this_machine}').setTimeout(1000, () => process.exit(1)).on('error', () => process.exit(1)).on('connect', () => process.exit(0))"
                 for name in ("test-server", "the-check"):
                     reached = subprocess.run(["docker", "exec", f"{running_app.PROJECT}-{name}-1", "node", "-e", reach], capture_output=True)
-                    self.assertEqual((reached.returncode, reached.stderr), (1, b""), machine)
+                    self.assertEqual((reached.returncode, reached.stderr), (1, b""), where_docker_puts_this_machine)
 
 
-class StandIn(Case):
-    """Small apps that go wrong, made of nothing but the browser's image."""
-
+class BrokenApp(Case):
     def start(self, text, **environment):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, environment):
             Path(folder, "compose.yaml").write_text(text)
@@ -79,11 +75,13 @@ class StandIn(Case):
         return f"{{ image: '{CONFIG['browser']}', entrypoint: [node, -e, {json.dumps(script)}]{more} }}"
 
     def test_an_app_that_stops_is_the_changes_fault_and_its_log_says_why(self):
-        # A container must not get the reviewers' token: not by name, and not if Compose reads the setting a second time.
-        script = "console.log('it broke', process.env.ONCE, process.env.TWICE, process.env.CLAUDE_CODE_OAUTH_TOKEN); process.exit(1)"
+        self.assertIn("it broke", self.start(f"services: {{ dashboard: {self.service('console.log(`it broke`); process.exit(1)')} }}"))
+
+    def test_no_container_gets_the_reviewers_token_by_its_name_or_when_compose_reads_a_setting_twice(self):
+        script = "console.log('it got', process.env.ONCE, process.env.TWICE, process.env.CLAUDE_CODE_OAUTH_TOKEN); process.exit(1)"
         more = ", environment: { ONCE: '${CLAUDE_CODE_OAUTH_TOKEN:-none}', TWICE: '$${CLAUDE_CODE_OAUTH_TOKEN:-none}', CLAUDE_CODE_OAUTH_TOKEN: }"
         log = self.start(f"services: {{ dashboard: {self.service(script, more)} }}", CLAUDE_CODE_OAUTH_TOKEN="made-up-token")
-        self.assertIn("it broke none ${CLAUDE_CODE_OAUTH_TOKEN:-none} undefined", log)
+        self.assertIn("it got none ${CLAUDE_CODE_OAUTH_TOKEN:-none} undefined", log)
 
     def test_an_app_that_nobody_can_sign_in_to_does_not_count_as_running(self):
         serve = "require('http').createServer((_, answer) => answer.end('An empty page')).listen(8080)"
@@ -93,7 +91,7 @@ class StandIn(Case):
         self.assertIn("An empty page", log)
 
     def test_an_app_that_does_not_build_is_the_changes_fault(self):
-        with mock.patch.object(running_app, "read", return_value={"services": {"dashboard": {"build": {"context": "/nowhere"}}}}), \
+        with mock.patch.object(running_app, "read_where_only_the_change_is", return_value={"services": {"dashboard": {"build": {"context": "/nowhere"}}}}), \
                 mock.patch.object(running_app, "contain", side_effect=lambda app, *_: app):
             self.assertIn("doesn't build", self.start(""))
 
@@ -106,8 +104,6 @@ class StandIn(Case):
 
 
 class Contained(unittest.TestCase):
-    """What a change's Compose file may ask for. It could ask for this machine, where the reviewers' token is."""
-
     def contain(self, service=None, **more):
         app = {
             "name": "x", "services": {"dashboard": {"command": None, "image": "x", "ports": [{"target": 8080, "published": "880"}], **(service or {})}},

@@ -1,7 +1,3 @@
-"""Judge a change by what it touches, and pick its reviewers.
-
-Nothing here runs or trusts the change's own code. It is only read, as text.
-"""
 import json
 import re
 import subprocess
@@ -12,14 +8,17 @@ import weakened
 from run_tests import WRITTEN, read_list
 
 
+ADDED, COPIED, DELETED, MODIFIED, MOVED = "A", "C", "D", "M", "R"
+
+
 @dataclass
 class File:
     path: str
     old_path: str | None = None
-    status: str = "M"  # A added, D deleted, M changed, R moved
+    status: str = MODIFIED
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
-    before: str = ""  # the whole file, where it's code
+    before: str = ""
     after: str = ""
     link: bool = False
 
@@ -32,17 +31,16 @@ class File:
 class Change:
     files: list[File]
     body: str | None
-    issues: dict[int, str | None]  # each issue the body names, or None if it isn't an open issue
+    issues: dict[int, str | None]
     old_list: list[str]
     new_list: list[str]
     old_checks: list | None
     new_checks: list | None
-    tests: set[str]  # the name of every test there is with the change
-    messages: str = ""  # of the branch's commits, which close issues too
+    test_names: set[str]
+    commit_messages: str = ""
 
 
 def matches(path, patterns):
-    """Patterns read as in .gitignore: "/a/b" from the top, "tests/" a folder anywhere, "*.sql" a name anywhere."""
     *folders, name = path.split("/")
     return any(
         (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/") if pattern.startswith("/")
@@ -53,15 +51,12 @@ def matches(path, patterns):
     )
 
 
-# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the code reviewer, not to the maintainer.
-
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
 MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
 EXAMPLE = re.compile(r"`(\w+::[\w:]+)`")
 
 
 def mentions(text):
-    """Return the issues a text names, as {number: whether merging closes it}."""
     named = {}
     for word, number in MENTION.findall(text or ""):
         named[int(number)] = named.get(int(number), False) or word.lower() != "part of"
@@ -84,15 +79,14 @@ def issue(change, config):
 
 
 def closing(change, config):
-    """An issue may only be closed by what finishes it. Its commits close it too."""
     named = mentions(change.body)
-    for number, closes in mentions(change.messages).items():
+    for number, closes in mentions(change.commit_messages).items():
         named[number] = named.get(number, False) or closes
     for number, closes in named.items():
         found = EXAMPLE.findall(change.issues.get(number) or "")
         unbuilt = [name for name in found if name in change.new_list]
         files = [path.rsplit("/", 1)[-1].removesuffix(".rs") for path in config["examples"]]
-        unknown = [name for name in found if name.split("::")[0] in files and name.split("::")[-1] not in change.tests]
+        unknown = [name for name in found if name.split("::")[0] in files and name.split("::")[-1] not in change.test_names]
         built_now = [name for name in found if name in change.old_list and name not in change.new_list]
         if closes and unbuilt:
             yield "blocked", f"It would close #{number}, but {', '.join(unbuilt)} isn't built yet. Write `Part of #{number}`, also in its commits."
@@ -103,12 +97,11 @@ def closing(change, config):
 
 
 def coverage(change, config):
-    """Code that no check runs would ship without a test."""
     named = {word.removeprefix("./").rstrip("/") for check in change.new_checks or [] for word in [*check["run"], check.get("in", "")]}
     needs_none = config["protected"] + config["generated"]
     left = sorted({
         f.path for f in change.files
-        if f.status != "D" and (weakened.language(f.path) or matches(f.path, config["screens"] + config["manifests"]))
+        if f.status != DELETED and (weakened.language(f.path) or matches(f.path, config["screens"] + config["manifests"]))
         and not matches(f.path, needs_none) and "." not in named and not any(f.path.startswith(f"{word}/") for word in named if word)
     })
     if left:
@@ -153,9 +146,9 @@ def tests(change, config):
     for f in change.files:
         was_test, is_test = (bool(path) and matches(path, config["tests"]) for path in (f.old_path or f.path, f.path))
         was_code, is_code = (bool(weakened.language(path)) for path in (f.old_path or f.path, f.path))
-        if was_test and was_code and (f.status == "D" or not is_code):
+        if was_test and was_code and (f.status == DELETED or not is_code):
             yield "tests", f"It deletes the test file {quote(f.old_path or f.path)}."
-        elif was_test and not was_code and f.status != "A":
+        elif was_test and not was_code and f.status != ADDED:
             yield "tests", f"It changes {quote(f.path)}, which tests compare against."
         elif is_code or was_code:
             compared.append((f.path if is_code else f.old_path, was_test or is_test, f.before, f.after))
@@ -180,7 +173,7 @@ def stored_data(change, config):
             continue
         added = SQL_COMMENT.sub("", "\n".join(f.added))
         if matches(f.path, config["migrations"]):
-            if f.status != "A":
+            if f.status != ADDED:
                 yield "ask", f"It changes or deletes the existing migration {quote(f.old_path or f.path)}."
             if found := DELETES_DATA.search(added):
                 yield "ask", f"It deletes stored data in {quote(f.path)}: {quote(found[0])}"
@@ -189,7 +182,6 @@ def stored_data(change, config):
 
 
 def quote(text):
-    """Text from the change, on one line, so it can't notify anyone or start a line of its own."""
     return "`" + " ".join(text.split()).replace("`", "'").encode(errors="replace").decode() + "`"
 
 
@@ -201,8 +193,8 @@ def shorten(reason):
 
 
 def pick_reviewers(change, config):
-    shown = set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != "D" for f in change.files)
-    return ["code", "app"] if config["app"] and shown else ["code"]  # Without an app to open it could only guess.
+    shown = set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != DELETED for f in change.files)
+    return ["code", "app"] if config["app"] and shown else ["code"]
 
 
 def judge(change, config):
@@ -215,28 +207,22 @@ def judge(change, config):
 
     for rule in (protected, coverage, examples, tests, stored_data, closing):
         apply(rule)
-    # Without app code it needs no issue and has no size limit if the maintainer is asked about it anyway. Neither does a milestone's
-    # plan, because its issues are filed from it.
-    no_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
-    free = config["plans"] + (no_code if verdict["ask"] else [])
-    if not all(matches(path, free) for f in change.files for path in f.paths):
+    without_app_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
+    without_issue_or_limit = config["plans"] + (without_app_code if verdict["ask"] else [])
+    if not all(matches(path, without_issue_or_limit) for f in change.files for path in f.paths):
         apply(size)
         apply(issue)
     return verdict
 
 
-# --- Reading a change out of git.
-
 def git(repo, *args):
     done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True)
     if done.returncode:
         raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace')}")
-    # Names that aren't UTF-8 have to survive the trip back into git.
     return done.stdout.decode(errors="surrogateescape")
 
 
-# The change must not be able to hide its lines, for example by calling a file binary in .gitattributes.
-DIFF = ["diff", "--text", "--no-ext-diff", "--no-textconv", "-M"]
+DIFF_THAT_HIDES_NOTHING = ["diff", "--text", "--no-ext-diff", "--no-textconv", "-M"]
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
@@ -248,7 +234,6 @@ def load(repo, base, head, config, body, issues):
     start = merge_base(repo, base, head)
 
     def read(commit, path):
-        """The file's text, or nothing if the commit doesn't have it."""
         return git(repo, "show", f"{commit}:{path}") if git(repo, "ls-tree", commit, "--", path) else ""
 
     files = []
@@ -258,10 +243,10 @@ def load(repo, base, head, config, body, issues):
             break
         _, new_mode, _, _, status = info[1:].split(" ")
         first = next(fields)
-        moved = status[0] in "RC"
+        moved = status[0] in (MOVED, COPIED)
         f = File(next(fields) if moved else first, first if moved else None, status[0])
         f.link = new_mode in ("120000", "160000")
-        f.added, f.removed = changed_lines(git(repo, *DIFF, "-U0", start, head, "--", *f.paths))
+        f.added, f.removed = changed_lines(git(repo, *DIFF_THAT_HIDES_NOTHING, "-U0", start, head, "--", *f.paths))
         if any(weakened.language(path) for path in f.paths) and not f.link:
             f.before = read(start, f.old_path or f.path)
             f.after = read(head, f.path)
@@ -283,7 +268,6 @@ def load(repo, base, head, config, body, issues):
 
 
 def test_names(repo, commit, config):
-    """The name of every test in the project's Rust test folders, and of the pipeline's own without `test_`."""
     def listed(*folders):
         found = git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", *folders)
         return [git(repo, "show", f"{commit}:{path}") for path in found.split("\0") if path]

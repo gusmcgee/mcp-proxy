@@ -77,6 +77,11 @@ class Assertions(Case):
                 self.assert_asks(reasons(old, new, path=path), "changes what a test checks")
                 self.assert_fine(old, old + "\nmore()", path=path)
 
+    def test_removing_a_python_or_script_test_that_asserts_nothing_asks(self):
+        for path, old in [("a/test_a.py", "def test_x(self):\n    go()\n"), ("web/a.test.ts", "it('works', () => go());")]:
+            with self.subTest(path):
+                self.assert_asks(reasons(old, "", path=path), "removes a test")
+
     def test_expect_on_a_rust_result_is_not_an_assertion(self):
         self.assert_fine(rust('go().expect("works"); assert!(a);'), rust("go(); assert!(a);"))
 

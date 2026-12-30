@@ -124,8 +124,7 @@ class Main(unittest.TestCase):
         found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(self.say([], [closed(1), found], [milestone(1), milestone(2)]), r'^First: .*Review the whole app.*\n$')
 
-    def test_a_failure_on_main_comes_first_even_after_a_newer_pass(self):
-        # The next merge tries other random numbers, so its pass says nothing about what this one found.
+    def test_a_failure_on_main_comes_first_even_after_a_pass_that_tried_other_random_numbers(self):
         said = self.say([], [issue(7)], tests=["success", "cancelled", "failure", "timed_out"])
         self.assertRegex(said, r"^First: .*run 2\nFirst: .*run 3\nReady:\n#7, Issue 7\n$")
 

@@ -45,6 +45,15 @@ class Write(unittest.TestCase):
                          [("POST", "repos/me/app/issues")] * 2 + [("PATCH", "repos/me/app/milestones/1")])
         self.assertEqual(call.call_args.args[2], {"state": "closed"})
 
+    def test_a_milestone_that_ends_during_the_review_waits_for_its_own(self):
+        ended = {"title": "Late", "milestone": {"number": 2}, "state": "closed", "labels": []}
+        lists = {"issues?state=all": [ended], "milestones?state=open": [{"number": 1}, {"number": 2}]}
+        with mock.patch.object(whole_review.github, "pages", lambda path: lists[path.split("/")[-1]]), \
+                mock.patch.object(whole_review.github, "call") as call, \
+                mock.patch.dict("os.environ", FINDINGS="[]", MILESTONES="[1]", RUN="run"):
+            whole_review.file("me/app")
+        self.assertEqual([each.args[1] for each in call.call_args_list], ["repos/me/app/milestones/1"])
+
 
 if __name__ == "__main__":
     unittest.main()

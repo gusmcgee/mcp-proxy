@@ -95,18 +95,21 @@ class Comment(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    """The status is what lets GitHub merge, so it's only ever set for what was judged."""
-
-    def run_it(self, *mode, pull=None, tests="success", gate_text=None, answers=reviewed(code=NOTHING)):
+    def run_it(self, *mode, pull=None, tests="success", gate_text=None, answers=reviewed(code=NOTHING), comment_error=None):
         self.said = []
+
+        def comment(*call):
+            self.said.append(call)
+            if comment_error:
+                raise comment_error
         current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "development"}, **(pull or {})}
         environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "BASE": "development", "RUN": "run",
                        "GATE": json.dumps(gate()) if gate_text is None else gate_text, "REVIEWED": json.dumps(answers)}
         with mock.patch.object(decide.github, "get", return_value=current), \
                 mock.patch.object(decide.github, "newest_tests", return_value=tests and {"conclusion": tests if tests != "running" else None}), \
                 mock.patch.object(decide.github, "call", side_effect=lambda *call, **_: self.said.append(call)), \
-                mock.patch.object(decide.github, "comment", side_effect=lambda *call: self.said.append(call)), \
-                mock.patch.object(decide.github, "output"), mock.patch.dict("os.environ", environment):
+                mock.patch.object(decide.github, "comment", comment), \
+                mock.patch.object(decide.github, "output") as self.output, mock.patch.dict("os.environ", environment):
             decide.main(*mode)
         return self.said[0][2]["state"] if self.said else None
 
@@ -114,6 +117,17 @@ class Main(unittest.TestCase):
         self.assertEqual(self.run_it(), "success")
         self.assertEqual(self.said[0][1], "repos/me/app/statuses/abc")
         self.assertEqual(self.said[0][2]["context"], "ready for development")
+
+    def test_a_pass_for_one_target_is_none_for_another(self):
+        with mock.patch.object(decide.github, "call") as call:
+            for base in ("development", "main"):
+                decide.set_status("me/app", "abc", base, "Passed", "run")
+        self.assertEqual([each.args[2]["context"] for each in call.call_args_list], ["ready for development", "ready for main"])
+
+    def test_the_maintainers_button_is_there_even_if_the_comment_fails(self):
+        with self.assertRaises(OSError):
+            self.run_it(gate_text=json.dumps(gate(ask=["Design."])), comment_error=OSError("GitHub is down"))
+        self.output.assert_called_once_with("decision", "Waits for the maintainer")
 
     def test_nothing_is_said_about_a_change_that_moved_on(self):
         for pull in ({"head": {"sha": "new"}}, {"base": {"ref": "main"}}, {"state": "closed"}):

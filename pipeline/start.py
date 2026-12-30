@@ -1,10 +1,4 @@
 #!/usr/bin/env -S uv run --script
-"""Find the pull request to judge, apply the rules, and hand both to the next jobs.
-
-Usage: start.py             after the tests
-       start.py take-back   when they start: takes back an earlier pass, because the description may have changed
-Reads REPOSITORY, BRANCH, DEFAULT (the branch that work merges into) and RUN. Everything else comes from GitHub's own records.
-"""
 import json
 import os
 import subprocess
@@ -17,17 +11,16 @@ import github
 import rules
 
 ROOT = Path(__file__).resolve().parent.parent
+FITS_IN_ONE_LINUX_SETTING = 100_000
 
 
 def find(get, repository, branch):
-    """The open pull request from a branch, or None. Only branches of this repository: a copy's is never looked up."""
     owner = repository.split("/")[0]
     pulls = get(f"repos/{repository}/pulls?state=open&head={quote(f'{owner}:{branch}', safe='')}")
     return pulls[0] if len(pulls) == 1 else None
 
 
 def read_issues(get, repository, said, base, head):
-    """The issues that the title and description name, and those that only a commit does, because merging closes them too."""
     messages = rules.git(ROOT, "log", "--format=%B", f"{base}..{head}")
     issues = {}
     for number in rules.mentions(f"{said}\n{messages}"):
@@ -38,14 +31,12 @@ def read_issues(get, repository, said, base, head):
 
 
 def checkpoint(repo, base, default, head):
-    """The verdict on a pull request into any other branch than the default one, such as `main`."""
     merged = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", head, "refs/pipeline/default"]).returncode == 0
     blocked = [] if merged else [f"`{base}` only takes what is already in `{default}`. Change the target of this pull request to `{default}`."]
     return {"blocked": blocked, "ask": [], "tests": [], "reviewers": []}
 
 
 def last_findings(comments):
-    """The newest comment that blocked the pull request, for the reviewers to read. It never makes them skip anything."""
     found = [comment["body"] for comment in comments if comment["user"]["login"] == decide.BOT and comment["body"].startswith("**Blocked**")]
     return found[-1][:20000] if found else ""
 
@@ -66,16 +57,15 @@ def main():
         return
 
     number, base = pull["number"], pull["base"]["ref"]
-    # Again, because tests that someone starts again don't take back a pass when they start.
+    # GitHub sends no `requested` event when someone starts tests again.
     decide.set_status(repository, head, base, "running", run)
     for name, value in {"pull": number, "commit": head, "base": base}.items():
         github.output(name, value)
 
     config = json.loads((ROOT / "pipeline/config.json").read_text())
-    # The pull request's own note of its base is as old as its last push.
+    # GitHub's own `base.sha` of a pull request is as old as its last push.
     rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{base}:refs/pipeline/base", f"+refs/heads/{default}:refs/pipeline/default")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)
-    # The title too: GitHub can use it for the commit that it merges.
     said, unbuilt = f"{pull['title']}\n\n{pull['body'] or ''}", []
     if tests["conclusion"] != "success":
         verdict = {"blocked": [f"The tests failed. [This run]({tests['html_url']}) says which check and why."], "ask": [], "tests": [], "reviewers": []}
@@ -92,7 +82,7 @@ def main():
         "start": start, "commit": head, "description": said[:20000], "verdict": verdict, "unbuilt": unbuilt,
         "earlier": last_findings(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
-    if len(json.dumps(gate)) > 100_000:  # The next jobs couldn't even start with much more.
+    if len(json.dumps(gate)) > FITS_IN_ONE_LINUX_SETTING:
         gate["description"] = gate["earlier"] = "Too long to show."
     print(json.dumps(gate, indent=2))
     github.output("reviewers", verdict["reviewers"])

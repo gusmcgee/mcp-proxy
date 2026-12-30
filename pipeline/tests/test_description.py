@@ -32,7 +32,7 @@ class Main(unittest.TestCase):
                 mock.patch.object(description.github, "pages", return_value=pulls), \
                 mock.patch.object(description.github, "call") as call:
             description.main()
-        call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, repeat=True)
+        call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, safe_to_repeat=True)
 
 
 if __name__ == "__main__":
