@@ -1,0 +1,66 @@
+import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useId, useRef } from "react";
+import { useSend } from "../send";
+import { Button } from "./button";
+import { Problem } from "./problem";
+
+type Question = {
+  title: string;
+  action: string;
+  change: () => Promise<unknown>;
+  children: ReactNode;
+};
+
+export function Dialog({ open, onClose, ...question }: Question & { open: boolean; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const closedByThePerson = useEffectEvent(onClose);
+  useEffect(() => {
+    if (!open) return;
+    const element = dialog.current!;
+    const listener = () => closedByThePerson();
+    element.addEventListener("close", listener);
+    element.showModal();
+    return () => {
+      element.removeEventListener("close", listener);
+      // Browsers keep the rest of the page out of reach for an open dialog, even for one that is hidden with its page.
+      element.close();
+    };
+  }, [open]);
+  return (
+    <dialog ref={dialog} aria-labelledby={title} className="m-auto w-[calc(100%-24px)] max-w-md panel text-foreground backdrop:bg-backdrop">
+      {open && <Form id={title} {...question} />}
+    </dialog>
+  );
+}
+
+function Form({ id, title, action, change, children }: Question & { id: string }) {
+  const form = useRef<HTMLFormElement>(null);
+  const close = () => form.current?.closest("dialog")?.close();
+  const { send, isPending, error } = useSend(async () => {
+    await change();
+    close();
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    send();
+  }
+
+  return (
+    <form ref={form} onSubmit={submit} className="grid gap-2 p-4 wrap-anywhere">
+      <h2 id={id} className="text-base">
+        {title}
+      </h2>
+      {children}
+      <Problem error={error} />
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="outline" onClick={close}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={isPending}>
+          {action}
+        </Button>
+      </div>
+    </form>
+  );
+}

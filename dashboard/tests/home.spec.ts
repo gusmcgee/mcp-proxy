@@ -195,9 +195,9 @@ test("a profile's URL can be copied", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await fake(page, { profiles: [made("general"), made("trip")] });
   await page.goto("/");
-  await profile(page, "trip").getByRole("button", { name: "Copy" }).click();
+  await profile(page, "trip").getByRole("button", { name: "Copy URL" }).click();
   await expect(profile(page, "trip").getByRole("button", { name: "Copied" })).toBeVisible();
-  await expect(profile(page, "general").getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await expect(profile(page, "general").getByRole("button", { name: "Copy URL", exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://machine.example/p/trip/mcp");
 });
 
@@ -207,7 +207,7 @@ test("a URL that can't be copied says so", async ({ page }) => {
   });
   await fake(page, { profiles: [made("general")] });
   await page.goto("/");
-  await profile(page, "general").getByRole("button", { name: "Copy" }).click();
+  await profile(page, "general").getByRole("button", { name: "Copy URL" }).click();
   await expect(profile(page, "general").getByRole("alert")).toContainText("Copy it by hand");
 });
 

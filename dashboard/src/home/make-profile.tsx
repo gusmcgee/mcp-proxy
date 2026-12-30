@@ -20,7 +20,7 @@ export function MakeProfile() {
   }
 
   return (
-    <form onSubmit={submit} className="panel grid content-start gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+    <form onSubmit={submit} className="panel grid content-start gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
       <Field label="Profile name" value={name} onValue={setName} readOnly={isPending} autoComplete="off" required />
       <Button type="submit" variant="outline" disabled={isPending}>
         Make profile

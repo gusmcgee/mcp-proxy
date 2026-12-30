@@ -39,7 +39,7 @@ function Home() {
 
 function FirstSteps() {
   return (
-    <ol className="panel grid list-outside list-decimal gap-2 py-4 pr-4 pl-10 marker:font-mono marker:text-muted-foreground">
+    <ol className="panel grid list-outside list-decimal gap-1 py-3 pr-3 pl-7 marker:text-muted-foreground">
       <li>Make a profile. It decides which servers an app gets.</li>
       <li>Add a server to it by its URL.</li>
       <li>Give the profile's URL to an app, such as Claude Code or Codex. It signs in through your browser.</li>

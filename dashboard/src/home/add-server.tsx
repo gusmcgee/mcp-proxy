@@ -1,7 +1,7 @@
 import { type FormEvent, useId, useState } from "react";
 import { api, queryClient } from "../api";
 import type { Profile } from "../api.gen";
-import { Field } from "../components/field";
+import { BOX, Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { Button } from "../components/button";
 import { useSend } from "../send";
@@ -28,14 +28,14 @@ export function AddServer({ profiles }: { profiles: Profile[] }) {
   }
 
   return (
-    <form onSubmit={submit} className="panel grid content-start gap-3 p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-      <Field label="Server URL" value={url} onValue={setUrl} readOnly={isPending} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+    <form onSubmit={submit} className="panel grid content-start gap-3 p-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+      <Field label="Server URL" mono value={url} onValue={setUrl} readOnly={isPending} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
       <Field label="Name" aria-describedby={rule} value={name} onValue={setName} readOnly={isPending} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
-      <p id={rule} className="-mt-2 text-muted-foreground sm:col-span-3 sm:col-start-2 sm:row-start-2">
+      <p id={rule} className="-mt-2 text-hint text-muted-foreground sm:col-span-3 sm:col-start-2 sm:row-start-2">
         Lowercase, up to 16 characters. It starts the names of its tools and can't change later.
       </p>
       <div className="grid gap-1">
-        <label htmlFor={id} className="font-medium">
+        <label htmlFor={id} className="text-muted-foreground">
           Profile
         </label>
         <select
@@ -44,7 +44,7 @@ export function AddServer({ profiles }: { profiles: Profile[] }) {
           onChange={(event) => setPicked(event.target.value)}
           disabled={profiles.length === 0}
           required
-          className="h-8 w-full min-w-0 border border-muted-foreground bg-background px-1 pointer-coarse:text-base disabled:border-dashed"
+          className={`${BOX} pr-2 pl-1`}
         >
           <option value="" disabled>
             {profiles.length > 0 ? "Pick one" : "None yet"}
@@ -56,7 +56,7 @@ export function AddServer({ profiles }: { profiles: Profile[] }) {
           ))}
         </select>
       </div>
-      <Button type="submit" className="min-w-26" disabled={isPending || profiles.length === 0}>
+      <Button type="submit" className="min-w-22" disabled={isPending || profiles.length === 0}>
         {isPending ? "Checking…" : "Add server"}
       </Button>
       <div className="wrap-anywhere empty:hidden sm:col-span-full">
