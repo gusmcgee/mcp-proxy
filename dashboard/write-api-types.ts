@@ -1,5 +1,3 @@
-// Writes src/api.gen.ts from the backend's description of /api. With --check, it only says whether that's up to date.
-// It stops at anything in the description that it doesn't know. Teach it here.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -44,8 +42,7 @@ function comment(text: string | undefined, indent: string) {
   return text ? `${indent}/** ${text} */\n` : "";
 }
 
-/** What a request needs, and what comes back when it works. */
-function request({ parameters = [], requestBody, responses }: Operation) {
+function requestType({ parameters = [], requestBody, responses }: Operation) {
   const parts = parameters.map(({ name, in: place, schema }) => {
     if (place !== "path") throw new Error(`write-api-types.ts doesn't know parameters in the ${place} yet: ${name}`);
     return `${name}: ${written(schema)}`;
@@ -67,7 +64,7 @@ for (const [name, schema] of Object.entries(description.components.schemas)) {
 text += "export type Requests = {\n";
 for (const [path, operations] of Object.entries(description.paths)) {
   for (const [method, operation] of Object.entries(operations)) {
-    text += `${comment(operation.summary, "  ")}  "${method.toUpperCase()} ${path}": ${request(operation)};\n`;
+    text += `${comment(operation.summary, "  ")}  "${method.toUpperCase()} ${path}": ${requestType(operation)};\n`;
   }
 }
 text += "};\n";

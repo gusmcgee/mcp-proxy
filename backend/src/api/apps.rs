@@ -1,7 +1,5 @@
-//! The apps that may use a profile, and the approval of a new one.
-
 use super::{App, Body, Problem, Refusal, Shared};
-use crate::access;
+use crate::access::{self, Decision};
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
@@ -15,9 +13,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct ConnectedApp {
-    // Of its access. The same app can have several, such as on two computers.
     id: String,
-    /// You gave it when you approved the app. No other app of the profile has it.
     pub name: String,
     #[serde(with = "rfc3339")]
     connected_at: OffsetDateTime,
@@ -26,18 +22,12 @@ pub struct ConnectedApp {
     last_used_at: Option<OffsetDateTime>,
 }
 
-/// What an app asks for.
 #[derive(Serialize, ToSchema)]
 pub struct Approval {
-    /// What the app calls itself. Nobody checks it.
     pub says: String,
-    /// A name for it that's free in the profile.
     pub name: String,
-    /// The profile's name.
     pub profile: String,
-    /// Where the browser goes afterwards.
     pub returns_to: String,
-    /// What the profile's servers are used with.
     pub logins: Vec<ProfileLogin>,
 }
 
@@ -48,17 +38,14 @@ pub struct ProfileLogin {
 
 #[derive(Deserialize, ToSchema)]
 pub struct Answer {
-    /// What the app opened the page with, unchanged.
     query: String,
     approve: bool,
-    /// The app's name from now on. Only an approval needs it. If it can't have this one, the answer is a 409.
     #[serde(default)]
     name: String,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct Next {
-    /// The address where the browser goes next.
     go: String,
 }
 
@@ -68,7 +55,6 @@ pub fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(approval, answer))
 }
 
-/// End an app's access. It's no problem if that's already gone.
 #[utoipa::path(delete, path = "/api/apps/{id}", params(("id" = String, Path)), responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
 async fn remove_app(State(app): Shared, Path(id): Path<String>) -> Result<StatusCode, Problem> {
     if let Ok(id) = id.parse() {
@@ -77,7 +63,6 @@ async fn remove_app(State(app): Shared, Path(id): Path<String>) -> Result<Status
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What the app asks for that opened the page. The request has the page's whole query, unchanged.
 #[utoipa::path(get, path = "/api/approval", responses((status = OK, body = Approval), (status = "default", body = Refusal)))]
 async fn approval(
     State(app): Shared,
@@ -88,7 +73,11 @@ async fn approval(
 
 #[utoipa::path(post, path = "/api/approval", request_body = Answer, responses((status = OK, body = Next), (status = "default", body = Refusal)))]
 async fn answer(State(app): Shared, Body(answer): Body<Answer>) -> Result<Json<Next>, Problem> {
-    let name = answer.approve.then_some(&*answer.name);
-    let go = access::answer(&app, &answer.query, name).await?;
+    let decision = if answer.approve {
+        Decision::ApproveAs(&answer.name)
+    } else {
+        Decision::Decline
+    };
+    let go = access::answer(&app, &answer.query, decision).await?;
     Ok(Json(Next { go }))
 }

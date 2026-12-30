@@ -1,11 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, keepSecret, queryClient, stateQuery } from "./api";
+import { api, forgetSecret, keepSecret, queryClient, stateQuery } from "./api";
 import { Field } from "./components/field";
 import { Problem } from "./components/problem";
 import { Button } from "./components/button";
 import { useSend } from "./send";
 
-/** Stands in a page's place until you're signed in. */
 export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   const form = useRef<HTMLFormElement>(null);
   const [code, setCode] = useState("");
@@ -18,7 +17,6 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
     await queryClient.fetchQuery(stateQuery);
   });
 
-  // Nothing else is on the page, and what had the focus before may be hidden now.
   useEffect(() => form.current?.querySelector("input")?.focus(), []);
 
   function submit(event: FormEvent) {
@@ -27,7 +25,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   }
 
   return (
-    <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-5">
+    <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-4">
       {firstVisit && (
         <>
           <p>The code is in the terminal where you started the app. If you can't find it, start the app again to get a new one.</p>
@@ -51,11 +49,10 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   );
 }
 
-/** Ends the session, and starts the page over so that nothing of it is kept. */
 export function SignOut() {
   const { send, isPending, error } = useSend(async () => {
     await api("DELETE /api/session");
-    keepSecret();
+    forgetSecret();
     location.reload();
   });
   return (

@@ -1,16 +1,12 @@
-//! The part for the dashboard, used without the dashboard's web server in front.
-
 use super::{Proxy, Reply};
 use serde_json::Value;
 
 impl Proxy {
-    /// Sends a request as a page of the dashboard would. A body of `null` sends none.
     pub async fn api(&self, method: &str, path: &str, body: &Value) -> Reply {
         self.api_from(Some(&self.dashboard()), method, path, body)
             .await
     }
 
-    /// The same, from a page of this origin.
     pub async fn api_from(
         &self,
         origin: Option<&str>,
@@ -26,7 +22,6 @@ impl Proxy {
     }
 }
 
-/// Sends a request to the backend on this port.
 pub(super) async fn send_api(
     port: u16,
     headers: &[(&str, &str)],
@@ -45,8 +40,10 @@ pub(super) async fn send_api(
     let response = request.send().await.unwrap();
     let headers = response.headers();
     assert_eq!(headers["cache-control"], "no-store", "{method} {path}");
-    // Browsers send a cookie to every port of a host, so to other programs too.
-    assert!(!headers.contains_key("set-cookie"), "{method} {path}");
+    assert!(
+        !headers.contains_key("set-cookie"),
+        "{method} {path} sets a cookie, which a browser sends to every port of a host, so to other programs too"
+    );
     let status = response.status();
     let text = response.text().await.unwrap();
     Reply {
@@ -57,7 +54,6 @@ pub(super) async fn send_api(
 }
 
 impl Proxy {
-    /// The dashboard's part of the backend, without its web server.
     pub fn dashboard_api(&self) -> String {
         format!("http://127.0.0.1:{}", self.ports.api)
     }

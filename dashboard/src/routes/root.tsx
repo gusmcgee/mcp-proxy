@@ -35,7 +35,6 @@ function Layout() {
           </div>
         )}
         {state && !signedIn && <SignIn firstVisit={state === "first_visit"} />}
-        {/* When a session ends, the page stays as it is behind the sign-in, with what was typed in its forms. */}
         {opened && (
           <Activity mode={signedIn ? "visible" : "hidden"}>
             <Outlet />

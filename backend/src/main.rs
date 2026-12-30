@@ -1,5 +1,3 @@
-//! The proxy. `backend` runs it, `backend health` says whether the one that runs here is all right, and
-//! `backend reset-password` prints a code that sets a new password for the dashboard.
 #![cfg_attr(
     not(test),
     warn(
@@ -37,7 +35,10 @@ async fn main() -> anyhow::Result<()> {
         Some("health") => health().await,
         Some("reset-password") => reset_password().await,
         Some(other) => {
-            bail!("{other:?} isn't a command. There's `health` and `reset-password`")
+            bail!(
+                "{other:?} isn't a command. `backend` runs the proxy, `backend health` says whether the one that runs \
+                 here works, and `backend reset-password` prints a code that sets a new password for the dashboard"
+            )
         }
     }
 }
@@ -46,7 +47,7 @@ async fn serve() -> anyhow::Result<()> {
     let filter = Targets::new()
         .with_default(LevelFilter::WARN)
         .with_target("backend", LevelFilter::INFO)
-        // It logs a server's whole URL when a connection fails, and a URL can hold a key.
+        // rmcp logs a server's whole URL when a connection fails, and a URL can hold a key.
         .with_target("rmcp", LevelFilter::OFF);
     let lines = tracing_subscriber::fmt::layer().with_ansi(false);
     tracing_subscriber::registry()
@@ -66,7 +67,7 @@ async fn serve() -> anyhow::Result<()> {
         addresses,
         store,
     });
-    tokio::spawn(tidy(app.clone()));
+    tokio::spawn(delete_expired_every_day(app.clone()));
     tracing::info!(
         "listening on {} for apps, and on {} for the dashboard",
         apps.local_addr()?,
@@ -85,8 +86,7 @@ async fn bind(address: SocketAddr) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("{address} can't be used"))
 }
 
-/// Deletes what has expired, now and once a day.
-async fn tidy(app: Arc<App>) {
+async fn delete_expired_every_day(app: Arc<App>) {
     let mut days = interval(Duration::from_secs(24 * 60 * 60));
     loop {
         days.tick().await;

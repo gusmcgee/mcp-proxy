@@ -87,7 +87,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
-      - name: Get the change, only to read it
+      - name: Download the pull request's code to review it
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.rules.outputs.commit }}
@@ -95,14 +95,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: review
-        uses: ./.github/actions/ask
+        uses: ./.github/actions/run-reviewer
         with:
           task: ${{ matrix.reviewer }}
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       - name: Have a second reviewer throw out wrong findings
         id: confirm
         if: steps.review.outputs.findings != '[]'
-        uses: ./.github/actions/ask
+        uses: ./.github/actions/run-reviewer
         with:
           task: confirm
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

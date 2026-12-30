@@ -1,5 +1,3 @@
-//! A small app that speaks the version from before 2026-07-28, as Codex does. It can misbehave, and there can be many.
-
 use super::{Call, Proxy, TestServer, key_of};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
@@ -15,7 +13,6 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .unwrap()
 });
 
-/// An app with a session of its own.
 pub struct OldApp {
     pub url: String,
     pub key: String,
@@ -23,17 +20,13 @@ pub struct OldApp {
     last_id: AtomicU64,
 }
 
-/// A call that the app has made, with the stream on which the proxy answers it.
 pub struct Running {
-    /// The call's number.
     pub id: u64,
     response: Response,
-    /// What came and isn't read yet.
     unread: Vec<u8>,
 }
 
 impl TestServer {
-    /// One with these accounts and all its tools that ask first.
     pub async fn asking(accounts: &[&str]) -> Self {
         let accounts = accounts
             .iter()
@@ -44,12 +37,10 @@ impl TestServer {
 }
 
 impl OldApp {
-    /// Opens a session, as an app that can show questions.
     pub async fn open(proxy: &Proxy, key: &str) -> Self {
         Self::open_with(proxy, key, json!({ "elicitation": {} })).await
     }
 
-    /// Opens a session, as an app that can do this.
     pub async fn open_with(proxy: &Proxy, key: &str, capabilities: Value) -> Self {
         let mut app = Self {
             url: proxy.url(),
@@ -77,7 +68,6 @@ impl OldApp {
         app
     }
 
-    /// Sends a request with the app's key and session.
     pub async fn send(&self, method: Method, body: Option<&Value>) -> Response {
         let mut request = CLIENT
             .request(method, &self.url)
@@ -109,25 +99,21 @@ impl OldApp {
         }
     }
 
-    /// Makes a call and doesn't wait for anything.
     pub async fn begin(&self, call: &Call) -> Running {
         let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
         self.start("tools/call", parameters).await
     }
 
-    /// Makes a call that nobody is asked about.
     pub async fn call(&self, call: &Call) -> Value {
         self.begin(call).await.next().await.unwrap()
     }
 
-    /// Answers a question with `accept`, `decline` or `cancel`.
     pub async fn answer(&self, question: &Value, action: &str) -> StatusCode {
         let result = answer(action);
         let message = json!({ "jsonrpc": "2.0", "id": question["id"], "result": result });
         self.post(&message).await.status()
     }
 
-    /// Says that it doesn't want the call's result anymore.
     pub async fn cancel(&self, call: &Running) {
         let parameters = json!({ "requestId": call.id });
         let message =
@@ -135,13 +121,11 @@ impl OldApp {
         assert_eq!(self.post(&message).await.status(), StatusCode::ACCEPTED);
     }
 
-    /// Ends its session.
     pub async fn leave(&self) -> StatusCode {
         self.send(Method::DELETE, None).await.status()
     }
 }
 
-/// What an app sends when the person answers like this.
 pub fn answer(action: &str) -> Value {
     match action {
         "accept" => json!({ "action": action, "content": { "sure": true } }),
@@ -150,7 +134,6 @@ pub fn answer(action: &str) -> Value {
 }
 
 impl Running {
-    /// The next message on the call's stream, or nothing once that has ended.
     pub async fn next(&mut self) -> Option<Value> {
         loop {
             while let Some(end) = self.unread.iter().position(|byte| *byte == b'\n') {
@@ -164,7 +147,6 @@ impl Running {
         }
     }
 
-    /// The question that the call waits for.
     pub async fn question(&mut self) -> Value {
         let question = self.next().await.expect("the stream ended");
         assert_eq!(question["method"], "elicitation/create", "{question}");

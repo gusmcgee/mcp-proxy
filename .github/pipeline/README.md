@@ -13,7 +13,7 @@ Work merges into `development`, the default branch. `main` only moves at a check
 
 Review's jobs, in order:
 
-1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It tells the code reviewer about tests that were removed or loosened, but can't see one that is weakened through a helper.
+1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It also points the code reviewer to deleted test files and to changed files that tests compare against.
 2. **Claude's review** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
 3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`. It also runs after a crash, so a pull request never waits without a word.
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
@@ -38,7 +38,7 @@ At the end of a milestone, when CI passed on the newest commit of `development`:
 
 ## How a reviewer runs
 
-`.github/actions/ask` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. It uses only that action's lower part, `base-action`, which has no access to GitHub. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
+`.github/actions/run-reviewer` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. It uses only that action's lower part, `base-action`, which has no access to GitHub. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
 
 A reviewer can read the folder with the change and the source of its Rust libraries, and nothing else. It can't run anything, write anything or reach GitHub. The change's own `CLAUDE.md` and Claude settings are only material to it. The source of the libraries is only downloaded, by a Cargo that starts outside the change, because Cargo follows the settings of the folder it starts in.
 
@@ -76,3 +76,4 @@ These aren't in the code. Whoever changes one updates this list.
 - **Both environments** can only be used by runs from `development`, so a pull request can't read the token or use the button.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Pull requests and issues** are limited to collaborators.
+- **Dependabot alerts** are on, and so is the dependency graph they need. Only the alerts: Dependabot opens no pull requests of its own.

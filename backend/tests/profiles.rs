@@ -1,5 +1,3 @@
-//! Making profiles and adding servers to them.
-
 mod common;
 
 use backend::{settings::Settings, store::Store};
@@ -43,15 +41,16 @@ async fn a_profile_comes_back_with_its_servers() {
         assert!(login.key.is_none() && !login.tools_read);
         assert_eq!(login.url, url);
     }
-    // One that `seed` made. It has no name, so it shows its ID.
+    let without_a_name = PROFILE;
     let labels = ["a".to_owned()];
     let key = APP_KEY.to_owned().into();
-    store.add_profile(PROFILE, &labels, &key).await.unwrap();
+    let added = store.add_profile(without_a_name, &labels, &key);
+    added.await.unwrap();
 
     let expected = [
         (attic.id, "Attic", ["c"].as_slice()),
         (garden.id, "Garden", &["a", "b"]),
-        (PROFILE.to_owned(), PROFILE, &["a"]),
+        (without_a_name.to_owned(), without_a_name, &["a"]),
     ];
     let all = store.profiles().await.unwrap();
     assert_eq!(all.len(), expected.len());
@@ -92,7 +91,6 @@ async fn a_taken_name_changes_nothing() {
     );
 }
 
-/// Some servers take their key in the address, and nothing tells which part of it that is.
 #[tokio::test]
 async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
     let server = TestServer::open().await;
@@ -132,8 +130,7 @@ async fn add_server(me: &Session, url: &str, name: &str, profile: &str) -> Reply
     me.api("POST", "/api/servers", &body).await
 }
 
-/// Each profile's name and the names of its servers.
-async fn servers(me: &Session) -> Vec<(String, Vec<String>)> {
+async fn server_names_by_profile(me: &Session) -> Vec<(String, Vec<String>)> {
     let reply = me.api("GET", "/api/profiles", &Value::Null).await;
     assert_eq!(reply.status, 200, "{reply:?}");
     let text = |value: &Value| value.as_str().unwrap().to_owned();
@@ -160,21 +157,22 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "servers": [notes], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 
-    // The app sends its own key with this. The server refuses whoever sends it any.
     let call = Call::new("notes", "send", "hello");
-    let reply = proxy.call(&call).await;
-    assert!(reply.worked(), "{reply:?}");
+    let with_the_apps_own_key = proxy.call(&call).await;
+    assert!(
+        with_the_apps_own_key.worked(),
+        "the server refuses whoever sends it a key: {with_the_apps_own_key:?}"
+    );
 
     let record = server.record().await;
     assert_eq!(record.last().unwrap().text.as_deref(), Some("hello"));
     for request in &record {
         assert_eq!(request.account.as_deref(), Some("open"), "{record:?}");
     }
-    // Its tools were saved when it was added, so nobody had to ask again.
     let lists = record
         .iter()
         .filter(|request| request.method.as_deref() == Some("tools/list"));
-    assert_eq!(lists.count(), 1, "{record:?}");
+    assert_eq!(lists.count(), 1, "adding it saves its tools: {record:?}");
 }
 
 #[tokio::test]
@@ -193,10 +191,12 @@ async fn a_refused_server_isnt_added() {
         let error = reply.message["error"].as_str().unwrap();
         assert!(error.contains(expected), "{error}");
     }
-    assert_eq!(servers(&me).await, [(PROFILE.to_owned(), vec![])]);
-    // Its name is still free.
+    assert_eq!(
+        server_names_by_profile(&me).await,
+        [(PROFILE.to_owned(), vec![])]
+    );
     let added = add_server(&me, &open.url(), "notes", PROFILE).await;
-    assert_eq!(added.status, 201, "{added:?}");
+    assert_eq!(added.status, 201, "its name isn't free: {added:?}");
 }
 
 #[tokio::test]
@@ -209,9 +209,13 @@ async fn names_follow_the_rules() {
         .map(|_| {
             let characters = 0..random.usize(0..=18);
             let choices = ["a", "a", "a", "b", "7", "_", "-", "A", "é", " ", "\n", "\0"];
-            // Most names have only what's allowed.
-            let some = if random.u8(0..4) == 0 { 12 } else { 7 };
-            let characters = characters.map(|_| choices[random.usize(..some)]);
+            let allowed = 7;
+            let use_only = if random.u8(0..4) == 0 {
+                choices.len()
+            } else {
+                allowed
+            };
+            let characters = characters.map(|_| choices[random.usize(..use_only)]);
             characters.collect()
         })
         .collect();
@@ -236,7 +240,7 @@ async fn names_follow_the_rules() {
         }
     }
     assert!(added.len() > 20, "{added:?}");
-    let [(_, mut shown)] = <[_; 1]>::try_from(servers(&me).await).unwrap();
+    let [(_, mut shown)] = <[_; 1]>::try_from(server_names_by_profile(&me).await).unwrap();
     shown.sort();
     added.sort();
     assert_eq!(shown, added);
@@ -271,7 +275,7 @@ async fn a_profile_needs_a_name_of_its_own() {
         let error = reply.message["error"].as_str().unwrap();
         assert!(error.contains(expected), "{name:?}: {error}");
     }
-    assert_eq!(servers(&me).await.len(), 3);
+    assert_eq!(server_names_by_profile(&me).await.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -308,14 +312,13 @@ async fn two_profiles_can_be_filled_at_once() {
         assert_eq!(reply.status, 201, "{reply:?}");
     }
 
-    assert_eq!(servers(&me).await, expected);
+    assert_eq!(server_names_by_profile(&me).await, expected);
 }
 
 #[tokio::test]
 async fn a_dead_server_doesnt_slow_the_page() {
-    // It takes connections, but never answers.
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/mcp", silent.local_addr().unwrap());
+    let never_answers = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", never_answers.local_addr().unwrap());
     let server = TestServer::open().await;
     let logins =
         ["work", "home"].map(|label| json!({ "label": label, "url": url, "key": key_of(label) }));
@@ -328,6 +331,9 @@ async fn a_dead_server_doesnt_slow_the_page() {
 
     let started = Instant::now();
     let names = ["home", "notes", "work"].map(str::to_owned).to_vec();
-    assert_eq!(servers(&me).await, [(PROFILE.to_owned(), names)]);
+    assert_eq!(
+        server_names_by_profile(&me).await,
+        [(PROFILE.to_owned(), names)]
+    );
     assert!(started.elapsed() < Duration::from_secs(1));
 }

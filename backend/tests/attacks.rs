@@ -1,5 +1,3 @@
-//! Attacks on our own sign-in.
-
 mod common;
 
 use common::*;
@@ -33,8 +31,7 @@ fn refused(reply: &Reply) -> bool {
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
-/// Signs out with this form, as it is.
-async fn revoke(proxy: &Proxy, body: String) -> u16 {
+async fn sign_out_with_form(proxy: &Proxy, body: String) -> u16 {
     let url = proxy.profile_url("a").replace("/p/a/mcp", "/oauth/revoke");
     let request = reqwest::Client::new()
         .post(url)
@@ -43,8 +40,7 @@ async fn revoke(proxy: &Proxy, body: String) -> u16 {
     request.send().await.unwrap().status().as_u16()
 }
 
-/// The query, with some fields changed, or taken away with None.
-fn with(query: &str, changes: &[(&str, Option<&str>)]) -> String {
+fn with_fields(query: &str, changes: &[(&str, Option<&str>)]) -> String {
     let mut fields: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .into_owned()
         .collect();
@@ -70,8 +66,7 @@ async fn refused_everywhere(me: &Session, query: &str) {
     }
 }
 
-/// The error of a refused swap.
-fn error(reply: &Reply) -> String {
+fn must_be_refused(reply: &Reply) -> String {
     assert_eq!(reply.status, 400, "{reply:?}");
     assert!(!reply.text.contains("access_token"), "{reply:?}");
     reply.message["error"].as_str().unwrap().to_owned()
@@ -92,14 +87,13 @@ async fn a_code_used_twice_at_once() {
         let won: Vec<_> = replies.iter().filter(|it| it.status == 200).collect();
         assert_eq!(won.len(), 1, "round {round}: {replies:?}");
         for lost in replies.iter().filter(|it| it.status != 200) {
-            assert_eq!(error(lost), "invalid_grant");
+            assert_eq!(must_be_refused(lost), "invalid_grant");
         }
         let token = won[0].message["access_token"].as_str().unwrap();
         assert_eq!(status(&url, token).await, 401, "round {round}");
     }
     assert_eq!(me.apps("a").await, Vec::<Value>::new());
 
-    // One after the other, much later. Another access isn't touched.
     let kept = app.sign_in(&proxy, &me, &url).await;
     let asking = app.ask(&url);
     let code = me.approve(&asking).await;
@@ -108,9 +102,10 @@ async fn a_code_used_twice_at_once() {
     proxy.wait(1800);
     assert_eq!(status(&url, &first.access).await, 200);
     let again = app.swap(&proxy, &code, &asking.verifier).await;
-    assert_eq!(error(&again), "invalid_grant");
+    assert_eq!(must_be_refused(&again), "invalid_grant");
     assert_eq!(status(&url, &first.access).await, 401);
-    assert_eq!(status(&url, &kept.access).await, 200);
+    let another = status(&url, &kept.access).await;
+    assert_eq!(another, 200, "it ended another access too");
 }
 
 #[tokio::test]
@@ -135,7 +130,7 @@ async fn the_proof_is_needed() {
         (Some("S256"), Some(&*"x".repeat(5000))),
     ] {
         let changes = [("code_challenge_method", method), ("code_challenge", value)];
-        refused_everywhere(&me, &with(&asking.query, &changes)).await;
+        refused_everywhere(&me, &with_fields(&asking.query, &changes)).await;
     }
 
     let code = me.approve(&asking).await;
@@ -146,29 +141,30 @@ async fn the_proof_is_needed() {
         ("code", &*code),
         ("resource", &*url),
     ];
-    assert_eq!(error(&proxy.token(&fields).await), "invalid_request");
+    assert_eq!(
+        must_be_refused(&proxy.token(&fields).await),
+        "invalid_request"
+    );
     let upper = asking.verifier.to_uppercase();
     let padded = format!("{} ", asking.verifier);
     for verifier in [&*challenge, &*upper, &*padded, &asking.verifier[..42]] {
         let reply = app.swap(&proxy, &code, verifier).await;
-        assert_eq!(error(&reply), "invalid_grant", "{verifier}");
+        assert_eq!(must_be_refused(&reply), "invalid_grant", "{verifier}");
     }
-    // None of these used it up.
     let reply = app.swap(&proxy, &code, &asking.verifier).await;
-    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(reply.status, 200, "a wrong one used it up: {reply:?}");
 
-    // The example of RFC 7636, and characters that Claude Code uses.
+    let example_of_rfc_7636 = (
+        "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned(),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned(),
+    );
+    let every_kind_of_character = "a.b_c-d~".repeat(16);
+    let its_challenge = pkce_challenge(&every_kind_of_character);
     for (verifier, challenge) in [
-        (
-            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_owned(),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned(),
-        ),
-        (
-            "a.b_c-d~".repeat(16),
-            pkce_challenge(&"a.b_c-d~".repeat(16)),
-        ),
+        example_of_rfc_7636,
+        (every_kind_of_character, its_challenge),
     ] {
-        let query = with(
+        let query = with_fields(
             &app.ask(&url).query,
             &[("code_challenge", Some(&challenge))],
         );
@@ -229,15 +225,15 @@ async fn a_code_is_only_for_what_was_approved() {
     ] {
         let fields = changed(name, value);
         let fields: Vec<_> = fields.iter().map(|(a, b)| (&**a, &**b)).collect();
-        error(&proxy.token(&fields).await);
+        must_be_refused(&proxy.token(&fields).await);
     }
-    // The same field twice, with the right value in either place, or both times.
     for (name, value) in right {
-        for other in ["x", value] {
+        for second_value in ["x", value] {
             for place in [0, right.len()] {
-                let mut fields = right.to_vec();
-                fields.insert(place, (name, other));
-                assert_eq!(error(&proxy.token(&fields).await), "invalid_request");
+                let mut twice = right.to_vec();
+                twice.insert(place, (name, second_value));
+                let reply = proxy.token(&twice).await;
+                assert_eq!(must_be_refused(&reply), "invalid_request", "{name}");
             }
         }
     }
@@ -246,9 +242,9 @@ async fn a_code_is_only_for_what_was_approved() {
     let token = reply.message["access_token"].as_str().unwrap();
     assert_eq!(status(&a, token).await, 200);
     assert_eq!(status(&b, token).await, 401);
-    // Neither is any good in the other's place.
-    assert_eq!(status(&a, &code).await, 401);
-    assert_eq!(status(&a, &asking.verifier).await, 401);
+    for no_token in [&code, &asking.verifier] {
+        assert_eq!(status(&a, no_token).await, 401);
+    }
 }
 
 #[tokio::test]
@@ -256,7 +252,6 @@ async fn only_this_computer_gets_a_code() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
     let url = proxy.profile_url("a");
-    // Each app says that the address is its own.
     for address in [
         "http://localhost.evil.test/callback",
         "http://localhost.evil.test:80/callback",
@@ -288,11 +283,18 @@ async fn only_this_computer_gets_a_code() {
         "",
         "/callback",
     ] {
-        let app = SmallApp::forged(&json!({ "client_name": "App", "redirect_uris": [address] }));
-        let query = with(&app.ask(&url).query, &[("redirect_uri", Some(address))]);
+        let claims_it = json!({ "client_name": "App", "redirect_uris": [address] });
+        let app = SmallApp::forged(&claims_it);
+        let query = with_fields(&app.ask(&url).query, &[("redirect_uri", Some(address))]);
         refused_everywhere(&me, &query).await;
     }
-    // Odd ways to write this computer. The browser gets the plain one, so it can't read it another way.
+}
+
+#[tokio::test]
+async fn the_browser_cant_read_an_odd_address_another_way() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
     for (address, plain) in [
         (
             "http://localhost:1/@evil.test/callback",
@@ -330,7 +332,7 @@ async fn only_this_computer_gets_a_code() {
     ] {
         let app = SmallApp::forged(&json!({ "client_name": "App", "redirect_uris": [address] }));
         let asking = app.ask(&url);
-        let query = with(&asking.query, &[("redirect_uri", Some(address))]);
+        let query = with_fields(&asking.query, &[("redirect_uri", Some(address))]);
         let shown = me
             .api("GET", &format!("/api/approval?{query}"), &Value::Null)
             .await;
@@ -341,7 +343,13 @@ async fn only_this_computer_gets_a_code() {
             "{back}"
         );
     }
+}
 
+#[tokio::test]
+async fn a_damaged_request_is_refused() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
     let app = SmallApp::register(&proxy, "Codex").await;
     let query = app.ask(&url).query;
     for id in [
@@ -355,27 +363,33 @@ async fn only_this_computer_gets_a_code() {
         &format!("{}=", app.id),
         &"A".repeat(5000),
     ] {
-        refused_everywhere(&me, &with(&query, &[("client_id", Some(id))])).await;
+        refused_everywhere(&me, &with_fields(&query, &[("client_id", Some(id))])).await;
     }
-    refused_everywhere(&me, &with(&query, &[("redirect_uri", None)])).await;
-    // A field that's there twice.
+    refused_everywhere(&me, &with_fields(&query, &[("redirect_uri", None)])).await;
     for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        for other in ["x", &*value] {
-            refused_everywhere(&me, &format!("{query}&{}", form(&[(&name, other)]))).await;
-            refused_everywhere(&me, &format!("{}&{query}", form(&[(&name, other)]))).await;
+        for second_value in ["x", &*value] {
+            let second = form(&[(&name, second_value)]);
+            refused_everywhere(&me, &format!("{query}&{second}")).await;
+            refused_everywhere(&me, &format!("{second}&{query}")).await;
         }
     }
     assert_eq!(me.apps("a").await, Vec::<Value>::new());
+}
 
-    // The same request with addresses as the real apps have them. What the app says can't add anything to the answer.
+#[tokio::test]
+async fn an_app_cant_add_anything_to_the_answer() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Codex").await;
     let state = "x&code=theirs#a?b=\r\n%00é \"<";
     for address in [
         "http://127.0.0.1:1/callback",
         "http://127.0.0.1:65535/callback",
     ] {
-        let asking = app.ask(&proxy.profile_url("a"));
+        let asking = app.ask(&url);
         let changes = [("redirect_uri", Some(address)), ("state", Some(state))];
-        let query = with(&asking.query, &changes);
+        let query = with_fields(&asking.query, &changes);
         let back = me.answer(&Asking { query, ..asking }, true).await;
         assert!(
             back.as_str().starts_with(&format!("{address}?code=")),
@@ -399,9 +413,8 @@ async fn only_i_can_approve() {
         .await
         .ask(&proxy.profile_url("a"));
     let body = json!({ "query": asking.query, "approve": true, "name": "Codex" });
-    // Without a sign-in, and with one from another page's origin or from none.
-    let reply = proxy.api("POST", "/api/approval", &body).await;
-    assert_eq!(reply.status, 401, "{reply:?}");
+    let not_signed_in = proxy.api("POST", "/api/approval", &body).await;
+    assert_eq!(not_signed_in.status, 401, "{not_signed_in:?}");
     let shown = proxy
         .api(
             "GET",
@@ -412,7 +425,7 @@ async fn only_i_can_approve() {
     assert_eq!(shown.status, 401, "{shown:?}");
     let api = proxy.dashboard_api();
     let public = proxy.profile_url("a").replace("/p/a/mcp", "");
-    for origin in [None, Some("http://evil.test"), Some("null"), Some(&*public)] {
+    for origin_of_another_page in [None, Some("http://evil.test"), Some("null"), Some(&*public)] {
         for kind in [
             "application/json",
             "text/plain",
@@ -423,19 +436,17 @@ async fn only_i_can_approve() {
                 .header("authorization", format!("Bearer {}", me.secret))
                 .header("content-type", kind)
                 .body(body.to_string());
-            if let Some(origin) = origin {
+            if let Some(origin) = origin_of_another_page {
                 request = request.header("origin", origin);
             }
             let reply = request.send().await.unwrap();
-            assert_eq!(reply.status(), 403, "{origin:?} {kind}");
+            assert_eq!(reply.status(), 403, "{origin_of_another_page:?} {kind}");
         }
     }
-    // The address for apps doesn't have the approval at all.
-    let reply = proxy.read("/api/approval").await;
-    assert_eq!(reply.status, 404, "{reply:?}");
+    let where_apps_ask = proxy.read("/api/approval").await;
+    assert_eq!(where_apps_ask.status, 404, "{where_apps_ask:?}");
     assert_eq!(me.apps("a").await, Vec::<Value>::new());
 
-    // Approved many times at once, it's approved once.
     let answers = join_all((0..12).map(|_| me.api("POST", "/api/approval", &body))).await;
     let worked = answers.iter().filter(|it| it.status == 200).count();
     let refused = answers.iter().filter(|it| it.status == 422).count();
@@ -466,38 +477,36 @@ async fn the_token_address_takes_only_forms_from_apps() {
         .unwrap();
     let kind = ("content-type", "application/x-www-form-urlencoded");
     let query = format!("{address}?{fields}");
+    let form = || client.post(&address).header(kind.0, kind.1);
+    let huge = format!("{fields}&{}", "x".repeat(3_000_000));
     let tries = [
-        client.get(&query),
-        client.post(&query).header(kind.0, kind.1),
-        client.post(&address).body(fields.clone()),
-        client
-            .post(&address)
-            .header("content-type", "text/plain")
-            .body(fields.clone()),
-        client
-            .post(&address)
-            .header(kind.0, kind.1)
-            .header("origin", "http://evil.test")
-            .body(fields.clone()),
-        client
-            .post(&address)
-            .header(kind.0, kind.1)
-            .header("host", "evil.test")
-            .body(fields.clone()),
-        client
-            .post(&address)
-            .header(kind.0, kind.1)
-            .body(format!("{fields}&{}", "x".repeat(3_000_000))),
-        client
-            .post(&address)
-            .header(kind.0, kind.1)
-            .body(vec![0xff, 0xfe, b'=', 0]),
+        ("a GET", client.get(&query)),
+        ("no form", client.post(&query).header(kind.0, kind.1)),
+        ("no type", client.post(&address).body(fields.clone())),
+        (
+            "text",
+            client
+                .post(&address)
+                .header("content-type", "text/plain")
+                .body(fields.clone()),
+        ),
+        (
+            "a web page",
+            form()
+                .header("origin", "http://evil.test")
+                .body(fields.clone()),
+        ),
+        (
+            "another name",
+            form().header("host", "evil.test").body(fields.clone()),
+        ),
+        ("a huge form", form().body(huge)),
+        ("no text", form().body(vec![0xff, 0xfe, b'=', 0])),
     ];
-    for (at, request) in tries.into_iter().enumerate() {
-        // It hangs up on the huge one, before all of it is sent.
+    for (what, request) in tries {
         match request.send().await {
-            Ok(reply) => assert!(reply.status().is_client_error(), "{at}: {reply:?}"),
-            Err(error) => assert_eq!(at, 6, "{error}"),
+            Ok(reply) => assert!(reply.status().is_client_error(), "{what}: {reply:?}"),
+            Err(hung_up) => assert_eq!(what, "a huge form", "{hung_up}"),
         }
     }
     let reply = client
@@ -511,28 +520,33 @@ async fn the_token_address_takes_only_forms_from_apps() {
     assert_eq!(reply.headers()["cache-control"], "no-store");
     let answer: Value = reply.json().await.unwrap();
     assert_eq!(answer["token_type"], "Bearer");
-    // Another profile's token, a key in another form, or an ID that ends the header.
-    let token = answer["access_token"].as_str().unwrap();
-    assert!(token.len() >= 43);
+    assert!(answer["access_token"].as_str().unwrap().len() >= 43);
+}
+
+#[tokio::test]
+async fn an_id_or_a_key_in_another_form_opens_nothing_and_adds_no_header() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let public = url.replace("/p/a/mcp", "");
+    let (_, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
+    let token = tokens.access;
+    assert_eq!(status(&url, &token).await, 200);
     for (id, header) in [
         ("a", format!("Basic {token}")),
         ("a", format!("bearer{token}")),
-        ("a", format!("Bearer {token} ")),
         ("a%00", format!("Bearer {token}")),
         ("a%22,%20error=%22x", format!("Bearer {token}")),
         ("%0d%0aSet-Cookie:%20x=y", format!("Bearer {token}")),
         ("A", format!("Bearer {token}")),
         ("a%20", format!("Bearer {token}")),
     ] {
-        let reply = client
+        let reply = reqwest::Client::new()
             .post(format!("{public}/p/{id}/mcp"))
             .header("authorization", &header)
             .send()
             .await
             .unwrap();
-        if header.ends_with(' ') {
-            continue; // HTTP removes the space.
-        }
         assert_eq!(reply.status(), 401, "{id} {header}");
         assert!(reply.headers().get("set-cookie").is_none());
         let challenge = reply.headers()["www-authenticate"].to_str().unwrap();
@@ -545,16 +559,15 @@ async fn a_removed_app_stays_out() {
     let server = TestServer::start(&["a", "b"]).await;
     let (proxy, me) = start(&server, &["a", "b"]).await;
     let url = proxy.profile_url("a");
-    let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
+    let (_, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     assert_eq!(status(&url, &tokens.access).await, 200);
     let listed = me.apps("a").await;
     let id = listed[0]["id"].as_str().unwrap();
-    // Nobody but me can remove it, and only its own ID does.
-    let reply = proxy
+    let not_signed_in = proxy
         .api("DELETE", &format!("/api/apps/{id}"), &Value::Null)
         .await;
-    assert_eq!(reply.status, 401);
-    for other in [
+    assert_eq!(not_signed_in.status, 401);
+    for not_its_id in [
         "0",
         "-1",
         "999",
@@ -565,13 +578,12 @@ async fn a_removed_app_stays_out() {
         "%00",
     ] {
         let reply = me
-            .api("DELETE", &format!("/api/apps/{other}"), &Value::Null)
+            .api("DELETE", &format!("/api/apps/{not_its_id}"), &Value::Null)
             .await;
-        assert_eq!(reply.status, 204, "{other}: {reply:?}");
+        assert_eq!(reply.status, 204, "{not_its_id}: {reply:?}");
     }
     assert_eq!(status(&url, &tokens.access).await, 200);
 
-    // Removed while it makes many calls.
     let path = format!("/api/apps/{id}");
     let calls = join_all((0..30).map(|_| status(&url, &tokens.access)));
     let (calls, removed) = tokio::join!(calls, me.api("DELETE", &path, &Value::Null));
@@ -579,8 +591,14 @@ async fn a_removed_app_stays_out() {
     assert!(calls.iter().all(|it| [200, 401].contains(it)), "{calls:?}");
     assert_eq!(status(&url, &tokens.access).await, 401);
     assert_eq!(me.apps("a").await, Vec::<Value>::new());
+}
 
-    // Removed while its code is being swapped. Whoever came first, it has no access afterwards.
+#[tokio::test]
+async fn an_app_removed_during_its_swap_stays_out() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Codex").await;
     for _ in 0..20 {
         let asking = app.ask(&url);
         let code = me.approve(&asking).await;
@@ -593,16 +611,15 @@ async fn a_removed_app_stays_out() {
         if reply.status == 200 {
             assert_eq!(status(&url, &Tokens::from(&reply).access).await, 401);
         } else {
-            error(&reply);
+            must_be_refused(&reply);
         }
         assert_eq!(me.apps("a").await, Vec::<Value>::new());
     }
 }
 
-/// Swaps a renewal token with these other fields.
-async fn renew(proxy: &Proxy, renewal: &str, more: &[(&str, &str)]) -> Reply {
+async fn renew_with(proxy: &Proxy, renewal: &str, other_fields: &[(&str, &str)]) -> Reply {
     let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", renewal)];
-    fields.extend(more);
+    fields.extend(other_fields);
     proxy.token(&fields).await
 }
 
@@ -638,45 +655,57 @@ async fn a_lost_answer_and_a_stolen_renewal() {
     let url = proxy.profile_url("a");
     let app = SmallApp::register(&proxy, "Codex").await;
 
-    // Lost, and asked again, however late. The same answer comes, and it goes on from there.
     let mut last = app.sign_in(&proxy, &me, &url).await;
-    for later in [0, 28, 600, 3601, 60 * 60 * 24 * 89] {
+    for asks_again_after in [0, 28, 600, 3601, 60 * 60 * 24 * 89] {
         let lost = Tokens::from(&app.renew(&proxy, &last).await);
-        proxy.wait(later);
+        proxy.wait(asks_again_after);
         let again = Tokens::from(&app.renew(&proxy, &last).await);
         assert_eq!(
             (&lost.access, &lost.renewal),
             (&again.access, &again.renewal)
         );
         proxy.wait(3599);
-        assert_eq!(status(&url, &again.access).await, 200, "{later}");
-        // It was used now, so asking again works for one more minute.
+        let first_use = status(&url, &again.access).await;
+        assert_eq!(first_use, 200, "{asks_again_after}");
         proxy.wait(59);
-        assert_eq!(app.renew(&proxy, &last).await.status, 200, "{later}");
+        let within_a_minute_of_it = app.renew(&proxy, &last).await.status;
+        assert_eq!(within_a_minute_of_it, 200, "{asks_again_after}");
         last = again;
     }
     let me = proxy.sign_in(PASSWORD).await.unwrap();
     let first = last;
     let second = Tokens::from(&app.renew(&proxy, &first).await);
     let third = Tokens::from(&app.renew(&proxy, &second).await);
-    // The one before the last isn't repeated, however soon it is.
-    assert_eq!(error(&app.renew(&proxy, &first).await), "invalid_grant");
+    let before_the_last = app.renew(&proxy, &first).await;
+    assert_eq!(must_be_refused(&before_the_last), "invalid_grant");
     assert_eq!(status(&url, &third.access).await, 401);
-    assert_eq!(error(&app.renew(&proxy, &third).await), "invalid_grant");
+    assert_eq!(
+        must_be_refused(&app.renew(&proxy, &third).await),
+        "invalid_grant"
+    );
 
-    // The app has used what it got, so someone else asks.
     let kept = app.sign_in(&proxy, &me, &url).await;
     let first = app.sign_in(&proxy, &me, &url).await;
     let second = Tokens::from(&app.renew(&proxy, &first).await);
     assert_eq!(status(&url, &second.access).await, 200);
     proxy.wait(61);
-    assert_eq!(error(&app.renew(&proxy, &first).await), "invalid_grant");
+    let long_after_a_use = app.renew(&proxy, &first).await;
+    assert_eq!(must_be_refused(&long_after_a_use), "invalid_grant");
     assert_eq!(status(&url, &second.access).await, 401);
-    assert_eq!(error(&app.renew(&proxy, &second).await), "invalid_grant");
+    assert_eq!(
+        must_be_refused(&app.renew(&proxy, &second).await),
+        "invalid_grant"
+    );
     assert_eq!(me.apps("a").await.len(), 1);
     assert_eq!(status(&url, &kept.access).await, 200);
+}
 
-    // A thief who repeats it in time has the same tokens as the app, so the next renewal of either shows it.
+#[tokio::test]
+async fn a_thief_who_repeats_a_renewal_in_time_is_noticed_at_the_next_one() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Codex").await;
     let first = app.sign_in(&proxy, &me, &url).await;
     let mine = Tokens::from(&app.renew(&proxy, &first).await);
     let theirs = Tokens::from(&app.renew(&proxy, &first).await);
@@ -684,17 +713,26 @@ async fn a_lost_answer_and_a_stolen_renewal() {
     let next = Tokens::from(&app.renew(&proxy, &mine).await);
     assert_eq!(status(&url, &next.access).await, 200);
     proxy.wait(61);
-    assert_eq!(error(&app.renew(&proxy, &theirs).await), "invalid_grant");
+    assert_eq!(
+        must_be_refused(&app.renew(&proxy, &theirs).await),
+        "invalid_grant"
+    );
     assert_eq!(status(&url, &next.access).await, 401);
+}
 
-    // The code still ends the access after a renewal.
+#[tokio::test]
+async fn a_code_used_again_ends_the_access_after_a_renewal_too() {
+    let server = TestServer::start(&["a"]).await;
+    let (proxy, me) = start(&server, &["a"]).await;
+    let url = proxy.profile_url("a");
+    let app = SmallApp::register(&proxy, "Codex").await;
     let asking = app.ask(&url);
     let code = me.approve(&asking).await;
     let first = Tokens::from(&app.swap(&proxy, &code, &asking.verifier).await);
     let second = Tokens::from(&app.renew(&proxy, &first).await);
-    error(&app.swap(&proxy, &code, &asking.verifier).await);
+    must_be_refused(&app.swap(&proxy, &code, &asking.verifier).await);
     assert_eq!(status(&url, &second.access).await, 401);
-    error(&app.renew(&proxy, &second).await);
+    must_be_refused(&app.renew(&proxy, &second).await);
 }
 
 #[tokio::test]
@@ -718,7 +756,7 @@ async fn a_renewal_is_only_for_its_app_and_profile() {
         &[id, ("refresh_token", renewal)],
         &[id, ("grant_type", "refresh_token")],
     ] {
-        error(&renew(&proxy, renewal, more).await);
+        must_be_refused(&renew_with(&proxy, renewal, more).await);
     }
     let accent = format!("{}é{}", &renewal[..42], &renewal[44..]);
     let other = format!("{}{}", "x".repeat(43), &renewal[43..]);
@@ -732,13 +770,13 @@ async fn a_renewal_is_only_for_its_app_and_profile() {
         &*tokens.access,
         &*code,
     ] {
-        error(&renew(&proxy, wrong, &[id]).await);
+        must_be_refused(&renew_with(&proxy, wrong, &[id]).await);
     }
     assert_eq!(status(&a, renewal).await, 401);
     assert_eq!(status(&a, &renewal[43..]).await, 401);
-    // None of these ended it.
-    assert_eq!(status(&a, &tokens.access).await, 200);
-    let next = Tokens::from(&renew(&proxy, renewal, &[id, ("resource", &a)]).await);
+    let still_works = status(&a, &tokens.access).await;
+    assert_eq!(still_works, 200, "a wrong renewal ended it");
+    let next = Tokens::from(&renew_with(&proxy, renewal, &[id, ("resource", &a)]).await);
     assert_eq!(status(&a, &next.access).await, 200);
     assert_eq!(status(&b, &next.access).await, 401);
 }
@@ -761,17 +799,16 @@ async fn removed_during_a_renewal() {
                 let new = Tokens::from(&reply);
                 assert_eq!(status(&url, &tokens.access).await, 401);
                 assert_eq!(status(&url, &new.access).await, 401);
-                error(&app.renew(&proxy, &new).await);
+                must_be_refused(&app.renew(&proxy, &new).await);
             } else {
-                error(&reply);
+                must_be_refused(&reply);
             }
         }
-        error(&app.renew(&proxy, &tokens).await);
+        must_be_refused(&app.renew(&proxy, &tokens).await);
     }
 }
 
-/// OAuth 2.1, 7.5.3: "SHOULD NOT revoke any issued tokens when receiving a replayed authorization code that contains
-/// invalid parameters". The code alone is in the browser's history.
+/// OAuth 2.1, 7.5.3: "SHOULD NOT revoke" for "a replayed authorization code that contains invalid parameters".
 #[tokio::test]
 async fn a_used_code_without_its_proof_ends_nothing() {
     let server = TestServer::start(&["a", "b"]).await;
@@ -812,11 +849,13 @@ async fn a_used_code_without_its_proof_ends_nothing() {
             ended.push(wrong);
         }
     }
-    assert_eq!(ended, Vec::<&str>::new(), "wrong, and it ended the access");
+    assert_eq!(
+        ended,
+        Vec::<&str>::new(),
+        "whoever only has the code, such as from the browser's history, can end the access"
+    );
 }
 
-/// The answer to a renewal got lost, so the app signs out with the token that it still has. It works for another
-/// renewal, so signing out has to end it too.
 #[tokio::test]
 async fn an_app_that_lost_an_answer_can_sign_out() {
     let server = TestServer::start(&["a"]).await;
@@ -831,7 +870,6 @@ async fn an_app_that_lost_an_answer_can_sign_out() {
     assert_eq!((renewed, access, left), (400, 401, 0));
 }
 
-/// Whichever comes first, nothing is left of an app that signed out.
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_during_a_renewal() {
     let server = TestServer::start(&["a"]).await;
@@ -848,7 +886,6 @@ async fn signing_out_during_a_renewal() {
     assert_eq!(left, 0, "of 40 were still signed in");
 }
 
-/// What the dashboard doesn't show can't be removed there.
 #[tokio::test]
 async fn what_opens_a_profile_is_on_the_dashboard() {
     let server = TestServer::start(&["a"]).await;
@@ -856,8 +893,8 @@ async fn what_opens_a_profile_is_on_the_dashboard() {
     let url = proxy.profile_url("a");
     let (app, first) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     app.renew(&proxy, &first).await;
-    // It asks again shortly before the 90 days are over.
-    proxy.wait(DAY * 90 - 10 * MINUTE);
+    let shortly_before_it_ends = DAY * 90 - 10 * MINUTE;
+    proxy.wait(shortly_before_it_ends);
     let again = Tokens::from(&app.renew(&proxy, &first).await);
     assert_eq!(status(&url, &again.access).await, 200);
     proxy.wait(20 * MINUTE);
@@ -865,10 +902,13 @@ async fn what_opens_a_profile_is_on_the_dashboard() {
     let opens = status(&url, &again.access).await == 200;
     let listed = me.apps("a").await.len();
     let renews = app.renew(&proxy, &again).await.status == 200;
-    assert_eq!((opens, listed, renews), (true, 1, true));
+    assert_eq!(
+        (opens, listed, renews),
+        (true, 1, true),
+        "what isn't listed can't be removed"
+    );
 }
 
-/// Asking again doesn't move the minute in which that works.
 #[tokio::test]
 async fn asking_again_doesnt_give_more_time() {
     let server = TestServer::start(&["a", "b"]).await;
@@ -877,10 +917,11 @@ async fn asking_again_doesnt_give_more_time() {
     let (app, first) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     let other = SmallApp::register(&proxy, "Other").await;
     let second = Tokens::from(&app.renew(&proxy, &first).await);
-    // Another profile refuses it, so that isn't a use.
-    assert_eq!(status(&proxy.profile_url("b"), &second.access).await, 401);
+    let on_another_profile = status(&proxy.profile_url("b"), &second.access).await;
+    assert_eq!(on_another_profile, 401);
     proxy.wait(120);
-    assert_eq!(app.renew(&proxy, &first).await.status, 200);
+    let asked_again = app.renew(&proxy, &first).await.status;
+    assert_eq!(asked_again, 200, "a refused try counted as a use");
     assert_eq!(status(&url, &second.access).await, 200);
     for wait in [30, 25] {
         proxy.wait(wait);
@@ -888,7 +929,6 @@ async fn asking_again_doesnt_give_more_time() {
         assert_eq!(status(&url, &second.access).await, 200);
     }
     proxy.wait(10);
-    // Of another app or for another profile, a used one ends nothing.
     assert!(refused(&other.renew(&proxy, &first).await));
     let b = proxy.profile_url("b");
     let fields = [
@@ -898,19 +938,24 @@ async fn asking_again_doesnt_give_more_time() {
         ("resource", &*b),
     ];
     assert!(refused(&proxy.token(&fields).await));
-    assert_eq!(status(&url, &second.access).await, 200);
+    let still_works = status(&url, &second.access).await;
+    assert_eq!(still_works, 200, "another app or profile ended it");
     assert!(refused(&app.renew(&proxy, &first).await));
     assert_eq!(status(&url, &second.access).await, 401);
 }
 
-/// OAuth 2.1, 4.1.3: "verify that the code_verifier parameter is present".
 #[tokio::test]
 async fn a_swap_without_a_verifier_never_works() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
     let url = proxy.profile_url("a");
     let app = SmallApp::register(&proxy, "Codex").await;
-    // An app whose verifier came out empty, or short.
+    let free_the_challenge_for_the_next_one = async || {
+        for app in me.apps("a").await {
+            let path = format!("/api/apps/{}", app["id"].as_str().unwrap());
+            me.api("DELETE", &path, &Value::Null).await;
+        }
+    };
     let mut worked = Vec::new();
     for verifier in [None, Some(""), Some("short")] {
         let challenge = pkce_challenge(verifier.unwrap_or_default());
@@ -927,11 +972,7 @@ async fn a_swap_without_a_verifier_never_works() {
         if proxy.token(&fields).await.status == 200 {
             worked.push(verifier);
         }
-        // The next one has the same challenge.
-        for app in me.apps("a").await {
-            let path = format!("/api/apps/{}", app["id"].as_str().unwrap());
-            me.api("DELETE", &path, &Value::Null).await;
-        }
+        free_the_challenge_for_the_next_one().await;
     }
     assert_eq!(worked, Vec::<Option<&str>>::new());
 }
@@ -974,8 +1015,7 @@ async fn an_empty_field_is_like_none() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// OAuth 2.1, 3.2.4: `invalid_request` when "the request is missing a required parameter". An app that hears
-/// `invalid_grant` throws its access away.
+/// OAuth 2.1, 3.2.4: a missing parameter is an `invalid_request`. After `invalid_grant`, an app signs in again.
 #[tokio::test]
 async fn a_missing_field_is_named_as_that() {
     let server = TestServer::start(&["a"]).await;
@@ -1009,8 +1049,8 @@ async fn a_missing_field_is_named_as_that() {
             }
         }
     }
-    // None of these ended anything.
-    assert_eq!(status(&url, &tokens.access).await, 200);
+    let still_works = status(&url, &tokens.access).await;
+    assert_eq!(still_works, 200, "a missing field ended it");
     assert_eq!(proxy.token(&swap).await.status, 200);
     assert_eq!(proxy.token(&renewal).await.status, 200);
     assert_eq!(wrong, Vec::<String>::new());
@@ -1057,8 +1097,8 @@ async fn long_fields_are_refused_and_end_nothing() {
     }
     let query = asking.query.replace("made-up-state", &long);
     let answer = json!({ "query": query, "approve": true });
-    // This request was approved above.
-    assert_eq!(me.api("POST", "/api/approval", &answer).await.status, 422);
+    let approved_already = me.api("POST", "/api/approval", &answer).await;
+    assert_eq!(approved_already.status, 422);
     assert_eq!(status(&url, &tokens.access).await, 200);
     assert_eq!(proxy.token(&renewal).await.status, 200);
     assert_eq!(proxy.token(&swap).await.status, 200);
@@ -1081,20 +1121,23 @@ async fn signing_out_needs_one_token() {
         (form(&[("token", &tokens.renewal[43..])]), 200),
         (form(&[("token", &format!("{} ", tokens.access))]), 200),
     ] {
-        assert_eq!(revoke(&proxy, body.clone()).await, expected, "{body}");
+        assert_eq!(
+            sign_out_with_form(&proxy, body.clone()).await,
+            expected,
+            "{body}"
+        );
         assert_eq!(status(&url, &tokens.access).await, 200, "{body}");
     }
-    // A wrong hint doesn't matter, and an access that's over still ends the rest.
     proxy.wait(61 * MINUTE);
-    let hinted = form(&[
+    let over_and_with_a_wrong_hint = form(&[
         ("token", &tokens.access),
         ("token_type_hint", "refresh_token"),
     ]);
-    assert_eq!(revoke(&proxy, hinted).await, 200);
+    let reply = sign_out_with_form(&proxy, over_and_with_a_wrong_hint).await;
+    assert_eq!(reply, 200);
     assert!(refused(&app.renew(&proxy, &tokens).await));
 }
 
-/// RFC 7009, 2.1: the server "verifies whether the token was issued to the client making the revocation request".
 #[tokio::test]
 async fn another_app_cant_sign_it_out() {
     let server = TestServer::start(&["a"]).await;
@@ -1103,11 +1146,20 @@ async fn another_app_cant_sign_it_out() {
     let (_, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     let other = SmallApp::register(&proxy, "Other").await;
     let body = form(&[("token", &tokens.renewal), ("client_id", &other.id)]);
-    revoke(&proxy, body).await;
+    sign_out_with_form(&proxy, body).await;
     assert_eq!(status(&url, &tokens.access).await, 200);
 }
 
-/// The dashboard can't delete a profile yet. When it can, nothing that an app has may open it.
+fn delete_profile_in_the_database(proxy: &Proxy, id: &str) {
+    for (table, column) in [
+        ("profile_logins", "profile_id"),
+        ("app_keys", "profile_id"),
+        ("profiles", "id"),
+    ] {
+        proxy.sql(&format!("delete from {table} where {column} = '{id}'"));
+    }
+}
+
 #[tokio::test]
 async fn a_deleted_profile_takes_its_apps_along() {
     let server = TestServer::start(&["a", "b"]).await;
@@ -1119,9 +1171,7 @@ async fn a_deleted_profile_takes_its_apps_along() {
     let asking = app.ask(&a);
     let code = me.approve(&asking).await;
     let open = app.ask(&a);
-    proxy.sql("delete from profile_logins where profile_id = 'a'");
-    proxy.sql("delete from app_keys where profile_id = 'a'");
-    proxy.sql("delete from profiles where id = 'a'");
+    delete_profile_in_the_database(&proxy, "a");
 
     assert_eq!(status(&a, &gone.access).await, 401);
     assert!(refused(&app.renew(&proxy, &gone).await));
@@ -1133,7 +1183,6 @@ async fn a_deleted_profile_takes_its_apps_along() {
     assert_eq!(app.renew(&proxy, &kept).await.status, 200);
 }
 
-/// While the database is down, nothing is refused for good, and nothing says that it's done.
 #[tokio::test]
 async fn a_database_that_is_down_ends_nothing() {
     let server = TestServer::start(&["a"]).await;
@@ -1174,7 +1223,6 @@ async fn a_database_that_is_down_ends_nothing() {
     me.approve(&next).await;
 }
 
-/// Registering refuses a name of only spaces, so an ID that an app made up can't have one either.
 #[tokio::test]
 async fn an_app_without_a_visible_name_isnt_shown() {
     let server = TestServer::start(&["a"]).await;
@@ -1193,7 +1241,6 @@ async fn an_app_without_a_visible_name_isnt_shown() {
     assert_eq!(shown, []);
 }
 
-/// OAuth 2.1, 5.1.1: "the string bearer is case-insensitive".
 #[tokio::test]
 async fn bearer_can_be_written_in_lower_case() {
     let server = TestServer::start(&["a"]).await;
