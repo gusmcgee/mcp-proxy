@@ -1,5 +1,3 @@
-# What gitleaks may ignore, besides its own rules' defaults. Only exact texts that were never a real key.
-
 [extend]
 useDefault = true
 

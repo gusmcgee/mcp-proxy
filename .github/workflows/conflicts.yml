@@ -1,7 +1,5 @@
 name: Conflicts
 
-# After each merge, tells the pull requests that now have a conflict: see pipeline/conflicts.py.
-
 on:
   push:
     branches: [main, development]

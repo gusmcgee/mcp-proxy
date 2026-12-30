@@ -1,11 +1,7 @@
 name: CI
 
-# Runs the pull request's own code, so it holds no secrets and can only read.
-# review.yml judges the result. It trusts GitHub's record of this run, nothing this run writes.
-
 on:
   pull_request:
-    # Also when the description or the target changes, because the rules read both.
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main, development]
@@ -20,7 +16,6 @@ concurrency:
 
 jobs:
   check:
-    # Side by side, because one after another they took 14 minutes. Every check in checks.json is in exactly one of these.
     strategy:
       fail-fast: false
       matrix:
@@ -36,11 +31,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - name: Get every commit, to look for forgotten keys in all of them
+        uses: actions/checkout@v7
         with:
-          # For a pull request that's GitHub's trial merge: the change together with everything merged so far.
           persist-credentials: false
-          # All commits, because a forgotten key stays public after a later commit removes it.
           fetch-depth: 0
       - uses: ./.github/actions/uv
       - uses: actions/cache/restore@v6
@@ -54,13 +48,12 @@ jobs:
           key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
           restore-keys: ${{ matrix.name }}-
       - run: uv run pipeline/check_all.py ${{ matrix.checks }}
-        # Shorter than the job's limit, which would count as cancelled, and then nobody would hear about it.
+        # GitHub reports a job that reaches its own limit as cancelled, not as failed.
         timeout-minutes: 20
         env:
-          # Random tests repeat themselves on a pull request, and try something new after each merge.
           TEST_SEED: ${{ github.event_name == 'push' && github.run_id || '1' }}
-      # Only the default branch fills the shared cache, so a pull request can't plant something in it.
-      - if: github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
+      - name: Fill the cache that all branches share, from the default branch only
+        if: github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: *built

@@ -1,9 +1,5 @@
 name: Tests started
 
-# CI starts when a pull request is opened, pushed to or edited, and this starts with it. It takes back an earlier pass,
-# because the new version counts only after new tests and a new review, and runs pipeline/description.py. That way it is
-# the default branch's copy that runs, never the pull request's. The bot's own edit starts nothing.
-
 on:
   workflow_run:
     workflows: [CI]

@@ -8,19 +8,27 @@ Work merges into `development`, the default branch. `main` only moves at a check
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in seven jobs side by side. It runs the pull request's own code, so it holds no secrets. |
-| **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `development`, never the pull request's copies. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in seven jobs side by side. It runs the pull request's own code, so it holds no secrets and can only read. |
+| **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `development`, never the pull request's copies. The pull request's own code never runs in a job that can write. |
 
 Review's jobs, in order:
 
-1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
+1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It tells the code reviewer about tests that were removed or loosened, but can't see one that is weakened through a helper.
 2. **Claude's review** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
-3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`.
+3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`. It also runs after a crash, so a pull request never waits without a word.
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
 **What makes `ready for development` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `main` doesn't notice.
+
+**Running an old review again does nothing,** because the description or the result may have changed since. Start a new one instead.
+
+**Only runs of CI on the default branch fill the shared cache,** so a pull request can't plant anything in it. The review may not write to it at all, because it runs the change's app in the default branch's name.
+
+**A review that will be skipped has a concurrency group of its own.** Otherwise a fork's branch with the same name as one here could cancel a real review.
+
+**Text by strangers could give orders to agents.** So `issues.py` and the review of the whole app leave out strangers' issues, `issues.py` leaves out pull requests from copies, and a pull request that the pipeline comments on is locked, except while it posts.
 
 **Where to see a run:** the comment on the pull request says the result, and the `ready for development` line in its list of checks links to the run.
 
@@ -30,18 +38,18 @@ At the end of a milestone, when CI passed on the newest commit of `development`:
 
 ## How a reviewer runs
 
-`.github/actions/ask` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
+`.github/actions/ask` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. It uses only that action's lower part, `base-action`, which has no access to GitHub. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
 
-A reviewer can read the folder with the change and the source of its Rust libraries, and nothing else. It can't run anything, write anything or reach GitHub. The change's own `CLAUDE.md` and Claude settings are only material to it.
+A reviewer can read the folder with the change and the source of its Rust libraries, and nothing else. It can't run anything, write anything or reach GitHub. The change's own `CLAUDE.md` and Claude settings are only material to it. The source of the libraries is only downloaded, by a Cargo that starts outside the change, because Cargo follows the settings of the folder it starts in.
 
 **To try new instructions,** open a pull request with them: they count from the merge on.
 
 ## The other workflows
 
 - **Conflicts** (`conflicts.yml`) runs after every merge and tells pull requests that now have a conflict. GitHub starts no tests for those.
-- **Review the whole app** (`whole-review.yml`) reads everything at the end of a milestone, files issues and closes the milestone.
-- **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add.
-- **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
+- **Review the whole app** (`whole-review.yml`) reads everything at the end of a milestone, files issues and closes the milestone. An agent starts it when `issues.py` says so.
+- **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add. `development`'s copy of it runs, never the pull request's.
+- **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills. The maintainer has to approve it, because Claude follows skills as instructions. Closing it skips that release. Skills of our own stay.
 
 Nothing runs on a timer to look for stuck work. `issues.py` names pull requests that nobody touched for hours.
 
@@ -51,7 +59,7 @@ All scripts run through [uv](https://docs.astral.sh/uv/), which gets the Python 
 
 ## The reviewer with a browser
 
-The app reviewer uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password. While it runs, the app can reach neither the internet nor the machine, because Claude's token is on that machine. Only building it, before that, may download things. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was, and so does an app that doesn't start or that nobody can sign in to.
+The app reviewer uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password that opens nothing real. Compose files can name any other file to read, so they are read in a container that holds only the change and has no network. While it runs, the app can reach neither the internet nor the machine, because Claude's token is on that machine. Only building it, before that, may download things. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was, and so does an app that doesn't start or that nobody can sign in to.
 
 What the review runs is `development`'s copy of `running_app.py`. So a new kind of option for a service, or a new setting that the app can't start without, has to be added there first, in a pull request of its own.
 

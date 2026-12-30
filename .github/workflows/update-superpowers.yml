@@ -1,12 +1,8 @@
 name: Update Superpowers
 
-# Opens a pull request when obra/superpowers tags a newer release.
-# The maintainer has to approve it, because skills are instructions Claude follows. Then GitHub merges it.
-# Closing the pull request without merging skips that version.
-
 on:
   schedule:
-    - cron: "17 14 * * 1" # Mondays, 14:17 UTC
+    - cron: "17 14 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -51,7 +47,6 @@ jobs:
           git clone -q --depth 1 --branch "$current" "$UPSTREAM.git" "$tmp/old"
           git clone -q --depth 1 --branch "$latest" "$UPSTREAM.git" "$tmp/new"
 
-          # Remove only what the old release shipped, so this repo's own skills stay.
           for path in "$tmp"/old/skills/*; do
             rm -rf "$skills/$(basename "$path")"
           done
@@ -81,7 +76,7 @@ jobs:
 
           These files are instructions Claude follows, so the maintainer has to approve them. GitHub then merges this. Close it without merging to skip this version."
           gh pr merge "$branch" --auto --squash
-          # GitHub starts neither tests nor a review for a pull request that a workflow opened. This does.
+          # GitHub starts neither tests nor a review for a pull request that a workflow opened.
           gh workflow run ci.yml --ref "$branch"
           sleep 10
           run=$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
