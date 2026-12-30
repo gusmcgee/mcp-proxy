@@ -342,7 +342,7 @@ Each milestone ends with something you can try. They are built in this order.
 
 | Milestone | What gets built | Uses it proves |
 |---|---|---|
-| Every call uses the right account | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. Tests put the logins in the database. One command starts everything with a test server and made-up logins, and one says which part isn't running and how to fix it. Neither is part of the app | The core of 3 and 15 |
+| Every call uses the right account | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. Tests put the logins in the database. One command starts everything with a test server and made-up logins. It isn't part of the app | The core of 3 and 15 |
 | Add servers on a dashboard | One plain page: set the password, make a profile and add a server by its URL | 1, for open servers |
 | Sign in to any server, with several accounts | The first version for real accounts. One command that starts the app and keeps its data. App sign-in through the browser, and approval prompts from servers on the new version. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15, and 7 for that version |
 | Keep working when servers change or fail | Flagged tool changes, prompts of servers on old MCP versions, and cut-off or cancelled calls | 7 on every version, 9 and 14 |

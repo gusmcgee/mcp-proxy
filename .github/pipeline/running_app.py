@@ -17,7 +17,7 @@ CHECK_PAGE = "http://localhost:8099/"
 MADE_UP_PASSWORD = "made-up password"
 TEST_SERVERS = ("http://open-server:8000/mcp", "http://test-server:8000/mcp")
 OPTIONS_A_SERVICE_MAY_SET = {"build", "cap_drop", "command", "depends_on", "entrypoint", "environment", "healthcheck", "image", "init", "networks",
-                             "read_only", "restart", "secrets", "security_opt", "tmpfs", "volumes"}
+                             "read_only", "restart", "security_opt", "tmpfs", "volumes"}
 # Docker gives the machine an address on every network, internal ones too, unless its gateway is isolated.
 CUT_OFF = {"internal": True, "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}}
 
@@ -27,15 +27,12 @@ class AppFailed(Exception):
 
 
 def docker(*args):
-    without_the_reviewers_token = {name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST", "HTTPS_PROXY") if name in os.environ}
+    without_the_reviewers_token = {name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST") if name in os.environ}
     return subprocess.run(["docker", *args], capture_output=True, text=True, errors="replace", env=without_the_reviewers_token)
 
 
-def read_where_only_the_change_is(repo, files, key):
-    settings = {
-        "PUBLIC_ADDRESS": "http://localhost", "DASHBOARD_PORT": "8080", "KEY_FILE": key, "DATABASE_PASSWORD": secrets.token_hex(16),
-        "ACCOUNTS": json.dumps({secrets.token_hex(8): "work"}),
-    }
+def read_where_only_the_change_is(repo, files):
+    settings = {"PUBLIC_ADDRESS": "http://localhost", "DASHBOARD_PORT": "8080"}
     done = docker(
         "run", "--rm", "--network", "none", "--volume", f"{repo}:{repo}:ro", "--workdir", str(repo),
         *(f"--env={name}={value}" for name, value in settings.items()), "--entrypoint", "docker", COMPOSE_IMAGE,
@@ -48,7 +45,7 @@ def read_where_only_the_change_is(repo, files, key):
     return json.loads(done.stdout)
 
 
-def contain(app, repo, key):
+def contain(app, repo):
     for name, service in app["services"].items():
         service.pop("ports", None)
         service.pop("pull_policy", None)
@@ -63,14 +60,10 @@ def contain(app, repo, key):
             refused.append("a `security_opt` other than `no-new-privileges`")
         if refused:
             raise AppFailed(f"the service {name} uses {', '.join(sorted(refused))}. If that's safe, allow it in .github/pipeline/running_app.py first.")
-    for name, secret in app.get("secrets", {}).items():
-        if secret.get("file") != str(key):
-            raise AppFailed(f"the secret {name} isn't the file that KEY_FILE names")
     return {
         "services": app["services"],
         "networks": {name: CUT_OFF for name in app.get("networks", {})},
         "volumes": {name: {} for name in app.get("volumes", {})},
-        "secrets": {name: {"file": str(key)} for name in app.get("secrets", {})},
     }
 
 
@@ -84,11 +77,8 @@ def get_image(name, service):
     service["image"] = f"{PROJECT}-{name}"
     args = {**build.get("args", {}), **QUICK_BUILD}
     command = ["build", "--quiet", "--tag", service["image"], *(f"--build-arg={arg}={value}" for arg, value in args.items() if value is not None)]
-    behind_a_proxy = "HTTPS_PROXY" in os.environ
-    if behind_a_proxy:
-        command += ["--network", "host", "--build-arg", "HTTPS_PROXY"]
-        if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
-            command.append(f"--secret=id=ca,src={certificates}")
+    if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
+        command.append(f"--secret=id=ca,src={certificates}")
     done = docker(*command, build["context"])
     if done.returncode:
         raise AppFailed(f"the image of {name} doesn't build:\n{done.stderr[-3000:]}")
@@ -99,10 +89,8 @@ def compose(*arguments):
 
 
 def start(repo, config):
-    repo, word, folder = Path(repo).resolve(), secrets.token_hex(8), tempfile.mkdtemp()
-    made_up_key, file = Path(folder, "key"), Path(folder, "compose.json")
-    made_up_key.write_bytes(secrets.token_bytes(32))
-    app = contain(read_where_only_the_change_is(repo, config["app"], made_up_key), repo, made_up_key)
+    repo, word, file = Path(repo).resolve(), secrets.token_hex(8), Path(tempfile.mkdtemp(), "compose.json")
+    app = contain(read_where_only_the_change_is(repo, config["app"]), repo)
     with ThreadPoolExecutor() as pool:
         list(pool.map(get_image, *zip(*app["services"].items())))
     serve = f"require('http').createServer((_, answer) => answer.end('{word}')).listen({CHECK_PAGE.split(':')[-1].strip('/')})"

@@ -1,18 +1,55 @@
-# The real app. To only try it out, see README.md.
 name: mcp-proxy
 
 services:
-  postgres:
-    # Also after a crash and when the computer starts, but not after you stopped it yourself.
-    restart: unless-stopped
-    # The same image as in backend/tests/common/mod.rs.
+  secrets:
     image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
-    environment:
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?}
+    command:
+      - sh
+      - -euc
+      - |
+        database=$$(ls -A /var/lib/postgresql)
+        password() {
+          head -c 32 /dev/urandom | sha256sum | cut -c 1-64 | tr -d '\n'
+        }
+        make() {
+          if [ -e "$$1/$$2" ]; then
+            return
+          fi
+          if [ -n "$$database" ]; then
+            echo "The $$2 can't be found, but the database with your logins is still there. Nothing else opens it, so nothing was made or started." >&2
+            exit 1
+          fi
+          unfinished=$$(mktemp -p "$$1")
+          cat > "$$unfinished"
+          chown "$$3:$$3" "$$unfinished"
+          chmod 400 "$$unfinished"
+          sync "$$unfinished"
+          mv "$$unfinished" "$$1/$$2"
+          sync "$$1"
+        }
+        head -c 32 /dev/urandom | make /key key 65532
+        password | make /passwords postgres-password 70
+        printf '*:*:*:backend:%s' "$$(password)" | make /passwords backend-pgpass 65532
     volumes:
-      - postgres:/var/lib/postgresql
+      - key:/key
+      - passwords:/passwords
+      - postgres:/var/lib/postgresql:ro
     networks:
       - database
+
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /passwords/postgres-password
+    volumes:
+      - postgres:/var/lib/postgresql
+      - passwords:/passwords:ro
+    networks:
+      - database
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
     healthcheck:
       # While it sets itself up, it answers on its socket but not on the network yet.
       test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
@@ -20,41 +57,75 @@ services:
       start_period: 60s
       start_interval: 1s
 
+  database-user:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    command:
+      - sh
+      - -euc
+      - |
+        export PGPASSWORD="$$(cat /passwords/postgres-password)"
+        export BACKEND_PASSWORD="$$(cut -d : -f 5 /passwords/backend-pgpass)"
+        psql --host=postgres --username=postgres --no-psqlrc --quiet --single-transaction --set=ON_ERROR_STOP=1 <<'SQL'
+        set log_min_error_statement = panic;
+        set search_path = '';
+        \getenv password BACKEND_PASSWORD
+        select 'create role backend' where not exists (select from pg_roles where rolname = 'backend') \gexec
+        alter role backend login password :'password';
+        grant usage, create on schema public to backend;
+        select format('alter table public.%I owner to backend', tablename)
+          from pg_tables where schemaname = 'public' and tableowner <> 'backend' \gexec
+        SQL
+    # Its image would make a new, unnamed volume here every time.
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - passwords:/passwords:ro
+    networks:
+      - database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build: backend
+    pull_policy: build
     restart: unless-stopped
-    # Passes the signal to stop on, which the first process of a container otherwise ignores.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    # The first process of a container ignores the signal to stop unless it handles it itself.
     init: true
     environment:
-      DATABASE_URL: postgres://postgres@postgres/postgres
-      PGPASSWORD: ${DATABASE_PASSWORD:?}
-      KEY_FILE: /run/secrets/key
+      DATABASE_URL: postgres://backend@postgres/postgres
+      PGPASSFILE: /passwords/backend-pgpass
+      KEY_FILE: /key/key
       LISTEN: 0.0.0.0:8000
-      # Only for the dashboard's container, so it isn't published.
       LISTEN_DASHBOARD: 0.0.0.0:8001
-      # What apps use, such as https://machine.example. Everything else is derived from it.
-      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:?}
-      DASHBOARD_PORT: ${DASHBOARD_PORT:-8443}
-    secrets:
-      - key
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:-http://localhost:${APP_PORT:-8801}}
+      DASHBOARD_PORT: ${PUBLIC_DASHBOARD_PORT:-${DASHBOARD_PORT:-8800}}
+    volumes:
+      - key:/key:ro
+      - passwords:/passwords:ro
     ports:
-      - 127.0.0.1:${APP_PORT:-881}:8000
+      - 127.0.0.1:${APP_PORT:-8801}:8000
     networks:
       - database
       - inside
       - outside
     depends_on:
-      postgres:
-        condition: service_healthy
+      database-user:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "backend", "health"]
       interval: 10s
       start_period: 60s
       start_interval: 1s
 
-  # What a person's browser reaches. It serves the pages and forwards their requests to port 8001 of the backend.
   dashboard:
     build: dashboard
+    pull_policy: build
     restart: unless-stopped
     read_only: true
     cap_drop:
@@ -62,9 +133,12 @@ services:
     security_opt:
       - no-new-privileges
     ports:
-      - 127.0.0.1:${DASHBOARD_HOST_PORT:-880}:8080
+      - 127.0.0.1:${DASHBOARD_PORT:-8800}:8080
     networks:
       - inside
+    depends_on:
+      backend:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
       interval: 10s
@@ -74,15 +148,10 @@ services:
 networks:
   database:
     internal: true
-  # Between the dashboard and the backend.
   inside:
-  # To the servers. Whatever else joins it can also open the backend's port 8001, where only the password stops it.
   outside:
 
 volumes:
   postgres:
-
-secrets:
   key:
-    # User 65532 has to be able to read it.
-    file: ${KEY_FILE:?}
+  passwords:

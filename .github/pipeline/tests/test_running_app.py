@@ -15,7 +15,6 @@ sys.path.insert(0, str(ROOT / ".github/pipeline"))
 import running_app
 
 CONFIG = json.loads((ROOT / ".github/pipeline/config.json").read_text())
-KEY = Path("/made-up/key")
 
 
 def docker(*arguments):
@@ -108,10 +107,9 @@ class BrokenApp(Case):
 class Contained(unittest.TestCase):
     def contain(self, service=None, **more):
         app = {
-            "name": "x", "services": {"dashboard": {"command": None, "image": "x", "ports": [{"target": 8080, "published": "880"}], **(service or {})}},
-            "secrets": {"key": {"name": "x", "file": str(KEY)}}, **more,
+            "name": "x", "services": {"dashboard": {"command": None, "image": "x", "ports": [{"target": 8080, "published": "880"}], **(service or {})}}, **more,
         }
-        return running_app.contain(copy.deepcopy(app), "/change", KEY)
+        return running_app.contain(copy.deepcopy(app), "/change")
 
     def test_nothing_is_published_and_every_network_is_cut_off(self):
         app = self.contain({"networks": {"outside": None}}, networks={"outside": {"name": "host", "external": True}, "default": {"driver": "host"}},
@@ -136,16 +134,13 @@ class Contained(unittest.TestCase):
         for service in [
             {"privileged": True}, {"network_mode": "host"}, {"pid": "host"}, {"cap_add": ["SYS_ADMIN"]}, {"devices": ["/dev/sda"]},
             {"volumes": [{"type": "bind", "source": "/", "target": "/host"}]}, {"security_opt": ["no-new-privileges", "seccomp=unconfined"]},
-            {"provider": {"type": "anything"}}, {"post_start": [{"command": ["x"], "privileged": True}]},
+            {"secrets": [{"source": "key"}]}, {"provider": {"type": "anything"}}, {"post_start": [{"command": ["x"], "privileged": True}]},
             {"build": {"context": "/", "dockerfile": "Dockerfile"}}, {"build": {"context": "/change/../home", "dockerfile": "Dockerfile"}},
             {"build": {"context": "/change/backend", "dockerfile": "/proc/1/environ"}},
             {"build": {"context": "/change/backend", "dockerfile": "Dockerfile", "network": "host"}},
         ]:
             with self.subTest(service), self.assertRaisesRegex(running_app.AppFailed, "dashboard"):
                 self.contain(service)
-        for secret in [{"file": "/proc/1/environ"}, {"environment": "CLAUDE_CODE_OAUTH_TOKEN"}]:
-            with self.subTest(secret), self.assertRaisesRegex(running_app.AppFailed, "key"):
-                self.contain(secrets={"key": secret})
 
 
 if __name__ == "__main__":
