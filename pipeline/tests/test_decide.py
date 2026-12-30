@@ -53,8 +53,8 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.decide(gate([], blocked=["Too big."]), reviewed("skipped"))[:2], ("Blocked", ["Too big."]))
 
     def test_a_question_comes_only_once_nothing_blocks(self):
-        self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code=NOTHING)), "Waits for Gus")
-        self.assertEqual(self.state(gate([], ask=["Design."]), reviewed("skipped")), "Waits for Gus")
+        self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code=NOTHING)), "Waits for the maintainer")
+        self.assertEqual(self.state(gate([], ask=["Design."]), reviewed("skipped")), "Waits for the maintainer")
         self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code={"findings": [finding()]})), "Blocked")
 
     def test_a_checkpoint_needs_no_reviewer(self):
@@ -76,7 +76,7 @@ class Comment(unittest.TestCase):
             self.assertIn(part, text)
 
     def test_a_question_says_what_yes_and_no_do(self):
-        text = self.write("Waits for Gus", ["It changes the design."])
+        text = self.write("Waits for the maintainer", ["It changes the design."])
         for part in ["It changes the design.", "**Yes:** open [this run](https://example.com/run)", "**No"]:
             self.assertIn(part, text)
 

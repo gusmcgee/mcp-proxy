@@ -13,12 +13,12 @@ Work merges into `development`, the default branch. `main` only moves at a check
 
 Review's jobs, in order:
 
-1. `rules` runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what Gus has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
+1. `rules` runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
 2. `review` runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
 3. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`.
-4. `approved` runs only after Gus presses the button on a pull request that says **Waits for Gus**.
+4. `approved` runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
-**What makes `ready for development` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after Gus's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
+**What makes `ready for development` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `main` doesn't notice.
 
@@ -26,7 +26,7 @@ Review's jobs, in order:
 
 ## A checkpoint: moving `main`
 
-At the end of a step, when CI passed on the newest commit of `development`: create the branch `checkpoint/<step>` from that commit and open a pull request from it into `main`. After its tests, `start.py` only checks that everything in it is already in `development`. GitHub merges it with a merge commit, so both branches keep the same history.
+At the end of a milestone, when CI passed on the newest commit of `development`: create the branch `checkpoint/<milestone>` from that commit and open a pull request from it into `main`. After its tests, `start.py` only checks that everything in it is already in `development`. GitHub merges it with a merge commit, so both branches keep the same history.
 
 ## How a reviewer runs
 
@@ -39,7 +39,7 @@ A reviewer can read the folder with the change and the source of its Rust librar
 ## The other workflows
 
 - **Conflicts** (`conflicts.yml`) runs after every merge and tells pull requests that now have a conflict. GitHub starts no tests for those.
-- **Review the whole step** (`step-review.yml`) reads everything at the end of a build step and files issues.
+- **Review the whole app** (`whole-review.yml`) reads everything at the end of a milestone, files issues and closes the milestone.
 - **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills.
 
@@ -63,8 +63,8 @@ These aren't in the code. Whoever changes one updates this list.
 - **Rule on `development`:** changes only through a pull request with the status `ready for development` from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
 - **Rule on `main`,** "Only passed pull requests": the same with `ready for main`, but with a merge commit.
 - **Merging:** automatic merging is allowed, and merged branches are deleted.
-- **Environment `gus-approves`:** the button. Only Gus can press it, and administrators can't skip it.
-- **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until Gus makes a new one with `claude setup-token` and saves it there.
+- **Environment `gus-approves`:** the button. Only the maintainer can press it, and administrators can't skip it.
+- **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until the maintainer makes a new one with `claude setup-token` and saves it there.
 - **Both environments** can only be used by runs from `development`, so a pull request can't read the token or use the button.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Pull requests and issues** are limited to collaborators.

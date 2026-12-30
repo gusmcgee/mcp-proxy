@@ -145,7 +145,7 @@ class Prepare(unittest.TestCase):
     def test_the_review_of_a_step_gets_what_is_already_reported(self):
         Path("look/code/docs").mkdir()
         Path("look/code/docs/design.md").write_text("The design")
-        self.prepare("step")
+        self.prepare("whole")
         for part in ["The design", "Old one", "You review a whole codebase"]:
             self.assertIn(part, self.prompt)
 

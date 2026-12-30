@@ -1,4 +1,4 @@
-//! The approved examples from docs/design.md. Changing one needs Gus's OK.
+//! The approved examples from docs/design.md. Changing one needs the maintainer's OK.
 
 mod common;
 

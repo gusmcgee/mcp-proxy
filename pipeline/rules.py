@@ -53,7 +53,7 @@ def matches(path, patterns):
     )
 
 
-# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the code reviewer, not to Gus.
+# --- The rules. Each yields ("blocked", "ask" or "tests", reason). "tests" goes to the code reviewer, not to the maintainer.
 
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
 MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
@@ -215,7 +215,7 @@ def judge(change, config):
 
     for rule in (protected, coverage, examples, tests, stored_data, closing):
         apply(rule)
-    # Without app code it needs no issue and has no size limit if Gus is asked about it anyway. Neither does a step's
+    # Without app code it needs no issue and has no size limit if the maintainer is asked about it anyway. Neither does a milestone's
     # plan, because its issues are filed from it.
     no_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
     free = config["plans"] + (no_code if verdict["ask"] else [])

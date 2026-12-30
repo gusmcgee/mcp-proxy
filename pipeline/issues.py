@@ -20,54 +20,54 @@ def is_ours(issue):
 
 
 def waits(issue):
-    """It waits for the coordinator to sort it, or for its step's plan."""
+    """It waits for the coordinator to sort it, or for its milestone's plan."""
     return has_label(issue, "triage")
 
 
-def in_step(step, issues):
-    return [issue for issue in issues if issue["milestone"] and issue["milestone"]["number"] == step["number"]]
+def in_milestone(milestone, issues):
+    return [issue for issue in issues if issue["milestone"] and issue["milestone"]["number"] == milestone["number"]]
 
 
 def startable(issues):
     return [issue for issue in issues if issue["state"] == "open" and issue["milestone"] and not waits(issue)]
 
 
-def first(steps):
-    return min(steps, key=lambda step: step["number"], default=None)
+def first(milestones):
+    return min(milestones, key=lambda milestone: milestone["number"], default=None)
 
 
 def ready_issues(issues, is_blocked, taken):
-    """The issues of the current step that are sorted, not blocked and not being worked on."""
+    """The issues of the current milestone that are sorted, not blocked and not being worked on."""
     found = startable(issues)
-    step = first(issue["milestone"] for issue in found)
+    milestone = first(issue["milestone"] for issue in found)
     return [
         issue for issue in sorted(found, key=lambda issue: issue["number"])
-        if issue["milestone"]["number"] == step["number"] and issue["number"] not in taken and not is_blocked(issue["number"])
+        if issue["milestone"]["number"] == milestone["number"] and issue["number"] not in taken and not is_blocked(issue["number"])
     ]
 
 
-def is_planned(step, issues):
-    """An issue filed before its step was planned keeps `triage` until then, even if it gets closed."""
-    return not all(map(waits, in_step(step, issues)))
+def is_planned(milestone, issues):
+    """An issue filed before its milestone was planned keeps `triage` until then, even if it gets closed."""
+    return not all(map(waits, in_milestone(milestone, issues)))
 
 
-def finished(steps, issues):
-    """The open steps whose issues are all closed. The review of the whole step closes them, so these still wait for it."""
-    return [step for step in steps if is_planned(step, issues) and all(issue["state"] == "closed" for issue in in_step(step, issues))]
+def finished(milestones, issues):
+    """The open milestones whose issues are all closed. The review of the whole app closes them, so these still wait for it."""
+    return [milestone for milestone in milestones if is_planned(milestone, issues) and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))]
 
 
-def between_steps(issues, steps):
-    """What has to happen before the next step starts, or None. `issues` are all there are, `steps` only the open ones."""
-    step = first([*steps, *(issue["milestone"] for issue in startable(issues))])
-    if step in finished(steps, issues):
-        return f'"{step["title"]}" is done. Start the workflow "Review the whole step".'
-    early = [issue["number"] for each in steps if not is_planned(each, issues) for issue in in_step(each, issues)]
+def between_milestones(issues, milestones):
+    """What has to happen before the next milestone starts, or None. `issues` are all there are, `milestones` only the open ones."""
+    milestone = first([*milestones, *(issue["milestone"] for issue in startable(issues))])
+    if milestone in finished(milestones, issues):
+        return f'"{milestone["title"]}" is done. Start the workflow "Review the whole app".'
+    early = [issue["number"] for each in milestones if not is_planned(each, issues) for issue in in_milestone(each, issues)]
     unsorted = sorted(issue["number"] for issue in issues if issue["state"] == "open" and waits(issue) and is_ours(issue) and issue["number"] not in early)
-    under_way = step and {issue["state"] for issue in in_step(step, issues) if not waits(issue)} == {"open", "closed"}
+    under_way = milestone and {issue["state"] for issue in in_milestone(milestone, issues) if not waits(issue)} == {"open", "closed"}
     if unsorted and not under_way:
-        return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a step, or close it. Remove its label `triage`, unless that step isn't planned yet."
-    if step and not is_planned(step, issues):
-        return f'plan "{step["title"]}". Its issues aren\'t filed yet.'
+        return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
+    if milestone and not is_planned(milestone, issues):
+        return f'plan "{milestone["title"]}". Its issues aren\'t filed yet.'
     return None
 
 
@@ -80,7 +80,7 @@ def stuck(pull, statuses):
     decision = next((status["description"] for status in statuses if status["context"] == f"ready for {pull['base']['ref']}"), None)
     return {
         "Passed": "it passed but never merged, so it may have a conflict",
-        "Waits for Gus": None,
+        "Waits for the maintainer": None,
     }.get(decision, "it isn't finished")
 
 
@@ -103,7 +103,7 @@ def overview(repository):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
         return any(blocker["state"] == "open" for blocker in blockers)
 
-    due = between_steps(found, github.pages(f"repos/{repository}/milestones?state=open"))
+    due = between_milestones(found, github.pages(f"repos/{repository}/milestones?state=open"))
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
