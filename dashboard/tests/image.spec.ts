@@ -96,10 +96,10 @@ test("only files that exist are kept for good", async ({ request }) => {
   expect(gone.headers()).not.toHaveProperty("cache-control");
 });
 
-test("the secret in an approval link stays out of the log", async () => {
+test("the secrets in an approval link and of the session stay out of the log", async () => {
   const secret = `secret-${Math.random()}`;
   const answer = await new Promise<IncomingMessage>((resolve, reject) => {
-    const headers = { cookie: `__Host-session=${secret}`, referer: `${DASHBOARD}/approve?state=${secret}` };
+    const headers = { authorization: `Bearer ${secret}`, referer: `${DASHBOARD}/approve?state=${secret}` };
     send(`${DASHBOARD}/api/approval?state=${secret}`, { headers }, resolve).on("error", reject).end();
   });
   answer.resume();

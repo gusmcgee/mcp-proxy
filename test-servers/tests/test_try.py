@@ -36,13 +36,13 @@ def docker(*arguments):
     return output.split()
 
 
-def api(dashboard, path, body=None, cookie=""):
-    """Ask what the dashboard's page would ask. Return the answer's status, its text and the cookie that it sets."""
+def api(dashboard, path, body=None, secret=""):
+    """Ask what the dashboard's page would ask. Return the answer."""
     request = Request(f"{dashboard}/api/{path}", body and json.dumps(body).encode(), {
-        "Content-Type": "application/json", "Cookie": cookie, "Origin": dashboard,
+        "Content-Type": "application/json", "Authorization": f"Bearer {secret}", "Origin": dashboard,
     })
     with urlopen(request, timeout=30) as response:
-        return response.status, response.read().decode(), response.headers.get("Set-Cookie", "").partition(";")[0]
+        return json.load(response)
 
 
 def call(url, authorization, tool, text):
@@ -85,11 +85,10 @@ class TryItOut(unittest.TestCase):
         dashboard = re.search(r"http://localhost:8810\b", output)[0]
         with urlopen(dashboard, timeout=30) as page:
             self.assertIn("<title>mcp-proxy</title>", page.read().decode())
-        self.assertEqual(json.loads(api(dashboard, "state")[1]), {"state": "first_visit"})
+        self.assertEqual(api(dashboard, "state"), {"state": "first_visit"})
         one_time = re.search(r"one-time code\W+(\w{20})\b", output)[1]
-        status, _, cookie = api(dashboard, "password", {"code": one_time, "password": "made-up password"})
-        self.assertEqual(status, 204)
-        self.assertEqual(json.loads(api(dashboard, "state", cookie=cookie)[1]), {"state": "signed_in"})
+        secret = api(dashboard, "password", {"code": one_time, "password": "made-up password"})["secret"]
+        self.assertEqual(api(dashboard, "state", secret=secret), {"state": "signed_in"})
 
         label = "label=com.docker.compose.project=mcp-proxy-try"
         service = "label=com.docker.compose.service="

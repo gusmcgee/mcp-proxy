@@ -41,7 +41,7 @@ impl Store {
     }
 }
 
-/// How an app's key, a one-time code or a session's cookie is stored.
+/// How an app's key, a one-time code or a session's secret is stored.
 pub(crate) fn hash(secret: &str) -> Vec<u8> {
     Sha256::digest(secret).to_vec()
 }

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, queryClient, stateQuery } from "./api";
+import { api, keepSecret, queryClient, stateQuery } from "./api";
 import { Field } from "./components/field";
 import { Problem } from "./components/problem";
 import { Button } from "./components/button";
@@ -11,8 +11,10 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const { send, isPending, error } = useSend(async () => {
-    if (firstVisit) await api("POST /api/password", { body: { code: code.trim(), password } });
-    else await api("POST /api/session", { body: { password } });
+    const { secret } = firstVisit
+      ? await api("POST /api/password", { body: { code: code.trim(), password } })
+      : await api("POST /api/session", { body: { password } });
+    keepSecret(secret);
     await queryClient.fetchQuery(stateQuery);
   });
 
@@ -28,9 +30,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
     <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-5">
       {firstVisit && (
         <>
-          <p>
-            The code is in the log. To read it, run <code className="font-mono text-[13px]">docker compose logs backend</code> where the proxy runs.
-          </p>
+          <p>The code is in the terminal where you started the app. If you can't find it, start the app again to get a new one.</p>
           <Field label="One-time code" value={code} onValue={setCode} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} required />
         </>
       )}
@@ -55,6 +55,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
 export function SignOut() {
   const { send, isPending, error } = useSend(async () => {
     await api("DELETE /api/session");
+    keepSecret();
     location.reload();
   });
   return (

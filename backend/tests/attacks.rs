@@ -420,7 +420,7 @@ async fn only_i_can_approve() {
         ] {
             let mut request = reqwest::Client::new()
                 .post(format!("{api}/api/approval"))
-                .header("cookie", format!("__Host-session={}", me.cookie))
+                .header("authorization", format!("Bearer {}", me.secret))
                 .header("content-type", kind)
                 .body(body.to_string());
             if let Some(origin) = origin {

@@ -8,25 +8,35 @@ use std::fs;
 pub struct Session {
     api_port: u16,
     dashboard: String,
-    /// What the browser keeps, and sends with every request.
-    pub cookie: String,
+    /// What the page keeps, and sends with every request.
+    pub secret: String,
 }
 
 impl Session {
     /// Sends a request as a page of the dashboard would. A body of `null` sends none.
     pub async fn api(&self, method: &str, path: &str, body: &Value) -> Reply {
-        self.send(method, path, body).await.0
+        let secret = format!("Bearer {}", self.secret);
+        self.send(("authorization", &secret), method, path, body)
+            .await
     }
 
-    async fn send(&self, method: &str, path: &str, body: &Value) -> (Reply, Option<String>) {
-        let cookie = format!("another=1; __Host-session={}", self.cookie);
-        let headers = [("origin", &*self.dashboard), ("cookie", &*cookie)];
-        send_api(self.api_port, &headers, method, path, body).await
+    /// The same, but the secret comes as a cookie.
+    pub async fn api_with_cookie(&self, method: &str, path: &str, body: &Value) -> Reply {
+        let cookie = format!("__Host-session={0}; session={0}", self.secret);
+        self.send(("cookie", &cookie), method, path, body).await
     }
 
-    /// Signs out. Returns the answer, and the cookie that it sets.
-    pub async fn sign_out(&self) -> (Reply, Option<String>) {
-        self.send("DELETE", "/api/session", &Value::Null).await
+    async fn send(&self, secret: (&str, &str), method: &str, path: &str, body: &Value) -> Reply {
+        let headers = [("origin", &*self.dashboard), secret];
+        let reply = send_api(self.api_port, &headers, method, path, body).await;
+        // Only the answer to signing in has it.
+        let repeated = !self.secret.is_empty() && reply.text.contains(&self.secret);
+        assert!(!repeated, "{method} {path}: {reply:?}");
+        reply
+    }
+
+    pub async fn sign_out(&self) -> Reply {
+        self.api("DELETE", "/api/session", &Value::Null).await
     }
 
     /// Whether it still opens the dashboard.
@@ -60,21 +70,17 @@ impl Proxy {
     async fn enter(&self, path: &str, body: &Value) -> Result<Session, Reply> {
         let dashboard = self.dashboard();
         let headers = [("origin", &*dashboard)];
-        let (reply, cookie) = send_api(self.ports.api, &headers, "POST", path, body).await;
-        if reply.status != 204 {
-            assert_eq!(cookie, None, "{reply:?}");
+        let reply = send_api(self.ports.api, &headers, "POST", path, body).await;
+        if reply.status != 200 {
             return Err(reply);
         }
-        let cookie = cookie.expect("no cookie");
-        let (cookie, attributes) = cookie.split_once("; ").unwrap();
-        assert_eq!(
-            attributes,
-            "Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Lax"
-        );
+        let secret = reply.message["secret"].as_str().expect("no secret");
+        // 32 random bytes.
+        assert_eq!(secret.len(), 64, "{reply:?}");
         Ok(Session {
             api_port: self.ports.api,
             dashboard,
-            cookie: cookie.strip_prefix("__Host-session=").unwrap().to_owned(),
+            secret: secret.to_owned(),
         })
     }
 
