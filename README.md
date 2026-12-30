@@ -8,6 +8,8 @@ You run it yourself, on any host with Docker. It's at an early stage: each copy 
 
 ## Run it on your own computer
 
+Take the newest version from the [releases](https://github.com/gusmcgee/mcp-proxy/releases). Each is a finished milestone that was tested and reviewed as a whole. `main` is newer, but can hold half a milestone.
+
 On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), which gets the right Python by itself, and a running [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io), and the first time takes a few minutes:
 
 ```
@@ -22,7 +24,7 @@ It prints the dashboard's address, `http://localhost:8800`, and the one-time cod
 |---|---|
 | see which part isn't running, and what to do | `uv run app.py check` |
 | stop it | `uv run app.py stop` |
-| update it | `git pull`, then `uv run app.py start` again. It builds the new version first, so the app is only gone for some seconds |
+| update it | `git fetch --tags`, `git checkout` with the newest version, such as `v0.1.0`, then `uv run app.py start` again. It builds the new version first, so the app is only gone for some seconds |
 | use other ports | Change them in `~/.mcp-proxy/settings.json`, then `start`. Apps then need the new address |
 
 **None of these deletes your data.** The database is in the Docker volume `mcp-proxy_postgres`, and the key that opens its logins is in the folder `~/.mcp-proxy`. Keep that folder: without it the logins can't be opened, and `start` refuses to make a new key for them.
@@ -76,9 +78,9 @@ AI agents write and review the code here. No person reads it, so the tests and r
 3. **The milestone is planned and split into issues,** one per result you would notice as a user.
 4. **An agent picks which ready issue to start,** and a builder opens small pull requests for it. Another agent builds than the one that wrote the tests.
 5. **GitHub runs all tests, then Claude reviewers try to break the change.** They report and can't change anything. A second reviewer throws out what is wrong.
-6. **A script counts up the results.** What passes merges into `development` by itself. What doesn't goes back to the builder.
+6. **A script counts up the results.** What passes merges into `main` by itself. What doesn't goes back to the builder.
 7. **When the milestone's issues are closed, the whole app is reviewed.** What it finds is sorted into fix now, fix in a later milestone, or close, before the next milestone starts.
-8. **Then `main` moves up to `development`.** So `main` is always the last milestone that was finished and works.
+8. **Then it's released,** with a version number and notes. Between two releases, `main` can hold half a milestone.
 
 The maintainer is asked only about changed examples, a changed design, deleted data and changes to the pipeline or the copied skills. The pull request then says "Waits for the maintainer", who answers with a button there.
 

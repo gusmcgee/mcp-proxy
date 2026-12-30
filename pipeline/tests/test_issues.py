@@ -12,8 +12,12 @@ import issues
 NOW = datetime(2026, 1, 2, tzinfo=timezone.utc)
 
 
-def milestone(number, state="open"):
-    return {"number": number, "title": f"Milestone {number}", "state": state}
+def milestone(number, state="open", closed_at=None):
+    return {"number": number, "title": f"Milestone {number}", "state": state, "closed_at": closed_at}
+
+
+def release(published_at, draft=False):
+    return {"published_at": published_at, "draft": draft}
 
 
 def issue(number, milestone_number=1, labels=(), state="open", milestone_state="open"):
@@ -92,9 +96,30 @@ class BetweenMilestones(unittest.TestCase):
         self.assertIn("sort #9", issues.between_milestones([waiting(9, 1, milestone_state="closed")], [milestone(2)]))
 
 
+class Release(unittest.TestCase):
+    first, second = milestone(1, "closed", "2026-01-01T00:00:00Z"), milestone(2, "closed", "2026-02-01T00:00:00Z")
+
+    def test_the_newest_closed_milestone_waits_until_a_release_comes_after_it(self):
+        for releases in ([], [release("2026-01-15T00:00:00Z")], [release(None, draft=True)]):
+            self.assertEqual(issues.unreleased([self.second, self.first], releases), self.second)
+        self.assertIsNone(issues.unreleased([self.second, self.first], [release("2026-02-02T00:00:00Z"), release("2026-01-15T00:00:00Z")]))
+        self.assertIsNone(issues.unreleased([], []))
+
+    def due(self, *found):
+        return issues.between_milestones(found, [milestone(3)], self.second)
+
+    def test_a_closed_milestone_is_released_before_the_next_one_is_planned(self):
+        self.assertIn('release "Milestone 2"', self.due(closed(1, 2)))
+        self.assertIn('release "Milestone 2"', self.due(closed(1, 2), issue(9, 3)))
+
+    def test_it_is_released_only_after_what_its_review_found_is_sorted_and_fixed(self):
+        self.assertIn("sort #5", self.due(closed(1, 2), waiting(5)))
+        self.assertIsNone(self.due(closed(1, 2), issue(5, 2, milestone_state="closed")))
+
+
 class Stuck(unittest.TestCase):
-    def find(self, decision, base="development"):
-        return issues.stuck({"base": {"ref": base}}, [{"context": "ready for development", "description": decision}] if decision else [])
+    def find(self, decision, base="main"):
+        return issues.stuck({"base": {"ref": base}}, [{"context": "ready for main", "description": decision}] if decision else [])
 
     def test_a_blocked_or_unjudged_change(self):
         for decision in ("Blocked", "Couldn't be judged", "running", None):
@@ -102,20 +127,22 @@ class Stuck(unittest.TestCase):
 
     def test_a_pass_that_never_merged(self):
         self.assertIn("never merged", self.find("Passed"))
-        self.assertIn("finish", self.find("Passed", base="main"), "a pass for another branch counts")
+        self.assertIn("finish", self.find("Passed", base="other"), "a pass for another branch counts")
 
     def test_the_maintainer_is_not_an_agent(self):
         self.assertIsNone(self.find("Waits for the maintainer"))
 
 
 class Main(unittest.TestCase):
-    def say(self, pulls, found, milestones=(), tests=("success",)):
-        lists, said = {"pulls": pulls, "issues": found, "milestones": list(milestones)}, io.StringIO()
+    def say(self, pulls, found, milestones=(), tests=("success",), releases=()):
+        lists, said = {"pulls?state=open": pulls, "issues?state=all": found, "releases": list(releases)}, io.StringIO()
+        for state in ("open", "closed"):
+            lists[f"milestones?state={state}"] = [each for each in milestones if each["state"] == state]
         runs = [{"conclusion": conclusion, "html_url": f"run {number}"} for number, conclusion in enumerate(tests)]
         answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs},
                    "repos/me/app": {"default_branch": "main"}, "repos/me/app/commits/abc/status": {"statuses": []}}
         with mock.patch.object(issues.github, "get", answers.get), \
-                mock.patch.object(issues.github, "pages", lambda path: lists.get(path.split("/")[3].split("?")[0], []) if "?" in path else []), \
+                mock.patch.object(issues.github, "pages", lambda path: lists.get(path.removeprefix("repos/me/app/"), [])), \
                 mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
             issues.main()
         return said.getvalue()
@@ -123,6 +150,11 @@ class Main(unittest.TestCase):
     def test_it_does_not_offer_the_next_milestone_while_the_last_one_waits_for_its_review(self):
         found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(self.say([], [closed(1), found], [milestone(1), milestone(2)]), r'^First: .*Review the whole app.*\n$')
+
+    def test_it_does_not_offer_the_next_milestone_before_the_last_one_is_released(self):
+        milestones = [Release.second, milestone(3)]
+        self.assertRegex(self.say([], [closed(1, 2), issue(7, 3)], milestones), r'^First: release "Milestone 2".*\n$')
+        self.assertEqual(self.say([], [closed(1, 2), issue(7, 3)], milestones, releases=[release("2026-02-02T00:00:00Z")]), "Ready:\n#7, Issue 7\n")
 
     def test_a_failure_on_main_comes_first_even_after_a_newer_pass(self):
         # The next merge tries other random numbers, so its pass says nothing about what this one found.

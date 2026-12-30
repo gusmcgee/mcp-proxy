@@ -56,7 +56,13 @@ def finished(milestones, issues):
     return [milestone for milestone in milestones if is_planned(milestone, issues) and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))]
 
 
-def between_milestones(issues, milestones):
+def unreleased(closed, releases):
+    newest = max(closed, key=lambda milestone: milestone["closed_at"], default=None)
+    last_release = max((release["published_at"] for release in releases if not release["draft"]), default="")
+    return newest if newest and newest["closed_at"] > last_release else None
+
+
+def between_milestones(issues, milestones, to_release=None):
     """What has to happen before the next milestone starts, or None. `issues` are all there are, `milestones` only the open ones."""
     milestone = first([*milestones, *(issue["milestone"] for issue in startable(issues))])
     if milestone in finished(milestones, issues):
@@ -66,6 +72,8 @@ def between_milestones(issues, milestones):
     under_way = milestone and {issue["state"] for issue in in_milestone(milestone, issues) if not waits(issue)} == {"open", "closed"}
     if unsorted and not under_way:
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
+    if to_release and not startable(in_milestone(to_release, issues)):
+        return f'release "{to_release["title"]}". pipeline/README.md says how.'
     if milestone and not is_planned(milestone, issues):
         return f'plan "{milestone["title"]}". Its issues aren\'t filed yet.'
     return None
@@ -103,7 +111,8 @@ def overview(repository):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
         return any(blocker["state"] == "open" for blocker in blockers)
 
-    due = between_milestones(found, github.pages(f"repos/{repository}/milestones?state=open"))
+    milestones = {state: github.pages(f"repos/{repository}/milestones?state={state}") for state in ("open", "closed")}
+    due = between_milestones(found, milestones["open"], unreleased(milestones["closed"], github.pages(f"repos/{repository}/releases")))
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 

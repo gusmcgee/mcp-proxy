@@ -4,7 +4,7 @@ name: Conflicts
 
 on:
   push:
-    branches: [main, development]
+    branches: [main]
 
 permissions: {}
 

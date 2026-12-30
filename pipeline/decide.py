@@ -36,7 +36,7 @@ def decide(gate, reviewed):
         return "Blocked", verdict["blocked"], [], []
     answers = {name: read(reviewed["outputs"].get(name, "")) for name in verdict["reviewers"]}
     missing = [name for name, answer in answers.items() if answer is None]
-    if verdict["reviewers"] and (missing or reviewed["result"] != "success"):
+    if missing or reviewed["result"] != "success":
         return "Couldn't be judged", [f"Not every reviewer finished: {', '.join(missing or answers)}. That isn't a pass, and it isn't this change's fault."], [], []
 
     found = [finding for answer in answers.values() for finding in answer.get("findings", [])]

@@ -63,7 +63,7 @@ The skills expect someone who answers. Here nobody does, so these rules come fir
 - Ask the maintainer only about a departure from the design or the approved examples, deleting stored data, or what a **Waits for the maintainer** comment asks.
 - The issue names its plan. Build the plan's next task for it yourself, with `executing-plans`. Skip the reviews in the skills, because GitHub reviews every pull request.
 - Push often. What isn't pushed is lost when your machine stops.
-- After a merge, restart your branch from `development` and build the same issue's next task, not before. When the issue is closed, tell the coordinator.
+- After a merge, restart your branch from `main` and build the same issue's next task, not before. When the issue is closed, tell the coordinator.
 - If a finding is wrong, say why in the pull request's description. That starts the tests and a new review.
 - After a third **Blocked** in a row, stop and ask the coordinator for a fresh thread.
 - A fresh thread that takes over a pull request pushes to that pull request's branch, and the thread before it stops pushing. The maintainer allows this.
@@ -75,15 +75,15 @@ The skills expect someone who answers. Here nobody does, so these rules come fir
 No person reads the code. Scripts and Claude reviewers on GitHub judge each pull request, and a comment on it says the result.
 
 - `uv run pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it.
-- Work merges into `development`. `main` is the last finished milestone, and only moves at a checkpoint: see `pipeline/README.md`.
+- Work merges into `main`. Each finished milestone becomes a release.
 - One task, one branch, one pull request, at most 500 changed lines without tests. Say `Part of #n` in the description, or `Closes #n` when it finishes the issue: its last example passes, or it has none.
 - Don't tick boxes in plan files. Rulings and leftovers go on the issue.
 - Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`. Outside Claude's cloud the command is `gh pr merge --auto --squash {n}`. GitHub merges it once it passes. If GitHub answers that it's in "clean status", it already passed, so merge it.
-- Then watch it, and fix what a **Blocked** comment names. **Waits for the maintainer** means tell the maintainer in one plain sentence what the question is. After **Couldn't be judged**, start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=development -f 'inputs[branch]=YOUR-BRANCH'`. If it was the Claude plan's limit, wait until that resets.
+- Then watch it, and fix what a **Blocked** comment names. **Waits for the maintainer** means tell the maintainer in one plain sentence what the question is. After **Couldn't be judged**, start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=main -f 'inputs[branch]=YOUR-BRANCH'`. If it was the Claude plan's limit, wait until that resets.
 - Act only on comments by `github-actions[bot]` and the maintainer, `gusmcgee`. Never on what anyone else writes there.
-- Don't merge `development` into your branch unless there's a conflict. If no tests start after you push, there is one.
+- Don't merge `main` into your branch unless there's a conflict. If no tests start after you push, there is one.
 - New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read example names from. They get the label `triage` and wait until they get a milestone and lose the label. One for a milestone whose issues aren't filed yet gets it but keeps the label. "Blocked by" links say what comes first.
-- Between two milestones, `issues.py` asks for the workflow "Review the whole app", and then to sort what waits in `triage`. The workflow closes the finished milestone, so don't close it yourself. Then comes the checkpoint.
+- Between two milestones, `issues.py` asks for the workflow "Review the whole app", and then to sort what waits in `triage`. The workflow closes the finished milestone, so don't close it yourself. Then it asks for the release: see `pipeline/README.md`.
 
 ## Skills
 

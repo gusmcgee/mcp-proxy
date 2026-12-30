@@ -8,7 +8,7 @@ on:
     # Also when the description or the target changes, because the rules read both.
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main, development]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

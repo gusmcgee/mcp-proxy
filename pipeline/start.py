@@ -3,11 +3,10 @@
 
 Usage: start.py             after the tests
        start.py take-back   when they start: takes back an earlier pass, because the description may have changed
-Reads REPOSITORY, BRANCH, DEFAULT (the branch that work merges into) and RUN. Everything else comes from GitHub's own records.
+Reads REPOSITORY, BRANCH and RUN. Everything else comes from GitHub's own records.
 """
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -37,13 +36,6 @@ def read_issues(get, repository, said, base, head):
     return issues
 
 
-def checkpoint(repo, base, default, head):
-    """The verdict on a pull request into any other branch than the default one, such as `main`."""
-    merged = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", head, "refs/pipeline/default"]).returncode == 0
-    blocked = [] if merged else [f"`{base}` only takes what is already in `{default}`. Change the target of this pull request to `{default}`."]
-    return {"blocked": blocked, "ask": [], "tests": [], "reviewers": []}
-
-
 def last_findings(comments):
     """The newest comment that blocked the pull request, for the reviewers to read. It never makes them skip anything."""
     found = [comment["body"] for comment in comments if comment["user"]["login"] == decide.BOT and comment["body"].startswith("**Blocked**")]
@@ -57,7 +49,7 @@ def take_back():
 
 
 def main():
-    repository, branch, default, run = (os.environ[name] for name in ("REPOSITORY", "BRANCH", "DEFAULT", "RUN"))
+    repository, branch, run = (os.environ[name] for name in ("REPOSITORY", "BRANCH", "RUN"))
     pull = find(github.get, repository, branch)
     head = pull and pull["head"]["sha"]
     tests = pull and github.newest_tests(repository, head)
@@ -73,14 +65,12 @@ def main():
 
     config = json.loads((ROOT / "pipeline/config.json").read_text())
     # The pull request's own note of its base is as old as its last push.
-    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{base}:refs/pipeline/base", f"+refs/heads/{default}:refs/pipeline/default")
+    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{base}:refs/pipeline/base")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)
     # The title too: GitHub can use it for the commit that it merges.
     said, unbuilt = f"{pull['title']}\n\n{pull['body'] or ''}", []
     if tests["conclusion"] != "success":
         verdict = {"blocked": [f"The tests failed. [This run]({tests['html_url']}) says which check and why."], "ask": [], "tests": [], "reviewers": []}
-    elif base != default:
-        verdict = checkpoint(ROOT, base, default, head)
     else:
         issues = read_issues(github.get, repository, said, "refs/pipeline/base", head)
         change = rules.load(ROOT, "refs/pipeline/base", head, config, said, issues)
