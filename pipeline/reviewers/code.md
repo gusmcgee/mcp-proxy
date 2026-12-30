@@ -22,7 +22,7 @@ The real app will hold sign-ins and keys, so treat every key here as real. Look 
 - **Missing checks:** something that can be read or changed without the key or sign-in the design requires, or a check that can be passed with an empty, partial or repeated value.
 - **One person's data or sign-in used for another**, including through a cache or a shared connection.
 - **Outside input used as something else:** as a file path, a command, a query, a web address to call, or markup.
-- **New dependencies or permissions** that the change doesn't need, or that come from an unusual source. A library has to earn its place: only common, well-supported ones, and only when they save more than a few lines.
+- **New dependencies or permissions** that the change doesn't need, that come from an unusual source, or that break the rule about libraries in CLAUDE.md.
 
 Say who could do what. A weakness nobody could use is not a finding.
 
