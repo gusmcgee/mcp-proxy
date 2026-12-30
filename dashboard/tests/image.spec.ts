@@ -66,7 +66,6 @@ test("a change says which page it comes from", async ({ page }) => {
   const requests = await withBackend(204, null, () =>
     page.evaluate(() => fetch("/api/session", { method: "POST", body: '{"password":"made up"}' })),
   );
-  // The page may ask for something itself.
   const changes = requests.filter(({ method }) => method === "POST");
   expect(changes).toMatchObject([{ body: '{"password":"made up"}', headers: { origin: DASHBOARD } }]);
   expect(changes[0]?.headers).not.toHaveProperty("referer");
@@ -89,10 +88,16 @@ test("only files that exist are kept for good", async ({ request }) => {
   const script = /\/assets\/[^"]+\.js/.exec(await (await request.get("/")).text())![0];
   const found = await request.get(script);
   expect(found.headers()["cache-control"]).toBe("max-age=31536000, immutable");
-  // An old page asks for these after an update.
-  const gone = await request.get("/assets/gone.js");
-  expect(gone.status()).toBe(404);
-  expect(gone.headers()).not.toHaveProperty("cache-control");
+  const removedByAnUpdate = await request.get("/assets/gone.js");
+  expect(removedByAnUpdate.status()).toBe(404);
+  expect(removedByAnUpdate.headers()).not.toHaveProperty("cache-control");
+});
+
+test("the styles only use files, because the security policy refuses everything else", async ({ request }) => {
+  const styles = /\/assets\/[^"]+\.css/.exec(await (await request.get("/")).text())![0];
+  const addresses = [...(await (await request.get(styles)).text()).matchAll(/url\(([^)]*)\)/g)].map(([, address]) => address);
+  expect(addresses).not.toEqual([]);
+  for (const address of addresses) expect(address).toMatch(/^\/assets\//);
 });
 
 test("the secrets in an approval link and of the session stay out of the log", async () => {

@@ -11,7 +11,7 @@ const SHAPE = "inline-flex shrink-0 cursor-pointer items-center justify-center b
 const NORMAL_SIZE = "h-7 rounded-control px-2.5 pointer-coarse:h-10";
 export const LOOKS_LIKE_A_BUTTON = `${SHAPE} ${NORMAL_SIZE} ${LOOKS.outline}`;
 
-/** The browser's own `disabled` would take the focus away and send the keyboard back to the top of the page. */
+// The browser's own `disabled` would take the focus away and send the keyboard back to the top of the page.
 export function Button({
   variant = "default",
   small = false,

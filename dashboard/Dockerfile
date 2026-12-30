@@ -1,7 +1,7 @@
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 WORKDIR /dashboard
 COPY package.json package-lock.json ./
-# Only where a company or cloud proxy signs the traffic is there a certificate to pass.
+# Node only warns when this file is missing.
 RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca npm ci --no-fund --no-audit
 COPY . .
 RUN npm run build

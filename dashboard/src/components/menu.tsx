@@ -53,7 +53,7 @@ export function MenuItem({ onPick, children }: { onPick: () => void; children: R
       role="menuitem"
       tabIndex={-1}
       onClick={(event) => {
-        // A dialog gives the focus back to what had it before it opened, which mustn't be a hidden item.
+        // A dialog gives the focus back to what had it before it opened, even if that's hidden by then.
         event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
         onPick();
       }}

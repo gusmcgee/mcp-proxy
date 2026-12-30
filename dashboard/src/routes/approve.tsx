@@ -11,16 +11,13 @@ import { rootRoute } from "./root";
 
 export const approveRoute = createRoute({ getParentRoute: () => rootRoute, path: "/approve", component: Approve });
 
-/** How long the page has to be in front before you can approve. The second click of two comes sooner. */
-const MOMENT = 1000;
+const LONGER_THAN_A_DOUBLE_CLICK = 1000;
 
-/** An app opens this page in the browser to ask for access to a profile. The query is its request. */
 function Approve() {
   const query = useLocation({ select: ({ searchStr }) => searchStr.slice(1) });
   const asked = useQuery({
     queryKey: ["approval", query],
-    queryFn: () => api("GET /api/approval", { query }),
-    // An answer uses the request up. Asking about it again would turn "Approved" into an error.
+    queryFn: () => api("GET /api/approval", { rawQuery: query }),
     staleTime: Infinity,
   });
   const [approved, setApproved] = useState<boolean>();
@@ -30,20 +27,17 @@ function Approve() {
     location.assign(go);
   });
 
-  // `failureReason` is there while it's still trying, too.
   const problem = asked.failureReason ?? error;
-  // The request can't be approved any more. A name that's taken has another status.
-  const invalid = problem instanceof Refused && problem.status === 422;
+  const cantBeApproved = problem instanceof Refused && problem.status === 422;
   if (!asked.data && !problem) return null;
   return (
     <section className="mx-auto max-w-md sm:mt-[12vh] space-y-4 panel p-4 wrap-anywhere">
-      {asked.data && !invalid && <Asked {...asked.data} />}
-      {asked.data && !invalid && approved === undefined && (
+      {asked.data && !cantBeApproved && <Asked {...asked.data} />}
+      {asked.data && !cantBeApproved && approved === undefined && (
         <Answer suggestion={asked.data.name} isPending={isPending} problem={problem} onApprove={(name) => send({ approve: true, name })} onDecline={() => send({ approve: false })} />
       )}
-      {(!asked.data || invalid) && <Problem error={problem} />}
-      {invalid && <p>Start again in the app.</p>}
-      {/* The page stays if the app's address opens a program. */}
+      {(!asked.data || cantBeApproved) && <Problem error={problem} />}
+      {cantBeApproved && <p>Start again in the app.</p>}
       {approved !== undefined && <output className="block">{approved ? "Approved. Go back to the app." : "Declined. The app gets no access."}</output>}
     </section>
   );
@@ -76,7 +70,7 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
           )}
         </dd>
         <dt>Returns to</dt>
-        <dd>{place(returns_to)}</dd>
+        <dd>{whereItLeads(returns_to)}</dd>
       </dl>
     </>
   );
@@ -84,7 +78,7 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
 
 function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { suggestion: string; isPending: boolean; problem: Error | null; onApprove: (name: string) => void; onDecline: () => void }) {
   const [name, setName] = useState(suggestion);
-  const ready = useInFront();
+  const ready = useInFrontForAMoment();
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -107,18 +101,14 @@ function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { sugg
   );
 }
 
-/**
- * Whether the page has been in front for a moment. Another page could ask for a double click and take its window away
- * after the first one, so that the second one lands here.
- */
-function useInFront() {
+function useInFrontForAMoment() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let timer: number;
     function start() {
       clearTimeout(timer);
       setReady(false);
-      if (document.visibilityState === "visible" && document.hasFocus()) timer = window.setTimeout(() => setReady(true), MOMENT);
+      if (document.visibilityState === "visible" && document.hasFocus()) timer = window.setTimeout(() => setReady(true), LONGER_THAN_A_DOUBLE_CLICK);
     }
     start();
     window.addEventListener("focus", start);
@@ -134,11 +124,9 @@ function useInFront() {
   return ready;
 }
 
-/** Where an address leads, as far as it matters for trusting it. */
-function place(address: string) {
+function whereItLeads(address: string) {
   const url = URL.parse(address);
-  // Other addresses open a program, and their host means nothing.
-  if (!url || !["http:", "https:"].includes(url.protocol)) return address;
-  // `URL` has already written every form of a loopback address in one way.
+  const isWebsite = url?.protocol === "http:" || url?.protocol === "https:";
+  if (!isWebsite) return address;
   return /^(localhost|127\.[\d.]+|\[::1\])$/.test(url.hostname) ? `An app on this computer (${url.host})` : url.host;
 }
