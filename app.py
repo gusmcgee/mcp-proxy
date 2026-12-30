@@ -10,6 +10,7 @@ None of them deletes data. To only try the app out, with made-up accounts, use t
 import json
 import os
 import secrets
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -21,9 +22,12 @@ PARTS = ("postgres", "backend", "dashboard")
 # Tests set both, so that they never touch the real one.
 PROJECT = os.environ.get("MCP_PROXY_PROJECT") or "mcp-proxy"
 FOLDER = Path(os.environ.get("MCP_PROXY_FOLDER") or Path.home() / ".mcp-proxy")
+VOLUME = f"{PROJECT}_postgres"
 KEY = FOLDER / "key"
 DATABASE_PASSWORD = FOLDER / "database-password"
 SETTINGS = FOLDER / "settings.json"
+# Says where Docker ran when the database was made. A computer can have several, such as Docker Desktop and Podman.
+DATABASE_AT = FOLDER / "database-at"
 DEFAULTS = {"dashboard_port": 8800, "app_port": 8801}
 
 
@@ -56,19 +60,62 @@ def compose(*arguments, **options):
 
 def build(name):
     """Return whether it worked. Compose has no way to build behind a proxy on this machine that every version accepts."""
-    command = ["docker", "build", "--tag", f"{PROJECT}-{name}", "--build-arg", f"PROFILE={settings()['profile']}"]
-    # Without a value, it's passed on only if it's set here.
-    command += ["--network", "host", "--build-arg", "HTTPS_PROXY"]
+    # Podman needs `--load`, because Docker's builder runs in a container of its own there.
+    command = ["docker", "build", "--load", "--tag", f"{PROJECT}-{name}", "--build-arg", f"PROFILE={settings()['profile']}"]
+    # Podman refuses this, but a proxy on this machine can't be reached without it.
+    if os.environ.get("HTTPS_PROXY"):
+        command += ["--network", "host", "--build-arg", "HTTPS_PROXY"]
     if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
         command.append(f"--secret=id=ca,src={certificates}")
     return subprocess.run([*command, name], cwd=ROOT).returncode == 0
 
 
-def docker_runs():
+def read(*command):
+    """What it prints, or None if it fails or isn't installed."""
     try:
-        return subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     except FileNotFoundError:
-        return False
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def places():
+    """Where something that answers to `docker` may run. Nothing stands for the place where `docker` looks by itself."""
+    yield ""
+    if os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
+        return
+    # Docker Desktop, OrbStack and others each have one of these. One on another computer is only for whoever asks for it.
+    for place in (read("docker", "context", "ls", "--format", "{{.DockerEndpoint}}") or "").splitlines():
+        if place.startswith("unix://"):
+            yield place
+    # Podman on a Mac, where it runs in a machine of its own, and then on Linux.
+    for command in (
+        ("podman", "machine", "inspect", "--format", "{{.ConnectionInfo.PodmanSocket.Path}}"),
+        ("podman", "info", "--format", "{{.Host.RemoteSocket.Path}}"),
+    ):
+        if path := (read(*command) or "").strip():
+            yield path if path.startswith("unix://") else f"unix://{path}"
+
+
+def volumes(*docker):
+    return subprocess.run([*docker, "volume", "ls", "--quiet"], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+
+
+def use_docker(volume):
+    """Make every `docker` command go to one that runs, if possible to the one with this volume. Return whether one runs."""
+    running = []
+    for place in dict.fromkeys(places()):
+        docker = ["docker", "--host", place] if place else ["docker"]
+        if read(*docker, "info") is None:
+            continue
+        running.append(place)
+        if volume in volumes(*docker):
+            running = [place]
+            break
+    if running and running[0]:
+        os.environ["DOCKER_HOST"] = running[0]
+        print(f"Using what runs at {running[0]}. For `docker` commands of your own: export DOCKER_HOST={shlex.quote(running[0])}", flush=True)
+    return bool(running)
 
 
 def make(file, content, mode):
@@ -83,8 +130,7 @@ def make(file, content, mode):
 
 def missing():
     """What the database can't be opened without, if there's a database already."""
-    volumes = subprocess.run(["docker", "volume", "ls", "--quiet"], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-    if f"{PROJECT}_postgres" not in volumes:
+    if VOLUME not in volumes("docker"):
         return []
     return [str(file) for file in (KEY, DATABASE_PASSWORD) if not file.is_file()]
 
@@ -109,6 +155,7 @@ Put the file back, for example from a backup, and start again. If it's lost for 
         return f"""
 This version didn't come up. Your data is still there. The reason is in the lines above.
 If another program uses the same port, stop that, or put another port in {SETTINGS}. Then: {START}"""
+    DATABASE_AT.write_text(read("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}") or "an unknown place")
     print(f"\nEverything is running. The dashboard: {dashboard()}")
     # Past a proxy that's set on this computer, because that can't reach the app.
     with build_opener(ProxyHandler({})).open(f"{dashboard()}/api/state", timeout=30) as answer:
@@ -160,8 +207,12 @@ def main():
     commands = {"start": start, "check": check, "stop": stop}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         return __doc__
-    if not docker_runs():
-        return f"Docker isn't running, or isn't installed. Start it, and then the app: {START}"
+    if not use_docker(VOLUME):
+        return f"Docker isn't running and neither is Podman, or the command `docker` isn't installed. Start one, and then the app: {START}"
+    if DATABASE_AT.exists() and VOLUME not in volumes("docker"):
+        return f"""The database with your logins isn't in the Docker or Podman that runs now, so nothing was done.
+It was made in the one at {DATABASE_AT.read_text().strip()}. Start that one, and then the app: {START}
+If the database is lost for good, README.md says how to begin from nothing."""
     return commands[sys.argv[1]]()
 
 

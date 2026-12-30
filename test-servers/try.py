@@ -17,6 +17,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app import use_docker
+
 START = "python3 test-servers/try.py start"
 FOLDER = Path(tempfile.gettempdir()) / "mcp-proxy-try"
 PARTS = ("postgres", "backend", "dashboard", "test-server", "open-server")
@@ -49,19 +52,15 @@ def compose(*arguments, **options):
 
 def build(name, folder, *arguments):
     """Return whether it worked. Compose has no way to build behind a proxy on this machine that every version accepts."""
-    command = ["docker", "build", "--tag", f"mcp-proxy-try-{name}", *arguments]
-    # Without a value, each is passed on only if it's set here.
-    command += ["--network", "host", "--build-arg", "HTTPS_PROXY", "--build-arg", "PROFILE"]
+    # Podman needs `--load`, because Docker's builder runs in a container of its own there.
+    # Without a value, PROFILE is passed on only if it's set here.
+    command = ["docker", "build", "--load", "--tag", f"mcp-proxy-try-{name}", "--build-arg", "PROFILE", *arguments]
+    # Podman refuses this, but a proxy on this machine can't be reached without it.
+    if os.environ.get("HTTPS_PROXY"):
+        command += ["--network", "host", "--build-arg", "HTTPS_PROXY"]
     if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
         command.append(f"--secret=id=ca,src={certificates}")
     return subprocess.run([*command, folder], cwd=ROOT).returncode == 0
-
-
-def docker_runs():
-    try:
-        return subprocess.run(["docker", "info"], capture_output=True).returncode == 0
-    except FileNotFoundError:
-        return False
 
 
 def delete():
@@ -142,8 +141,8 @@ def main():
     commands = {"start": start, "check": check, "stop": stop}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         return __doc__
-    if not docker_runs():
-        return f"Docker isn't running, or isn't installed. Start it, and then everything: {START}"
+    if not use_docker("mcp-proxy-try_postgres"):
+        return f"Docker isn't running and neither is Podman, or the command `docker` isn't installed. Start one, and then everything: {START}"
     return commands[sys.argv[1]]()
 
 

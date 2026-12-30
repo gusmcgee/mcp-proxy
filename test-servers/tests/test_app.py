@@ -162,6 +162,12 @@ class TheApp(unittest.TestCase):
                 self.works("start")
                 self.password_works()
 
+        # The same as another Docker, such as Podman beside Docker Desktop: the database isn't there.
+        clean_up()
+        for command in ("start", "check"):
+            self.assertIn("database with your logins isn't", self.fails(command))
+        self.assertEqual(docker("volume", "ls", "--quiet", "--filter", LABEL), [])
+
     def test_it_says_when_a_new_version_does_not_come_up(self):
         self.set_password(self.works("start"))
 
