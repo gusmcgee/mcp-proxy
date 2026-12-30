@@ -77,4 +77,5 @@ These aren't in the code. Whoever changes one updates this list.
 - **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until the maintainer makes a new one with `claude setup-token` and saves it there.
 - **Both environments** can only be used by runs from `main`, so a pull request can't read the token or use the button.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
+- **Releases** can't be changed once they're published. A bad one is followed by a new PATCH.
 - **Pull requests and issues** are limited to collaborators.
