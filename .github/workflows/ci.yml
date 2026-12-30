@@ -25,11 +25,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tests, checks: '"tests"' }
-          - { name: planted bugs, checks: '"planted bugs" "planted bug script"' }
-          - { name: pipeline, checks: '"pipeline" "trying it out"' }
-          - { name: dashboard, checks: '"dashboard" "test servers"' }
-          - { name: everything else, checks: '"format" "lint" "workflows" "known security holes" "forgotten keys"' }
+          - { name: Backend tests, checks: '"tests"' }
+          - { name: Backend tests catch planted bugs, checks: '"planted bugs" "planted bug script"' }
+          - { name: Backend formatting and linting, checks: '"format" "lint"' }
+          - { name: Dashboard build and tests, checks: '"dashboard"' }
+          - { name: Start commands and test servers, checks: '"trying it out" "test servers"' }
+          - { name: Review and merge automation, checks: '"pipeline" "workflows"' }
+          - { name: Vulnerable packages and leaked keys, checks: '"known security holes" "forgotten keys"' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30

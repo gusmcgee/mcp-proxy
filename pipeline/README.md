@@ -8,15 +8,15 @@ Work merges into `development`, the default branch. `main` only moves at a check
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in five jobs side by side. It runs the pull request's own code, so it holds no secrets. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in seven jobs side by side. It runs the pull request's own code, so it holds no secrets. |
 | **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `development`, never the pull request's copies. |
 
 Review's jobs, in order:
 
-1. `rules` runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
-2. `review` runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
-3. `decision` runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`.
-4. `approved` runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
+1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews.
+2. **Claude's review** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
+3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for development`.
+4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
 **What makes `ready for development` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
