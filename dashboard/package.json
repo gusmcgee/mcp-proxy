@@ -2,7 +2,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "npm ci --no-fund --no-audit && node write-api-types.ts --check && tsc && oxlint --deny-warnings && vite build && ([ -n \"$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\" ] || playwright install --only-shell chromium) && playwright test"
+    "build": "vite build",
+    "lint": "tsc && tsc --project src && oxlint --deny-warnings",
+    "test": "playwright test",
+    "check": "npm ci --no-fund --no-audit && node write-api-types.ts --check && npm run lint && npm run build && ([ -n \"$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\" ] || playwright install --only-shell chromium) && npm test"
   },
   "dependencies": {
     "@fontsource/barlow-semi-condensed": "6.0.1",
