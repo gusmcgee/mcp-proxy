@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, queryClient } from "../api";
 import { Field } from "../components/field";
@@ -8,10 +9,12 @@ import { profilesQuery } from "./profiles";
 
 export function MakeProfile() {
   const [name, setName] = useState("");
+  const navigate = useNavigate();
   const { send, isPending, error } = useSend(async () => {
-    await api("POST /api/profiles", { body: { name } });
+    const { id } = await api("POST /api/profiles", { body: { name } });
     await queryClient.invalidateQueries(profilesQuery);
     setName("");
+    await navigate({ to: "/profiles/$profile", params: { profile: id } });
   });
 
   function submit(event: FormEvent) {
