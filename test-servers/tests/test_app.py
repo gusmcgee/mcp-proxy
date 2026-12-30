@@ -17,7 +17,7 @@ PROJECT = "mcp-proxy-test"
 VOLUME = f"{PROJECT}_postgres"
 LABEL = f"label=com.docker.compose.project={PROJECT}"
 DASHBOARD = "http://localhost:8820"
-START = "python3 app.py start"
+START = "uv run app.py start"
 PASSWORD = "made-up password"
 
 

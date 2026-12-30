@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Try the app out with a test server and made-up logins. It isn't part of the app, and never touches the real one.
 
 Usage: try.py start    Start everything from nothing.
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import use_docker
 
-START = "python3 test-servers/try.py start"
+START = "uv run test-servers/try.py start"
 FOLDER = Path(tempfile.gettempdir()) / "mcp-proxy-try"
 PARTS = ("postgres", "backend", "dashboard", "test-server", "open-server")
 APP_PORT = 8811
@@ -103,8 +103,8 @@ There's also a profile with two made-up accounts. This adds it to Claude Code:
 Then ask Claude Code to send one message from work and one from home.
 Which account each of them really used: http://127.0.0.1:8812/record
 
-If something doesn't work:      python3 test-servers/try.py check
-To stop it and delete its data: python3 test-servers/try.py stop
+If something doesn't work:      uv run test-servers/try.py check
+To stop it and delete its data: uv run test-servers/try.py stop
 README.md says how to free the disk space that the images keep after that.""")
     return 0
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Run the app on your own computer. Its key and settings are in ~/.mcp-proxy, and its database is in a Docker volume.
 
 Usage: app.py start    Start everything. With a newer copy of the code, this is the update.
@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parent
-START = "python3 app.py start"
+START = "uv run app.py start"
 PARTS = ("postgres", "backend", "dashboard")
 # Tests set both, so that they never touch the real one.
 PROJECT = os.environ.get("MCP_PROXY_PROJECT") or "mcp-proxy"
