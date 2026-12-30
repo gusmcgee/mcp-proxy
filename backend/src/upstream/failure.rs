@@ -1,6 +1,6 @@
 //! Why a server can't be used, and what an app hears then.
 
-use super::LeadsHere;
+use super::clients::LeadsHere;
 use crate::store::Login;
 use rmcp::{
     ErrorData,
