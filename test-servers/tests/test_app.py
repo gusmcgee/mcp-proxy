@@ -171,7 +171,7 @@ class TheApp(unittest.TestCase):
     def test_it_says_when_a_new_version_does_not_come_up(self):
         self.set_password(self.works("start"))
 
-        output = self.fails("start", code=self.update("dashboard/Dockerfile", "RUN npx vite build", "RUN exit 1"))
+        output = self.fails("start", code=self.update("dashboard/Dockerfile", "RUN npm run build", "RUN exit 1"))
         self.assertIn("still running", output)
         self.password_works()
 

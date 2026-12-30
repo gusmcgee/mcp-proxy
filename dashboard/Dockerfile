@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 # Only where a company or cloud proxy signs the traffic is there a certificate to pass.
 RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca npm ci --no-fund --no-audit
 COPY . .
-RUN npx vite build
+RUN npm run build
 
 FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY Caddyfile /etc/caddy/
