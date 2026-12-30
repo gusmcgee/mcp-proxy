@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -19,9 +20,13 @@ class CloudSetup(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.env = {
-            **os.environ, "GIT_CONFIG_SYSTEM": str(self.folder / "gitconfig"), "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_AUTHOR_NAME": "A", "GIT_AUTHOR_EMAIL": "a@example.com",
-            "GIT_COMMITTER_NAME": "A", "GIT_COMMITTER_EMAIL": "a@example.com",
+            **os.environ,
+            "GIT_CONFIG_SYSTEM": str(self.folder / "gitconfig"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_AUTHOR_NAME": "A",
+            "GIT_AUTHOR_EMAIL": "a@example.com",
+            "GIT_COMMITTER_NAME": "A",
+            "GIT_COMMITTER_EMAIL": "a@example.com",
         }
         self.env.pop("GIT_CONFIG_NOSYSTEM", None)
         self.stand_ins = self.folder / "stand-ins"
@@ -68,6 +73,34 @@ class CloudSetup(unittest.TestCase):
     def test_amending_a_commit_credits_the_maintainer_only_once(self):
         self.commit("-m", "Add a thing")
         self.assertEqual(self.commit("--amend", "--no-edit"), ["Add a thing", "", MAINTAINER])
+
+    def commit_in_a_repo_with_the_formatting_script(self):
+        script = self.folder / "repo/.github/pipeline/formatting.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("")
+        return subprocess.run(
+            ["git", "commit", "--allow-empty", "-m", "Add a thing"],
+            cwd=self.folder / "repo",
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_a_commit_is_formatted_first_and_can_be_refused(self):
+        for uv_says in [0, 1]:
+            with self.subTest(uv_says):
+                self.stand_in("uv", f"exit {uv_says}")
+                self.assertEqual(self.commit_in_a_repo_with_the_formatting_script().returncode, uv_says)
+                self.assertIn("repo: uv run .github/pipeline/formatting.py --staged\n", self.calls())
+
+    def test_a_commit_goes_through_with_a_note_where_uv_is_missing(self):
+        for program in ["git", "sh", "sed"]:
+            (self.stand_ins / program).symlink_to(shutil.which(program) or program)
+        self.env["PATH"] = str(self.stand_ins)
+        done = self.commit_in_a_repo_with_the_formatting_script()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("uv isn't installed", done.stderr)
 
     def test_setting_up_twice_changes_nothing(self):
         self.set_up()

@@ -14,7 +14,14 @@ sed -i '/^Claude-Session: /d' "$1"
 git interpret-trailers --in-place --if-exists addIfDifferent \
   --trailer "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>" "$1"
 EOF
-chmod +x "$hooks/prepare-commit-msg"
+cat > "$hooks/pre-commit" << 'EOF'
+#!/bin/sh
+script=.github/pipeline/formatting.py
+[ -f "$script" ] || exit 0
+command -v uv > /dev/null || { echo "Not formatted, because uv isn't installed. GitHub will check." >&2; exit 0; }
+exec uv run "$script" --staged
+EOF
+chmod +x "$hooks/prepare-commit-msg" "$hooks/pre-commit"
 git config --system core.hooksPath "$hooks"
 
 mkdir -p ~/.cargo

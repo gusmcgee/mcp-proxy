@@ -8,7 +8,7 @@ Work happens on short-lived branches, one for each pull request, and merges into
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in seven jobs side by side. It runs the pull request's own code, so it holds no secrets and can only read. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in eight jobs side by side. It runs the pull request's own code, so it holds no secrets and can only read. |
 | **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. The pull request's own code never runs in a job that can write. |
 
 Review's jobs, in order:
@@ -72,7 +72,9 @@ All scripts run through [uv](https://docs.astral.sh/uv/), which gets the Python 
 
 ## Formatting and linting
 
-`uv run .github/pipeline/formatting.py` formats the Python with Ruff and the TypeScript with Prettier, and fixes what Ruff's linter can fix by itself. Their versions are pinned in that script, which downloads them when needed. With `--check` it changes nothing and fails if something would change.
+`uv run .github/pipeline/formatting.py` formats the Python with Ruff and the TypeScript with Prettier, and fixes what Ruff's linter can fix by itself. Their versions are pinned in that script, which downloads them when needed. CI runs it with `--check`, and [ty](https://docs.astral.sh/ty/) checks the Python types.
+
+In Claude's cloud threads, `.claude/cloud-setup.sh` installs a Git hook that does the same with the files of each commit. It only looks at what is staged. The commit is refused if a problem in the Python needs a person or if a file can't be read, and `git commit FILE` has to be repeated after a file was formatted. If a tool can't run, the commit goes through with a note, because CI checks anyway. On your own computer there's no hook: run the command above before you push. A thread's saved disk is rebuilt about every two days, so a changed hook arrives that late, but what it runs comes with the branch.
 
 ## The reviewer with a browser
 
