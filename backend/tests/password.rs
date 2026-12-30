@@ -95,7 +95,7 @@ async fn a_restart_makes_a_new_code() {
     assert_ne!(old, new);
     let (status, sentence) = refusal(proxy.set_password(&old, PASSWORD).await);
     assert_eq!(status, 403);
-    assert!(sentence.contains("start the app again"), "{sentence}");
+    assert!(sentence.contains("restart the backend"), "{sentence}");
     let me = proxy.set_password(&new, PASSWORD).await.unwrap();
 
     proxy.restart().await;
