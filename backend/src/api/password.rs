@@ -1,5 +1,3 @@
-//! The dashboard's password, and who is signed in with it.
-
 use super::{App, Body, Problem, Refusal, Shared};
 use crate::{clock, store::Store};
 use anyhow::anyhow;
@@ -22,32 +20,27 @@ use tokio::{sync::Mutex, task::spawn_blocking};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-/// How long a session lasts after its last use.
-const SESSION: Duration = Duration::days(30);
-/// So many wrong passwords are allowed in this time, whoever sends them.
-const GUESSES: u32 = 5;
-const GUESSING: Duration = Duration::minutes(1);
+const SESSION_LASTS_UNUSED: Duration = Duration::days(30);
+const WRONG_GUESSES_ALLOWED_IN_TOTAL: u32 = 5;
+const WRONG_GUESSES_COUNT_FOR: Duration = Duration::minutes(1);
 
 pub struct Password {
-    /// Held while a password is checked, so guesses sent at once are counted one by one.
     guesses: Mutex<Guesses>,
 }
 
 struct Guesses {
-    /// When the first wrong one came.
-    since: OffsetDateTime,
+    first_wrong_at: OffsetDateTime,
     wrong: u32,
 }
 
 impl Password {
-    /// As long as there's no password, this makes a new code for the first visit and logs it.
     pub async fn start(store: &Store) -> anyhow::Result<Self> {
         let code = new_code()?;
         if store.offer_code(&code).await? {
             tracing::info!("{}", announce(&code));
         }
         let guesses = Guesses {
-            since: clock::now(),
+            first_wrong_at: clock::now(),
             wrong: 0,
         };
         Ok(Self {
@@ -56,7 +49,6 @@ impl Password {
     }
 }
 
-/// Forgets the password, and signs everyone out. Returns a sentence with the code that sets a new one.
 pub async fn reset(store: &Store) -> anyhow::Result<String> {
     let code = new_code()?;
     store.reset_password(&code).await?;
@@ -68,13 +60,19 @@ fn announce(code: &str) -> String {
 }
 
 fn new_code() -> anyhow::Result<String> {
-    // 32 letters and digits, so each byte picks any of them equally often. None looks like another.
-    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    const NONE_LOOKS_LIKE_ANOTHER: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    const LETTERS: usize = NONE_LOOKS_LIKE_ANOTHER.len();
+    const {
+        assert!(
+            256 % LETTERS == 0,
+            "a random byte has to pick each letter equally often"
+        );
+    }
     let mut random = [0; 20];
     getrandom::fill(&mut random)?;
     Ok(random
         .iter()
-        .map(|byte| char::from(LETTERS[usize::from(byte % 32)]))
+        .map(|byte| char::from(NONE_LOOKS_LIKE_ANOTHER[usize::from(*byte) % LETTERS]))
         .collect())
 }
 
@@ -84,11 +82,8 @@ fn new_secret() -> anyhow::Result<String> {
     Ok(format!("{:x}", Bytes::from(random)))
 }
 
-// Not a cookie: browsers send those to every port of `localhost`, so to other programs too.
-/// What signing in gives the page.
 #[derive(Serialize, ToSchema)]
 pub struct Session {
-    /// The page keeps it and sends it with every request, as `Authorization: Bearer`.
     secret: String,
 }
 
@@ -101,7 +96,6 @@ pub struct State {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
-    /// There's no password yet.
     FirstVisit,
     SignedOut,
     SignedIn,
@@ -109,7 +103,6 @@ enum Stage {
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewPassword {
-    /// The one-time code.
     #[schema(value_type = String)]
     code: SecretString,
     #[schema(value_type = String)]
@@ -129,25 +122,27 @@ pub fn routes() -> OpenApiRouter<std::sync::Arc<App>> {
         .routes(routes!(sign_in, sign_out))
 }
 
-/// Lets a request through if it's from someone who is signed in.
-pub async fn signed_in(
+pub async fn require_session(
     axum::extract::State(app): Shared,
     request: Request,
     next: Next,
 ) -> Response {
-    match check(&app, request.headers()).await {
+    match check_session(&app, request.headers()).await {
         Ok(()) => next.run(request).await,
         Err(problem) => problem.into_response(),
     }
 }
 
-/// The one check for everything that needs the password.
-async fn check(app: &App, headers: &HeaderMap) -> Result<(), Problem> {
-    let Some(secret) = secret(headers) else {
+async fn check_session(app: &App, headers: &HeaderMap) -> Result<(), Problem> {
+    let Some(secret) = unchecked_secret(headers) else {
         return Err(signed_out());
     };
     let now = clock::now();
-    if app.store.use_session(secret, now - SESSION, now).await? {
+    if app
+        .store
+        .use_session(secret, now - SESSION_LASTS_UNUSED, now)
+        .await?
+    {
         Ok(())
     } else {
         Err(signed_out())
@@ -158,19 +153,17 @@ fn signed_out() -> Problem {
     Problem(StatusCode::UNAUTHORIZED, "Sign in first.".to_owned())
 }
 
-/// The secret that the request comes with, whether its session still lasts or not.
-fn secret(headers: &HeaderMap) -> Option<&str> {
+fn unchecked_secret(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?;
     value.to_str().ok()?.strip_prefix("Bearer ")
 }
 
-/// Which page to show.
 #[utoipa::path(get, path = "/api/state", responses((status = OK, body = State), (status = "default", body = Refusal)))]
 async fn state(
     axum::extract::State(app): Shared,
     headers: HeaderMap,
 ) -> Result<Json<State>, Problem> {
-    let state = match check(&app, &headers).await {
+    let state = match check_session(&app, &headers).await {
         Ok(()) => Stage::SignedIn,
         Err(Problem(StatusCode::UNAUTHORIZED, _)) => match app.store.password().await? {
             None => Stage::FirstVisit,
@@ -181,7 +174,6 @@ async fn state(
     Ok(Json(State { state }))
 }
 
-/// Set the first password.
 #[utoipa::path(post, path = "/api/password", request_body = NewPassword, responses((status = OK, body = Session), (status = "default", body = Refusal)))]
 async fn set_password(
     axum::extract::State(app): Shared,
@@ -198,7 +190,6 @@ async fn set_password(
             sentence.to_owned(),
         ));
     }
-    // Hashing takes a lot of work, so nobody gets it without the code.
     if !app.store.code_works(code.expose_secret()).await? {
         return Err(wrong_code());
     }
@@ -229,18 +220,16 @@ async fn sign_in(
     };
     let mut guesses = app.password.guesses.lock().await;
     let now = clock::now();
-    // The clock may also have been set back.
-    if !(Duration::ZERO..GUESSING).contains(&(now - guesses.since)) {
+    if !(Duration::ZERO..WRONG_GUESSES_COUNT_FOR).contains(&(now - guesses.first_wrong_at)) {
         guesses.wrong = 0;
     }
-    if guesses.wrong == GUESSES {
+    if guesses.wrong == WRONG_GUESSES_ALLOWED_IN_TOTAL {
         let sentence = "Too many wrong passwords. Wait a minute, then try again.";
         return Err(Problem(StatusCode::TOO_MANY_REQUESTS, sentence.to_owned()));
     }
     if guesses.wrong == 0 {
-        guesses.since = now;
+        guesses.first_wrong_at = now;
     }
-    // It counts as wrong until it turns out right, also if the browser hangs up before that.
     guesses.wrong += 1;
     if !is_right(password, hash.clone()).await? {
         return Err(refuse("That password is wrong."));
@@ -262,14 +251,13 @@ async fn sign_out(
     axum::extract::State(app): Shared,
     headers: HeaderMap,
 ) -> Result<StatusCode, Problem> {
-    check(&app, &headers).await?;
-    if let Some(secret) = secret(&headers) {
+    check_session(&app, &headers).await?;
+    if let Some(secret) = unchecked_secret(&headers) {
         app.store.end_session(secret).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Hashes a new password. Both this and checking one keep a processor busy, so other requests mustn't wait for them.
 async fn hash(password: SecretString) -> anyhow::Result<String> {
     let hash = spawn_blocking(move || {
         Argon2::default()
@@ -292,7 +280,8 @@ async fn is_right(password: SecretString, hash: String) -> anyhow::Result<bool> 
     }
 }
 
-/// Deletes what has expired.
 pub async fn tidy(app: &App) -> anyhow::Result<()> {
-    app.store.delete_old_sessions(clock::now() - SESSION).await
+    app.store
+        .delete_old_sessions(clock::now() - SESSION_LASTS_UNUSED)
+        .await
 }

@@ -1,26 +1,39 @@
 import type { ComponentProps, MouseEvent } from "react";
 
 const LOOKS = {
-  default: "border-primary bg-primary text-primary-foreground not-aria-disabled:hover:opacity-85",
-  outline: "border-border bg-card not-aria-disabled:hover:border-foreground",
+  default: "border-foreground bg-foreground text-card hover:opacity-85",
+  outline: "border-border bg-muted hover:border-control",
+  quiet: "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+  disabled: "cursor-default border-border text-muted-foreground",
 };
 
-/**
- * While it's disabled it can't be pressed but keeps the focus. The browser's own `disabled` would send the keyboard back
- * to the top of the page.
- */
-export function Button({ variant = "default", className = "", disabled = false, onClick, ...props }: ComponentProps<"button"> & { variant?: keyof typeof LOOKS }) {
+const SHAPE = "inline-flex shrink-0 cursor-pointer items-center justify-center border font-medium whitespace-nowrap";
+const NORMAL_SIZE = "h-7 rounded-control px-2.5 pointer-coarse:h-10";
+export const LOOKS_LIKE_A_BUTTON = `${SHAPE} ${NORMAL_SIZE} ${LOOKS.outline}`;
+
+// The browser's own `disabled` would take the focus away and send the keyboard back to the top of the page.
+export function Button({
+  variant = "default",
+  small = false,
+  className = "",
+  disabled = false,
+  onClick,
+  ...props
+}: ComponentProps<"button"> & {
+  variant?: "default" | "outline" | "quiet";
+  small?: boolean;
+}) {
   function press(event: MouseEvent<HTMLButtonElement>) {
-    // Enter in a field presses its form's button too, so this also keeps the form from being sent.
     if (disabled) event.preventDefault();
     else onClick?.(event);
   }
+  const size = small ? "h-5.5 rounded-[5px] px-2 text-hint pointer-coarse:h-9" : NORMAL_SIZE;
   return (
     <button
       type="button"
       aria-disabled={disabled}
       onClick={press}
-      className={`inline-flex h-8 shrink-0 cursor-pointer items-center justify-center border px-3 font-medium whitespace-nowrap aria-disabled:cursor-default aria-disabled:border-dashed aria-disabled:border-muted-foreground aria-disabled:bg-transparent aria-disabled:text-muted-foreground ${LOOKS[variant]} ${className}`}
+      className={`${SHAPE} ${size} ${LOOKS[disabled ? "disabled" : variant]} ${className}`}
       {...props}
     />
   );

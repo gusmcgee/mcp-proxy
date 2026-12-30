@@ -1,5 +1,3 @@
-//! What the dashboard can ask for, and who may ask.
-
 mod common;
 
 use axum::{body::to_bytes, response::IntoResponse};
@@ -8,7 +6,6 @@ use common::*;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
 
-/// Every request there is, with a body that it takes.
 fn requests() -> [(&'static str, &'static str, Value); 10] {
     let password = "made-up-key-password";
     [
@@ -109,12 +106,11 @@ async fn apps_cant_reach_the_dashboards_part() {
         let reply = proxy.api(method, &path, &Value::Null).await;
         assert_eq!(reply.status, 404);
     }
-    // Both are there on their own port.
-    let reply = proxy.api("GET", "/api/state", &Value::Null).await;
-    assert!(reply.message.is_object(), "{reply:?}");
-    assert_ne!(reply.status, 404);
-    let reply = proxy.send(None, "tools/list", json!({})).await;
-    assert_eq!(reply.status, 401);
+    let on_its_own_port = proxy.api("GET", "/api/state", &Value::Null).await;
+    assert!(on_its_own_port.message.is_object(), "{on_its_own_port:?}");
+    assert_ne!(on_its_own_port.status, 404);
+    let on_its_own_port = proxy.send(None, "tools/list", json!({})).await;
+    assert_eq!(on_its_own_port.status, 401);
 }
 
 #[tokio::test]
@@ -129,11 +125,13 @@ async fn only_the_first_three_work_without_signing_in() {
 #[tokio::test]
 async fn a_wrong_body_is_explained_without_repeating_it() {
     let proxy = start().await;
-    let wrong = json!({ "password": { "made-up-key-password": 1 } });
-    let reply = proxy.api("POST", "/api/session", &wrong).await;
-    assert_eq!(reply.status, 422);
-    assert!(reply.message["error"].is_string(), "{reply:?}");
-    assert!(!reply.text.contains(MARKERS[0]), "{reply:?}");
+    let password = "made-up-key-password";
+    for wrong in [json!(password), json!({ "password": { password: 1 } })] {
+        let reply = proxy.api("POST", "/api/session", &wrong).await;
+        assert_eq!(reply.status, 422);
+        assert!(reply.message["error"].is_string(), "{reply:?}");
+        assert!(!reply.text.contains(MARKERS[0]), "{reply:?}");
+    }
 }
 
 #[tokio::test]

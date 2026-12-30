@@ -124,9 +124,13 @@ class Contained(unittest.TestCase):
         service = {
             "build": {"context": "/change/backend", "dockerfile": "Dockerfile", "args": {"VERSION": "1"}}, "security_opt": ["no-new-privileges"],
             "volumes": [{"type": "volume", "source": "data", "target": "/data"}], "restart": "unless-stopped", "cap_drop": ["ALL"],
+            "tmpfs": ["/scratch"],
         }
         kept = self.contain(service)["services"]["dashboard"]
         self.assertEqual({name: kept[name] for name in service}, service)
+
+    def test_an_image_that_is_already_built_is_not_built_again_at_the_start(self):
+        self.assertNotIn("pull_policy", self.contain({"pull_policy": "build"})["services"]["dashboard"])
 
     def test_whatever_reaches_this_machine_is_refused(self):
         for service in [

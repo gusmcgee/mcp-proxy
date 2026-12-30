@@ -1,12 +1,9 @@
-//! Docker: the images that tests need, and containers that go away with them.
-
 use super::*;
-use std::{collections::BTreeSet, sync::Mutex};
+use std::{collections::BTreeSet, ops::Range, sync::Mutex};
 
 const DOCKER_HINT: &str =
     "If Docker isn't running, start it. In a cloud thread: dockerd > /tmp/dockerd.log 2>&1 &";
 
-/// Runs a command to its end and returns what it printed.
 pub(super) fn run(command: &mut Command) -> String {
     let done = command
         .stdin(Stdio::null())
@@ -26,7 +23,6 @@ pub(super) fn docker(arguments: &[&str]) -> String {
         .to_owned()
 }
 
-/// A container that goes away with the test.
 pub(super) struct Container(pub(super) String);
 
 impl Container {
@@ -34,7 +30,6 @@ impl Container {
         Self(docker(&[&["run", "--detach"], arguments].concat()))
     }
 
-    /// The address on this machine that leads to `port` in the container.
     pub(super) fn address(&self, port: u16) -> String {
         docker(&["port", &self.0, &port.to_string()])
     }
@@ -48,13 +43,11 @@ impl Drop for Container {
     }
 }
 
-/// The image with the test server, Claude Code and Codex. Docker builds each image once and then only compares the files.
 pub(super) static TEST_SERVERS: LazyLock<String> = LazyLock::new(|| build("test-servers", &[]));
 pub(super) static BROWSER: LazyLock<String> =
     LazyLock::new(|| build("test-servers", &["--target=browser"]));
 pub(super) static DASHBOARD: LazyLock<String> = LazyLock::new(|| build("dashboard", &[]));
 
-/// Builds the image of one of the repository's folders.
 fn build(folder: &str, arguments: &[&str]) -> String {
     let mut build = Command::new("docker");
     build.args([
@@ -74,13 +67,14 @@ fn build(folder: &str, arguments: &[&str]) -> String {
     run(build.args(arguments).arg(folder)).trim().to_owned()
 }
 
-/// A port that nobody uses. The system gives these to nobody by itself, and no other test gets the same one, so it's
-/// still free after a restart.
-pub(super) fn free_port() -> u16 {
-    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+pub(super) fn port_that_stays_free() -> u16 {
+    const NEVER_GIVEN_OUT_BY_THE_SYSTEM: Range<u16> = 10_000..30_000;
+    static TAKEN_BY_A_TEST: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
     loop {
-        let port = fastrand::u16(10_000..30_000);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() && GIVEN.lock().unwrap().insert(port) {
+        let port = fastrand::u16(NEVER_GIVEN_OUT_BY_THE_SYSTEM);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok()
+            && TAKEN_BY_A_TEST.lock().unwrap().insert(port)
+        {
             return port;
         }
     }
