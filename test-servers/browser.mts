@@ -1,5 +1,3 @@
-// One person's browser. Takes one instruction a line, as JSON, and answers each with {"done": …} or {"failed": …}.
-// It finds things as a person would, by what they're called on the page.
 import { createInterface } from "node:readline";
 import { chromium, type Locator, type Page } from "playwright-core";
 
@@ -26,7 +24,6 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
   },
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
   gone: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor({ state: "detached" }),
-  /** The page's error, once it shows one. */
   error: async () => {
     const alert = page.getByRole("alert").filter({ hasText: /./ }).first();
     await alert.waitFor();
@@ -36,7 +33,6 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
     const place = within(page, instruction);
     return "goto" in place ? place.locator("body").innerText() : place.innerText();
   },
-  /** Where the browser is, once it has left `value`. */
   left: async ({ value }) => {
     await page.waitForURL((url) => !url.href.startsWith(value!));
     return page.url();

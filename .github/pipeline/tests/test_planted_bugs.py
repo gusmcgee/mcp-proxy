@@ -110,6 +110,12 @@ class PlantedBugs(unittest.TestCase):
                 self.assertEqual(code, 1, output)
                 self.assertIn(problem, output)
 
+    def test_a_bug_is_planted_whatever_its_file_is_called(self):
+        self.write("backend/planted-bugs/unnoticed.diff", NO_BUG)
+        code, output = self.run_with(tripled=BUG)
+        self.assertEqual(code, 1, output)
+        self.assertIn("unnoticed: nothing noticed this bug", output)
+
     def test_no_patches_at_all_is_red(self):
         code, output = self.run_with()
         self.assertEqual(code, 1, output)

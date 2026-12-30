@@ -1,6 +1,3 @@
-// Runs the real Claude Code without a real model: a stand-in answers with one round of tool calls, then with "Done.".
-// Usage: claude.ts '[{"name": "work__send", "input": {…}}, …]' [URL KEY]. Prints what Claude Code reports, one JSON object a line.
-// Without a URL and a key, it uses the server called "proxy" that Claude Code already knows and is signed in to.
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,7 +21,7 @@ function answer(response: ServerResponse, model: string, blocks: any[], stop_rea
   response.end();
 }
 
-const model = createServer(async (request, response) => {
+const standInForTheModel = createServer(async (request, response) => {
   if (!request.url!.startsWith("/v1/messages?") && request.url !== "/v1/messages") return response.writeHead(404).end();
   const { messages, tools, model } = JSON.parse(Buffer.concat(await request.toArray()).toString());
   const asked = messages.some((message: { role: string }) => message.role === "assistant");
@@ -32,16 +29,17 @@ const model = createServer(async (request, response) => {
   else answer(response, model, [{ type: "text", text: "Done." }], "end_turn");
 }).listen(0, "127.0.0.1", () => {
   const servers = { mcpServers: { proxy: { type: "http", url, headers: { Authorization: `Bearer ${key}` } } } };
+  const onlyThisServer = ["--strict-mcp-config", "--mcp-config", JSON.stringify(servers)];
   const settings = { hooks: { Elicitation: [{ hooks: [{ type: "command", command: "node /test-servers/answer.ts", timeout: 600 }] }] } };
   const claude = spawn("node_modules/.bin/claude", [
-    "-p", "Go", ...(url ? ["--strict-mcp-config", "--mcp-config", JSON.stringify(servers)] : []),
+    "-p", "Go", ...(url ? onlyThisServer : []),
     "--settings", JSON.stringify(settings), "--allowedTools", "mcp__proxy",
     "--output-format", "stream-json", "--verbose",
   ], {
     stdio: ["ignore", "inherit", "inherit"],
     env: {
       ...process.env,
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}`,
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${(standInForTheModel.address() as AddressInfo).port}`,
       ANTHROPIC_API_KEY: "made-up",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     },
