@@ -1,8 +1,3 @@
-"""Find tests that a change removed, switched off or loosened.
-
-It compares the code before and after as tokens, so comments, layout and brackets inside strings don't matter.
-It can't see everything: a test can also be weakened through a helper. Running the old tests on the new code covers that.
-"""
 import re
 from collections import Counter
 
@@ -40,8 +35,7 @@ def tokenize(text, kind):
     return [match[0] for match in LANGUAGES[kind].finditer(text) if match["skip"] is None]
 
 
-def block(tokens, start):
-    """Return the position after the bracket that closes the one at `start`."""
+def after_closing_bracket(tokens, start):
     depth = 0
     for at in range(start, len(tokens)):
         depth += (tokens[at] in OPEN) - (tokens[at] in CLOSE)
@@ -51,7 +45,6 @@ def block(tokens, start):
 
 
 def assertions(tokens, kind):
-    """Every assertion, written without layout, counted."""
     found = Counter()
     for at, token in enumerate(tokens):
         if not ASSERTS[kind].fullmatch(token):
@@ -61,14 +54,13 @@ def assertions(tokens, kind):
         if kind == "rust":
             if following != ["!"]:
                 continue
-            end = block(tokens, end + 1)
+            end = after_closing_bracket(tokens, end + 1)
         elif token == "assert" and kind == "python":
             while end < len(tokens) and tokens[end] != "\n":
-                end = block(tokens, end) if tokens[end] in OPEN else end + 1
+                end = after_closing_bracket(tokens, end) if tokens[end] in OPEN else end + 1
         elif following and following[0] in "(.":
-            # expect(x).not.toBe(3), assert.equal(a, b)
             while end < len(tokens) and tokens[end] in ("(", "."):
-                end = block(tokens, end) if tokens[end] == "(" else end + 2
+                end = after_closing_bracket(tokens, end) if tokens[end] == "(" else end + 2
         else:
             continue
         found[joined(tokens[at:end])] += 1
@@ -84,16 +76,15 @@ def joined(tokens):
 
 
 def rust_tests(tokens):
-    """Return {name: (attributes, body)} for every test, and the tokens that belong to tests."""
     tests, inside, attributes, at = {}, [], [], 0
     while at < len(tokens):
         if tokens[at] == "#" and tokens[at + 1:at + 2] == ["["]:
-            end = block(tokens, at + 1)
+            end = after_closing_bracket(tokens, at + 1)
             attributes.append(joined(tokens[at + 2:end - 1]))
             at = end
         elif attributes and tokens[at] in ("fn", "mod") and "{" in tokens[at:]:
             start = tokens.index("{", at)
-            end = block(tokens, start)
+            end = after_closing_bracket(tokens, start)
             if tokens[at] == "fn" and any(re.fullmatch(r"(?:\w+::)*test(?:\(.*\))?", each) for each in attributes):
                 tests[tokens[at + 1]] = (sorted(attributes), tokens[start:end])
                 inside += tokens[at:end]
@@ -119,7 +110,6 @@ def waits(body):
 
 
 def compare(files):
-    """`files` holds (path, whether all of it is test code, text before, text after). Return the reasons to ask."""
     reasons, lost, fewer = [], Counter(), 0
     for path, in_tests, before, after in files:
         kind = language(path)
@@ -145,7 +135,6 @@ def compare(files):
             if not in_tests:
                 old, new = old_inside, new_inside
         else:
-            # Words stay apart here, because "def test_x" and "deftest_x" differ.
             old_text, new_text = " ".join(old), " ".join(new)
             old_text, new_text = (re.sub(r" ?([.(]) ?", r"\1", text) for text in (old_text, new_text))
             fewer += len(A_TEST[kind].findall(old_text)) - len(A_TEST[kind].findall(new_text))

@@ -30,9 +30,9 @@ class Main(unittest.TestCase):
         pulls = [{"number": 1, "body": f"{LINE}\n{REST}"}, {"number": 2, "body": REST}, {"number": 3, "body": None}]
         with mock.patch.dict("os.environ", REPOSITORY="me/app"), \
                 mock.patch.object(description.github, "pages", return_value=pulls), \
-                mock.patch.object(description.github, "call") as call:
+                mock.patch.object(description.github, "call", autospec=True) as call:
             description.main()
-        call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, repeat=True)
+        call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, safe_to_repeat=True)
 
 
 if __name__ == "__main__":

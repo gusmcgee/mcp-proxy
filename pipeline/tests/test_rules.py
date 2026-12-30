@@ -14,7 +14,6 @@ import start
 from rules import Change, File
 
 REAL = json.loads((ROOT / "config.json").read_text())
-# The real lists, with an app that doesn't exist. So these tests stay as they are when the real one changes.
 CONFIG = {
     **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": ["compose.yaml"],
     "design": ["app/DESIGN.md"], "examples": ["app/tests/examples.rs"], "not_built_yet": "app/not-built-yet.txt",
@@ -28,14 +27,13 @@ CHECKS = [{"name": "tests", "run": ["x", "app"]}]
 
 
 def change(*files, **more):
-    """A small change to the app that belongs to an open issue, unless told otherwise."""
     options = {
         "files": list(files) or [File(APP, added=["fn small() {}"])],
         "body": "Part of #7",
         "issues": {7: "open, no examples"},
         "old_list": ["examples::empty_box"],
         "new_list": ["examples::empty_box"],
-        "tests": {"empty_box"},
+        "test_names": {"empty_box"},
         "old_checks": CHECKS,
         "new_checks": CHECKS,
         **more,
@@ -53,14 +51,26 @@ class Case(unittest.TestCase):
     def assert_blocked(self, verdict, text):
         self.assertIn(text, " / ".join(verdict["blocked"]))
 
-    def assert_checked(self, verdict, text):
-        """The second reviewer looks at it, and the maintainer isn't asked."""
+    def assert_only_the_reviewer_is_told(self, verdict, text):
         self.assertEqual((verdict["blocked"], verdict["ask"]), ([], []))
         self.assertIn(text, " / ".join(verdict["tests"]))
 
     def assert_asks(self, verdict, text):
         self.assertEqual(verdict["blocked"], [])
         self.assertIn(text, " / ".join(verdict["ask"]))
+
+
+class Patterns(unittest.TestCase):
+    def test_they_read_as_in_gitignore(self):
+        for pattern, fitting, others in [
+            ("/a/b", ["a/b", "a/b/c"], ["x/a/b", "a/bc"]),
+            ("/a/", ["a/b"], ["x/a/b", "ab/c"]),
+            ("tests/", ["tests/a.rs", "x/tests/y/a.rs"], ["tests", "x/tests", "mytests/a.rs"]),
+            ("*.sql", ["a.sql", "x/a.sql"], ["a.sql/b", "a.sqlx"]),
+        ]:
+            for path in fitting + others:
+                with self.subTest(pattern=pattern, path=path):
+                    self.assertEqual(rules.matches(path, [pattern]), path in fitting)
 
 
 class Size(Case):
@@ -79,7 +89,7 @@ class Size(Case):
         self.assert_blocked(verdict, "901 changed lines")
         self.assert_blocked(verdict, "names no issue")
 
-    def test_a_steps_examples_need_no_issue_because_gus_reads_them_all(self):
+    def test_a_steps_examples_need_no_issue_because_the_maintainer_reads_them_all(self):
         examples = [File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"), File(LIST, added=["examples::new"])]
         self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="A milestone's examples"), "approved examples")
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
@@ -90,9 +100,9 @@ class Size(Case):
         plan = File("docs/superpowers/plans/first.md", status="A", added=["x"])
         for files in ([plan], [File("app/DESIGN.md", added=["x"])]):
             self.assert_blocked(self.judge(*files, body=body, issues=issues), "examples::empty_box isn't built yet")
-            self.assert_blocked(self.judge(*files, body="", messages=body, issues=issues), "examples::empty_box isn't built yet")
+            self.assert_blocked(self.judge(*files, body="", commit_messages=body, issues=issues), "examples::empty_box isn't built yet")
 
-    def test_documents_that_come_with_what_gus_reads_need_no_issue_but_code_does(self):
+    def test_documents_that_come_with_what_the_maintainer_reads_need_no_issue_but_code_does(self):
         files = [File("app/DESIGN.md", added=["x"] * 900), File("README.md", added=["x"])]
         self.assert_asks(self.judge(*files, body="The design"), "app/DESIGN.md")
         self.assert_blocked(self.judge(*files, File(APP, added=["x"]), body="The design"), "names no issue")
@@ -123,14 +133,14 @@ class Issue(Case):
         for text in ["Closes me/app#7", "fixes https://github.com/me/app/issues/7"]:
             verdict = self.judge(body=text, issues={7: "`examples::empty_box`"})
             self.assert_blocked(verdict, "isn't built yet")
-        verdict = self.judge(messages="Closes #7", issues={7: "`examples::empty_box`"})
+        verdict = self.judge(commit_messages="Closes #7", issues={7: "`examples::empty_box`"})
         self.assert_blocked(verdict, "isn't built yet")
 
     def test_needed_when_nothing_is_asked(self):
         verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[*CHECKS, {"name": "b", "run": ["y"]}], body="")
         self.assert_blocked(verdict, "names no issue")
 
-    def test_not_needed_when_gus_decides_anyway(self):
+    def test_not_needed_when_the_maintainer_decides_anyway(self):
         verdict = self.judge(File("CLAUDE.md", added=["x"]), body="")
         self.assertEqual(verdict["blocked"], [])
 
@@ -250,13 +260,13 @@ class Tests(Case):
     TEST = "#[test]\nfn x() {\n    assert_eq!(n(), 3);\n}\n"
 
     def test_deleting_a_test_file_asks(self):
-        self.assert_checked(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
+        self.assert_only_the_reviewer_is_told(self.judge(File(TESTS, status="D", before=self.TEST)), "deletes the test file")
 
     def test_renaming_it_so_it_never_runs_asks(self):
         verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R", before=self.TEST, after=self.TEST))
-        self.assert_checked(verdict, "deletes the test file")
+        self.assert_only_the_reviewer_is_told(verdict, "deletes the test file")
 
-    def test_the_pipelines_own_tests_still_go_to_gus(self):
+    def test_the_pipelines_own_tests_still_go_to_the_maintainer(self):
         verdict = self.judge(File("pipeline/tests/test_a.py", before="def test_a(self):\n    self.assertEqual(n(), 3)\n", after="def test_a(self):\n    n()\n"))
         self.assert_asks(verdict, "pipeline/tests/test_a.py")
         self.assertTrue(verdict["tests"])
@@ -266,29 +276,30 @@ class Tests(Case):
 
     def test_loosening_a_test_asks(self):
         verdict = self.judge(File(TESTS, before=self.TEST, after=self.TEST.replace("3", "4")))
-        self.assert_checked(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
+        self.assert_only_the_reviewer_is_told(verdict, "changes what a test checks: `assert_eq!(n(),3)`")
 
     def test_tests_inside_app_files_count(self):
         module = f"#[cfg(test)]\nmod tests {{\n{self.TEST}}}\n"
-        self.assert_checked(self.judge(File(APP, before=module, after="")), "removes a test")
+        self.assert_only_the_reviewer_is_told(self.judge(File(APP, before=module, after="")), "removes a test")
 
     def test_changing_a_file_that_tests_compare_against_asks(self):
         for f in [File("web/tests/a.snap", removed=["x"], added=["y"]), File("web/tests/a.json", status="D")]:
-            self.assert_checked(self.judge(f), "which tests compare against")
+            self.assert_only_the_reviewer_is_told(self.judge(f), "which tests compare against")
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
         verdict = self.judge(File("app/web/a.test.ts", before="expect(n).toBe(3)", after="expect(n).toBe(4)"))
-        self.assert_checked(verdict, "changes what a test checks")
+        self.assert_only_the_reviewer_is_told(verdict, "changes what a test checks")
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
         self.assert_asks(self.judge(File(APP, added=["#![allow(warnings)]"])), "switches off code warnings")
 
-    def test_text_from_the_change_stays_on_one_line(self):
+    def test_text_from_the_change_can_neither_notify_anyone_nor_start_a_line(self):
         test = '#[test]\nfn x() { assert_eq!(a, "@someone\n::error::`x`"); }'
         reason = self.judge(File(TESTS, before=test, after="#[test]\nfn x() { assert!(b); }"))["tests"][0]
         self.assertNotIn("\n", reason)
         self.assertEqual(reason.count("`"), 2)
+        self.assertRegex(reason, "`.*@someone.*`")
 
 
 class StoredData(Case):
@@ -319,13 +330,12 @@ class StoredData(Case):
 
 class Listed(unittest.TestCase):
     def test_every_path_in_the_config_is_there(self):
-        # A list that names a file which has moved protects or tests nothing, and nobody would see it.
         config = REAL
         paths = [config["script_tests"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
         paths += config["app"] or []
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] if path.startswith("/")]
-        self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [])
+        self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [], "the config protects or tests nothing there")
 
     def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
         for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md"]:
@@ -358,9 +368,7 @@ class Reviewers(Case):
             self.assertEqual(self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]), ["code"])
 
 
-class Load(unittest.TestCase):
-    """Reading a change out of a real git repository."""
-
+class LoadFromGit(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -417,11 +425,19 @@ class Load(unittest.TestCase):
         files = {file.path: file for file in self.load().files}
         self.assertEqual(files[APP].added, ["++ b/x", "-- y"])
 
+    def test_a_change_cannot_hide_its_lines(self):
+        for path, attribute in {"a.rs": "binary", "b.rs": "-diff"}.items():
+            with self.subTest(attribute):
+                self.write(".gitattributes", f"{path} {attribute}\n")
+                self.write(path, "leak();\n")
+                files = {file.path: file for file in self.load().files}
+                self.assertEqual(files[path].added, ["leak();"])
+
     def test_reads_whole_files_and_commit_messages(self):
         self.write(APP, "one\n")
         loaded = self.load()
         self.assertEqual((loaded.files[0].before, loaded.files[0].after), ("one\ntwo\nthree\nfour\nfive\n", "one\n"))
-        self.assertTrue(loaded.messages.startswith("x\n"))
+        self.assertTrue(loaded.commit_messages.startswith("x\n"))
 
     def test_names_are_never_patterns_and_may_be_any_bytes(self):
         self.write("src/*.rs", "x\n")
@@ -440,7 +456,7 @@ class Load(unittest.TestCase):
 
     def test_a_test_written_by_the_change_is_known(self):
         self.write(TESTS, "#[test]\nfn brand_new() {}\n")
-        self.assertIn("brand_new", self.load().tests)
+        self.assertIn("brand_new", self.load().test_names)
 
     def test_checks_that_are_not_json_are_none(self):
         self.write(CONFIG["checks"], "oops")

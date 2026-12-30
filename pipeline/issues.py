@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script
-"""List the issues that can be started now. The project's coordinator picks one, because it knows what else is going on."""
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -7,7 +6,8 @@ import github
 import rules
 from decide import BOT
 
-ABANDONED_AFTER = timedelta(hours=6)  # A thread can also be silent because it waits for the plan's five-hour limit.
+LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
+ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
 
 
 def has_label(issue, name):
@@ -15,12 +15,10 @@ def has_label(issue, name):
 
 
 def is_ours(issue):
-    """A stranger's issue must not decide what agents work on, because its text could give orders."""
     return issue["user"]["login"] == BOT or issue["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")
 
 
-def waits(issue):
-    """It waits for the coordinator to sort it, or for its milestone's plan."""
+def is_in_triage(issue):
     return has_label(issue, "triage")
 
 
@@ -29,7 +27,7 @@ def in_milestone(milestone, issues):
 
 
 def startable(issues):
-    return [issue for issue in issues if issue["state"] == "open" and issue["milestone"] and not waits(issue)]
+    return [issue for issue in issues if issue["state"] == "open" and issue["milestone"] and not is_in_triage(issue)]
 
 
 def first(milestones):
@@ -37,7 +35,6 @@ def first(milestones):
 
 
 def ready_issues(issues, is_blocked, taken):
-    """The issues of the current milestone that are sorted, not blocked and not being worked on."""
     found = startable(issues)
     milestone = first(issue["milestone"] for issue in found)
     return [
@@ -47,26 +44,23 @@ def ready_issues(issues, is_blocked, taken):
 
 
 def is_planned(milestone, issues):
-    """An issue filed before its milestone was planned keeps `triage` until then, even if it gets closed."""
-    return not all(map(waits, in_milestone(milestone, issues)))
+    return not all(map(is_in_triage, in_milestone(milestone, issues)))
 
 
-def finished(milestones, issues):
-    """The open milestones whose issues are all closed. The review of the whole app closes them, so these still wait for it."""
-    return [milestone for milestone in milestones if is_planned(milestone, issues) and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))]
+def finished(open_milestones, issues):
+    return [milestone for milestone in open_milestones if is_planned(milestone, issues) and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))]
 
 
-def between_milestones(issues, milestones):
-    """What has to happen before the next milestone starts, or None. `issues` are all there are, `milestones` only the open ones."""
-    milestone = first([*milestones, *(issue["milestone"] for issue in startable(issues))])
-    if milestone in finished(milestones, issues):
+def between_milestones(all_issues, open_milestones):
+    milestone = first([*open_milestones, *(issue["milestone"] for issue in startable(all_issues))])
+    if milestone in finished(open_milestones, all_issues):
         return f'"{milestone["title"]}" is done. Start the workflow "Review the whole app".'
-    early = [issue["number"] for each in milestones if not is_planned(each, issues) for issue in in_milestone(each, issues)]
-    unsorted = sorted(issue["number"] for issue in issues if issue["state"] == "open" and waits(issue) and is_ours(issue) and issue["number"] not in early)
-    under_way = milestone and {issue["state"] for issue in in_milestone(milestone, issues) if not waits(issue)} == {"open", "closed"}
+    early = [issue["number"] for each in open_milestones if not is_planned(each, all_issues) for issue in in_milestone(each, all_issues)]
+    unsorted = sorted(issue["number"] for issue in all_issues if issue["state"] == "open" and is_in_triage(issue) and is_ours(issue) and issue["number"] not in early)
+    under_way = milestone and {issue["state"] for issue in in_milestone(milestone, all_issues) if not is_in_triage(issue)} == {"open", "closed"}
     if unsorted and not under_way:
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
-    if milestone and not is_planned(milestone, issues):
+    if milestone and not is_planned(milestone, all_issues):
         return f'plan "{milestone["title"]}". Its issues aren\'t filed yet.'
     return None
 
@@ -76,7 +70,6 @@ def quiet(updated, now):
 
 
 def stuck(pull, statuses):
-    """What its agent should have done about a pull request nobody touched for hours, or None if it isn't the agent's turn."""
     decision = next((status["description"] for status in statuses if status["context"] == f"ready for {pull['base']['ref']}"), None)
     return {
         "Passed": "it passed but never merged, so it may have a conflict",
@@ -85,15 +78,12 @@ def stuck(pull, statuses):
 
 
 def read_issues(repository):
-    """All issues, closed ones too. GitHub lists pull requests among them."""
     return [issue for issue in github.pages(f"repos/{repository}/issues?state=all") if "pull_request" not in issue]
 
 
 def overview(repository):
-    """The open pull requests, all issues, what comes first and what is ready."""
     pulls = [
         pull for pull in github.pages(f"repos/{repository}/pulls?state=open")
-        # A stranger's copy must not decide what agents work on.
         if (pull["head"]["repo"] or {}).get("full_name") == repository
     ]
     found = read_issues(repository)
@@ -107,12 +97,7 @@ def overview(repository):
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
-def failed_after_merging(repository, issues):
-    """Links to the failed test runs on the default branch that no issue links to yet.
-
-    Also those before a newer pass. Random tests try new numbers on every merge, and only there, so the next one can miss
-    what this one found.
-    """
+def unreported_failures_after_merging(repository, issues):
     default = github.get(f"repos/{repository}")["default_branch"]
     runs = github.get(f"repos/{repository}/actions/workflows/ci.yml/runs?branch={default}&event=push&status=completed")["workflow_runs"]
     known = "\n".join(issue["body"] or "" for issue in issues if is_ours(issue))
@@ -123,7 +108,7 @@ def main():
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     now = datetime.now(timezone.utc)
     pulls, found, due, ready = overview(repository)
-    for run in failed_after_merging(repository, found):
+    for run in unreported_failures_after_merging(repository, found):
         print(f"First: the tests failed after a merge. File an issue that links this run: {run}")
     for pull in pulls:
         if not quiet(pull["updated_at"], now):

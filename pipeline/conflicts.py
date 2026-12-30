@@ -1,8 +1,4 @@
 #!/usr/bin/env -S uv run --script
-"""Tell every open pull request that has a conflict now. GitHub starts no tests then, so nobody else would.
-
-Reads REPOSITORY.
-"""
 import os
 import time
 
@@ -11,7 +7,7 @@ from decide import BOT
 
 
 def read_pull(repository, number):
-    """The pull request, once GitHub knows whether it has a conflict. It works that out only when someone asks."""
+    # GitHub works out whether there is a conflict only when someone asks, so the first answer is often `None`.
     for _ in range(6):
         pull = github.get(f"repos/{repository}/pulls/{number}")
         if pull["state"] != "open" or pull["mergeable"] is not None:
@@ -21,7 +17,6 @@ def read_pull(repository, number):
 
 
 def message(pull, comments):
-    """What to say, once for each version, or None."""
     base, mark = pull["base"]["ref"], f"<!-- conflict {pull['head']['sha']} -->"
     if pull["mergeable"] is not False or any(comment["user"]["login"] == BOT and mark in comment["body"] for comment in comments):
         return None

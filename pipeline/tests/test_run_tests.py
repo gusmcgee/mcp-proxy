@@ -12,8 +12,7 @@ import run_tests
 FAILURE = "error: 1 target failed:\n    `--test x`\n"
 
 
-def program(path, *lines, announced=None):
-    """What cargo prints for one test program."""
+def cargo_prints(path, *lines, announced=None):
     count = len(lines) if announced is None else announced
     body = "\n".join(f"test {line}" for line in lines)
     return (
@@ -25,29 +24,29 @@ def program(path, *lines, announced=None):
 
 class Parse(unittest.TestCase):
     def test_names_each_test_by_its_file(self):
-        output = program("tests/examples.rs", "one_word ... ok", "empty_box ... FAILED") + FAILURE
+        output = cargo_prints("tests/examples.rs", "one_word ... ok", "empty_box ... FAILED") + FAILURE
         self.assertEqual(
             run_tests.parse(output, 101),
             {"examples::one_word": "ok", "examples::empty_box": "FAILED"},
         )
 
     def test_same_test_name_in_two_files_stays_apart(self):
-        output = program("tests/a.rs", "works ... ok") + program("tests/b.rs", "works ... FAILED") + FAILURE
+        output = cargo_prints("tests/a.rs", "works ... ok") + cargo_prints("tests/b.rs", "works ... FAILED") + FAILURE
         self.assertEqual(run_tests.parse(output, 101), {"a::works": "ok", "b::works": "FAILED"})
 
     def test_reads_unit_tests_and_ignored_tests(self):
-        output = program("unittests src/lib.rs", "inner::adds ... ok", "slow ... ignored, takes long")
+        output = cargo_prints("unittests src/lib.rs", "inner::adds ... ok", "slow ... ignored, takes long")
         self.assertEqual(
             run_tests.parse(output, 0),
             {"src/lib.rs::inner::adds": "ok", "src/lib.rs::slow": "ignored"},
         )
 
     def test_a_should_panic_test_keeps_its_plain_name(self):
-        output = program("tests/a.rs", "boom - should panic ... ok")
+        output = cargo_prints("tests/a.rs", "boom - should panic ... ok")
         self.assertEqual(run_tests.parse(output, 0), {"a::boom": "ok"})
 
     def test_a_program_that_died_halfway_is_unreadable(self):
-        output = program("tests/a.rs", "first ... ok", announced=3)
+        output = cargo_prints("tests/a.rs", "first ... ok", announced=3)
         with self.assertRaises(run_tests.Unreadable):
             run_tests.parse(output, 0)
 
@@ -57,7 +56,7 @@ class Parse(unittest.TestCase):
             run_tests.parse(output, 0)
 
     def test_a_program_that_died_before_counting_its_tests_is_unreadable(self):
-        output = "     Running tests/a.rs (target/x)\n" + program("tests/b.rs", "fine ... ok")
+        output = "     Running tests/a.rs (target/x)\n" + cargo_prints("tests/b.rs", "fine ... ok")
         with self.assertRaises(run_tests.Unreadable):
             run_tests.parse(output, 0)
 
@@ -66,14 +65,14 @@ class Parse(unittest.TestCase):
             run_tests.parse("error: could not compile `placeholder` (test \"a\")\n", 101)
 
     def test_a_later_compile_error_is_unreadable_too(self):
-        output = program("tests/a.rs", "fine ... ok") + "error: could not compile `placeholder`\n"
+        output = cargo_prints("tests/a.rs", "fine ... ok") + "error: could not compile `placeholder`\n"
         with self.assertRaises(run_tests.Unreadable):
             run_tests.parse(output, 0)
 
 
     def test_a_failing_exit_with_no_explanation_is_unreadable(self):
         with self.assertRaises(run_tests.Unreadable):
-            run_tests.parse(program("tests/a.rs", "fine ... ok"), 101)
+            run_tests.parse(cargo_prints("tests/a.rs", "fine ... ok"), 101)
 
 
 class Judge(unittest.TestCase):
@@ -105,7 +104,6 @@ class Judge(unittest.TestCase):
 
 
 class RealCargo(unittest.TestCase):
-    """Small real projects, because every way to miss a failure so far was in cargo's own output."""
 
     LISTED = "#[test] fn later() { panic!() }"
 

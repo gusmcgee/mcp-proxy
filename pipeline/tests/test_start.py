@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 import unittest
@@ -13,8 +14,6 @@ RUN = {"path": ".github/workflows/ci.yml", "event": "pull_request", "status": "c
 
 
 class Tests(unittest.TestCase):
-    """Which test run counts. Only GitHub's own records decide."""
-
     def newest(self, *runs):
         with mock.patch.object(github, "get", return_value={"workflow_runs": list(runs)}) as get:
             found = github.newest_tests("me/app", "abc")
@@ -24,8 +23,17 @@ class Tests(unittest.TestCase):
     def test_the_newest_run_counts(self):
         later = {**RUN, "conclusion": "failure", "run_started_at": "2026-01-02T00:00:00Z"}
         self.assertEqual(self.newest(RUN, later), "failure")
-        # One that was started again keeps its number and gets a new time.
-        self.assertEqual(self.newest(RUN, {**later, "run_number": 7}), "failure")
+
+    def test_one_that_was_started_again_keeps_its_number_and_counts_by_its_new_time(self):
+        again = {**RUN, "conclusion": "failure", "run_number": 7, "run_started_at": "2026-01-02T00:00:00Z"}
+        self.assertEqual(self.newest(RUN, again), "failure")
+
+    def test_only_githubs_own_record_of_a_run_is_read_and_nothing_the_run_wrote(self):
+        with mock.patch.object(github.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(json.dumps({"workflow_runs": [RUN]}).encode())) as urlopen, \
+                mock.patch.dict("os.environ", GH_TOKEN="t", GITHUB_API_URL="https://github.test"):
+            github.newest_tests("me/app", "abc")
+        self.assertEqual([call.args[0].full_url for call in urlopen.call_args_list],
+                         ["https://github.test/repos/me/app/actions/runs?head_sha=abc&per_page=100"])
 
     def test_of_two_runs_from_the_same_second_the_higher_number_counts(self):
         stopped = {**RUN, "conclusion": "cancelled"}
@@ -33,8 +41,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.newest(*[{**stopped, "run_number": 7}, RUN][::order]), "success")
             self.assertEqual(self.newest(*[RUN, {**stopped, "run_number": 9}][::order]), "cancelled")
 
-    def test_one_started_by_hand_replaces_nothing(self):
-        # It tests the branch without what was merged meanwhile.
+    def test_one_started_by_hand_lacks_what_was_merged_so_it_replaces_nothing(self):
         by_hand = {**RUN, "event": "workflow_dispatch", "run_started_at": "2026-01-02T00:00:00Z"}
         self.assertEqual(self.newest({**RUN, "conclusion": "failure"}, by_hand), "failure")
         self.assertEqual(self.newest({**RUN, "conclusion": "action_required"}, by_hand), "success")
@@ -46,7 +53,7 @@ class Tests(unittest.TestCase):
 
 
 class Find(unittest.TestCase):
-    def test_exactly_one_pull_request_from_this_repositorys_branch(self):
+    def test_it_takes_exactly_one_pull_request_and_never_looks_up_a_copys_branch(self):
         for pulls, found in [([{"number": 4}], {"number": 4}), ([], None), ([{"number": 4}, {"number": 5}], None)]:
             asked = []
             self.assertEqual(start.find(lambda path: asked.append(path) or pulls, "me/app", "work"), found)
@@ -89,8 +96,7 @@ class TakeBack(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def judge(self, tests=RUN, base="development", blocked=(), body="Part of #7", lost=()):
-        """Return what was done, in order, and what the next jobs get."""
+    def judge(self, tests=RUN, base="development", blocked=(), body="Part of #7", lost=(), comments=()):
         pull, self.done = {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": base}}, []
         change = mock.Mock(new_list=["examples::later"])
         verdict = {"blocked": list(blocked), "ask": [], "tests": [*lost], "reviewers": ["code"]}
@@ -102,7 +108,7 @@ class Main(unittest.TestCase):
                 mock.patch.object(start.rules, "git", did("git")), mock.patch.object(start.rules, "merge_base", return_value="000"), \
                 mock.patch.object(start, "read_issues", return_value={}) as self.read, \
                 mock.patch.object(start.rules, "load", return_value=change) as self.load, \
-                mock.patch.object(start.rules, "judge", return_value=verdict), mock.patch.object(github, "pages", return_value=[]), \
+                mock.patch.object(start.rules, "judge", return_value=verdict), mock.patch.object(github, "pages", return_value=list(comments)), \
                 mock.patch.object(start, "checkpoint", return_value={**verdict, "reviewers": [], "checkpoint": True}), \
                 mock.patch.dict("os.environ", environment):
             start.main()
@@ -115,7 +121,9 @@ class Main(unittest.TestCase):
         self.assertEqual((found["pull"], found["commit"], found["base"], found["reviewers"]), (4, "abc", "development", ["code"]))
         self.assertEqual(found["gate"]["unbuilt"], ["examples::later"])
         json.dumps(found["gate"])
-        # GitHub can use the title for the commit that it merges, and then that closes an issue too.
+
+    def test_the_title_counts_too_because_github_can_make_it_the_message_of_the_merge(self):
+        self.judge()
         self.assertEqual(self.read.call_args.args[2], "Closes #8\n\nPart of #7")
         self.assertEqual(self.load.call_args.args[4], "Closes #8\n\nPart of #7")
 
@@ -129,10 +137,13 @@ class Main(unittest.TestCase):
             self.assertIn("the run", found["gate"]["verdict"]["blocked"][0])
             self.assertEqual(found["reviewers"], [])
 
-    def test_what_is_handed_on_fits(self):
-        # Linux takes 128 KB in one setting, and a job that gets more can't even say so.
+    def test_what_is_handed_on_fits_in_one_linux_setting(self):
         found = self.judge(body="\U0001f600" * 60000, lost=["`talk` lost a check."] * 9000)
         self.assertLess(len(json.dumps(found["gate"])), 120_000)
+
+    def test_an_earlier_review_is_handed_on_and_skips_no_reviewer(self):
+        found = self.judge(comments=[{"user": {"login": start.decide.BOT}, "body": "**Blocked** Calls get lost"}])
+        self.assertEqual((found["gate"]["earlier"], found["reviewers"]), ("**Blocked** Calls get lost", ["code"]))
 
     def test_a_blocked_change_gets_no_reviewers(self):
         self.assertEqual(self.judge(blocked=["Too big."])["reviewers"], [])

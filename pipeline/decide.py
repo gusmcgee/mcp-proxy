@@ -1,10 +1,4 @@
 #!/usr/bin/env -S uv run --script
-"""Turn what the rules and the reviewers found into one decision, and say it on the pull request.
-
-Usage: decide.py            reads GATE, and REVIEWED (how the reviewers' job ended and what each one answered)
-       decide.py approved   after the maintainer pressed the button
-Both read REPOSITORY, PULL, COMMIT, BASE and RUN.
-"""
 import json
 import os
 import re
@@ -13,12 +7,11 @@ import sys
 import github
 
 BOT = "github-actions[bot]"
-# What GitHub shows next to the merge button. Only "success" lets it merge.
+FITS_IN_A_GITHUB_COMMENT = 60_000
 STATUS = {"running": "pending", "Passed": "success", "Blocked": "failure", "Waits for the maintainer": "pending", "Couldn't be judged": "error"}
 
 
-def read(text):
-    """What a reviewer answered, or None if that isn't a whole answer."""
+def read_whole_answer(text):
     try:
         answer = json.loads(text)
         whole = isinstance(answer.get("findings"), list) or isinstance(answer.get("failed"), str)
@@ -28,19 +21,17 @@ def read(text):
 
 
 def decide(gate, reviewed):
-    """Return (the decision, its reasons, the findings that block, those that don't)."""
     if gate is None:
         return "Couldn't be judged", ["The first step didn't finish."], [], []
     verdict = gate["verdict"]
     if verdict["blocked"]:
         return "Blocked", verdict["blocked"], [], []
-    answers = {name: read(reviewed["outputs"].get(name, "")) for name in verdict["reviewers"]}
+    answers = {name: read_whole_answer(reviewed["outputs"].get(name, "")) for name in verdict["reviewers"]}
     missing = [name for name, answer in answers.items() if answer is None]
     if verdict["reviewers"] and (missing or reviewed["result"] != "success"):
         return "Couldn't be judged", [f"Not every reviewer finished: {', '.join(missing or answers)}. That isn't a pass, and it isn't this change's fault."], [], []
 
     found = [finding for answer in answers.values() for finding in answer.get("findings", [])]
-    # One that the second reviewer never looked at blocks.
     blocking = [finding for finding in found if finding.get("wanted", True)]
     remarks = [finding for finding in found if finding not in blocking]
     blocking += [{"title": answer["failed"], "why": "So it couldn't be reviewed.", "rule": "", "line_text": "", "log": answer["log"]} for answer in answers.values() if "failed" in answer]
@@ -50,7 +41,6 @@ def decide(gate, reviewed):
 
 
 def plain(text):
-    """Someone else's words, on one line, without notifying anyone or adding markup."""
     return " ".join(text.split()).replace("@", "@\u200b").replace("<", "&lt;")
 
 
@@ -91,29 +81,23 @@ def comment(decision, reasons, blocking, remarks, commit, run):
         listed = "\n".join(f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in remarks)
         lines.append(folded("Thrown out by the second reviewer", listed))
     text = "\n\n".join(lines)
-    # GitHub takes 65,536 characters.
-    return text if len(text) < 60000 else f"{text[:60000]}\n\n_The rest is too long to show._"
+    return text if len(text) < FITS_IN_A_GITHUB_COMMENT else f"{text[:FITS_IN_A_GITHUB_COMMENT]}\n\n_The rest is too long to show._"
 
 
-def tests_of(repository, number, commit, base):
-    """How the newest tests ended, or None if the pull request isn't what was judged any more.
-
-    An edited description or target starts the tests again, and a new review after them.
-    """
+def tests_if_unchanged(repository, number, commit, base):
     pull, tests = github.get(f"repos/{repository}/pulls/{number}"), github.newest_tests(repository, commit)
     same = pull["state"] == "open" and pull["head"]["sha"] == commit and pull["base"]["ref"] == base
     return tests["conclusion"] if same and tests else None
 
 
 def set_status(repository, commit, base, decision, run):
-    # The name holds the target, so a pass for one branch says nothing about another.
     data = {"context": f"ready for {base}", "state": STATUS[decision], "description": decision, "target_url": run}
-    github.call("POST", f"repos/{repository}/statuses/{commit}", data, repeat=True)
+    github.call("POST", f"repos/{repository}/statuses/{commit}", data, safe_to_repeat=True)
 
 
 def main(*mode):
     repository, number, commit, base, run = (os.environ[name] for name in ("REPOSITORY", "PULL", "COMMIT", "BASE", "RUN"))
-    tests = tests_of(repository, number, commit, base)
+    tests = tests_if_unchanged(repository, number, commit, base)
     if mode:
         found = ("Passed", [], [], [])
         text = f"**Approved by the maintainer** `{commit[:7]}`"
@@ -125,7 +109,7 @@ def main(*mode):
         print("The pull request changed meanwhile, so this doesn't count any more.")
         return
     set_status(repository, commit, base, found[0], run)
-    github.output("decision", found[0])  # Before the comment, so that the maintainer's button is there even if that fails.
+    github.output("decision", found[0])
     github.comment(repository, number, text)
 
 

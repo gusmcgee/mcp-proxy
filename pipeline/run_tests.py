@@ -1,20 +1,14 @@
 #!/usr/bin/env -S uv run --script
-"""Run a Rust project's tests and judge them against its not-built-yet list.
-
-Usage: run_tests.py PROJECT_DIR LIST_FILE
-
-Tests on the list are approved examples whose code doesn't exist yet. They must
-fail. Every other test must pass, and none may be switched off.
-"""
 import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 
 
 class Unreadable(Exception):
-    """The output can't be trusted to hold every result."""
+    pass
 
 
 PROGRAM = re.compile(r"^\s+(?:Running (?:unittests )?|Doc-tests )(\S+)")
@@ -24,8 +18,7 @@ FAILED_PROGRAMS = re.compile(r"^error: (\d+) targets? failed:")
 WRITTEN = re.compile(r"^\s*#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", re.M)
 
 
-def parse(output, exit_code):
-    """Return {"file::test": "ok" | "FAILED" | "ignored"}."""
+def parse(output, exit_code) -> dict[str, Literal["ok", "FAILED", "ignored"]]:
     results = {}
     failed_programs = set()
     program = None
@@ -62,15 +55,12 @@ def parse(output, exit_code):
         elif match := FAILED_PROGRAMS.match(line):
             cargo_says = int(match[1])
     close()
-    # Listed examples fail all the time, so a failing exit alone means nothing.
-    # Every failed program must have a failed test that explains it.
     if cargo_says != len(failed_programs) or bool(exit_code) != bool(cargo_says):
         raise Unreadable("cargo and the test results disagree about what failed")
     return results
 
 
 def never_ran(project, results):
-    """Tests written in the source that cargo never ran, one line each."""
     ran = Counter(name.split("::")[-1] for name in results)
     problems = []
     for file in sorted(Path(project).rglob("*.rs")):
@@ -85,7 +75,6 @@ def never_ran(project, results):
 
 
 def judge(results, not_built):
-    """Return what's wrong, one line each."""
     if not results:
         return ["no tests ran"]
     problems = []

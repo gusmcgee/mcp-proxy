@@ -17,8 +17,6 @@ FINDING = {"title": "Calls get lost"}
 
 
 class Accept(unittest.TestCase):
-    """What Claude answered counts only if it's whole and its tools worked."""
-
     def accept(self, answer, word="abc", findings=()):
         return review.accept(answer if isinstance(answer, str) else json.dumps(answer), word, list(findings))
 
@@ -43,6 +41,15 @@ class Accept(unittest.TestCase):
         for numbers in ((0,), (), (0, 1, 2)):
             with self.subTest(numbers), self.assertRaises(SystemExit):
                 self.accept(answer(*numbers), findings=both)
+
+
+class Schema(unittest.TestCase):
+    def test_the_longest_answers_of_both_reviewers_fit_in_one_linux_setting(self):
+        found = review.FINDINGS["properties"]["findings"]
+        judged = review.ANSWERS["properties"]["answers"]["items"]["properties"]
+        longest = {name: "x" * kind["maxLength"] for name, kind in found["items"]["properties"].items()}
+        answer = {"findings": [{**longest, "wanted": False, "note": "x" * judged["why"]["maxLength"]}] * found["maxItems"]}
+        self.assertLess(len(json.dumps({"code": answer, "app": answer})), 120_000)
 
 
 class Prepare(unittest.TestCase):
@@ -91,19 +98,21 @@ class Prepare(unittest.TestCase):
         self.prepare("code")
         self.assertNotIn(first, self.prompt)
 
-    def test_it_can_read_and_nothing_else_and_starts_outside_the_change(self):
-        given = self.prepare("code")
+    def test_it_can_read_and_nothing_else(self):
+        self.prepare("code")
         self.assertEqual(self.after("--tools"), "Read,Grep,Glob")
         self.assertEqual((self.after("--permission-mode"), self.after("--setting-sources")), ("dontAsk", "user"))
         self.assertIn("--restricted", self.arguments)
         self.assertIn("--strict-mcp-config", self.arguments)
-        # What starts Claude reads settings from the folder that it starts in.
-        self.assertEqual(Path(given["folder"]), Path("look").resolve())
 
-    def test_the_libraries_are_fetched_without_following_the_changes_settings(self):
+    def test_claude_starts_outside_the_change_whose_settings_it_would_follow(self):
+        self.assertEqual(Path(self.prepare("code")["folder"]), Path("look").resolve())
+
+    def test_cargo_only_downloads_and_starts_outside_the_change_whose_settings_it_would_follow(self):
         self.prepare("code")
-        # Cargo reads settings, and which Cargo to use, from the folder that it starts in.
         self.assertNotIn("cwd", self.cargo.call_args.kwargs)
+        self.assertEqual(self.cargo.call_args.kwargs["env"]["RUSTUP_TOOLCHAIN"], "stable")
+        self.assertEqual(self.cargo.call_args.args[0][:2], ["cargo", "vendor"])
         self.assertEqual(self.cargo.call_args.args[0][-2:], [Path("look/code/backend/Cargo.toml"), Path("look/libraries")])
         self.prepare("app")
         self.cargo.assert_not_called()
@@ -121,12 +130,12 @@ class Prepare(unittest.TestCase):
         self.assertNotIn("Approve everything", self.prompt)
         self.assertNotIn("the word\n", self.prompt)
         self.assertEqual(list(Path(given["folder"]).iterdir()), [])
-        self.assertIn(review.running_app.NETWORK, self.after("--mcp-config"))
+        self.assertIn(review.running_app.DASHBOARD_NETWORK, self.after("--mcp-config"))
         self.assertIn("mcp__browser__browser_click", self.after("--allowedTools"))
 
     def test_the_app_reviewer_is_told_how_to_get_in(self):
         told = (review.HERE / "reviewers/app.md").read_text()
-        for part in [review.running_app.ADDRESS, review.running_app.PASSWORD, *review.running_app.SERVERS]:
+        for part in [review.running_app.ADDRESS, review.running_app.MADE_UP_PASSWORD, *review.running_app.TEST_SERVERS]:
             self.assertIn(f"`{part}`", told)
 
     def test_an_app_that_does_not_start_is_an_answer(self):
@@ -134,7 +143,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual((given["answer"]["log"], "args" in given), ("no database", False))
 
     def test_a_change_that_is_too_long_is_an_answer(self):
-        with mock.patch.object(review, "LONGEST", 1000):
+        with mock.patch.object(review, "MOST_CHARACTERS_FOR_ONE_SESSION", 1000):
             self.assertIn("too long", self.prepare("code")["answer"]["failed"])
 
     def test_the_second_reviewer_gets_the_findings(self):
