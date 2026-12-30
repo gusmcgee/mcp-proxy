@@ -180,17 +180,6 @@ impl Proxy {
         format!("{}/p/{PROFILE}/mcp", self.ports.public())
     }
 
-    /// Gives an app a key for the profile with this URL, straight in the database.
-    pub fn key_for(&self, profile_url: &str) -> String {
-        let (_, path) = profile_url.split_once("/p/").unwrap();
-        let id = path.strip_suffix("/mcp").unwrap();
-        let key = key_of(&format!("app-{:016x}", fastrand::u64(..)));
-        self.sql(&format!(
-            "insert into app_keys (hash, profile_id) values (sha256('{key}'), '{id}')"
-        ));
-        key
-    }
-
     /// Whether `backend health` finds nothing wrong.
     pub fn healthy(&self) -> bool {
         let mut health = program("backend", &self.database, &self.folder);

@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use rmcp::transport::streamable_http_server::session::{
     SessionState, SessionStore, SessionStoreError,
 };
+use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
 
 /// A session that was last used before this has expired.
@@ -53,25 +54,21 @@ impl Store {
 #[async_trait]
 impl SessionStore for Store {
     async fn load(&self, id: &str) -> Result<Option<SessionState>, SessionStoreError> {
-        let state: Option<String> =
-            sqlx::query_scalar("select state::text from app_sessions where id = $1")
+        let state: Option<Json<SessionState>> =
+            sqlx::query_scalar("select state from app_sessions where id = $1")
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
-        Ok(state
-            .map(|state| serde_json::from_str(&state))
-            .transpose()?)
+        Ok(state.map(|Json(state)| state))
     }
 
     async fn store(&self, id: &str, state: &SessionState) -> Result<(), SessionStoreError> {
-        sqlx::query(
-            "insert into app_sessions (id, state, last_used_at) values ($1, $2::text::jsonb, $3)",
-        )
-        .bind(id)
-        .bind(serde_json::to_string(state)?)
-        .bind(clock::now())
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("insert into app_sessions (id, state, last_used_at) values ($1, $2, $3)")
+            .bind(id)
+            .bind(Json(state))
+            .bind(clock::now())
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

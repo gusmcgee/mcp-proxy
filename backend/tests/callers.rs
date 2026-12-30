@@ -10,7 +10,6 @@ use axum::{
     routing::post,
 };
 use backend::{
-    access::Access,
     api::{App, password::Password},
     callers::{Caller, Profile, check},
     http,
@@ -38,7 +37,6 @@ async fn app(database: &Database, address: &str) -> Arc<App> {
     let addresses = Addresses::new(address, 8001).unwrap();
     Arc::new(App {
         client: upstream::client().unwrap(),
-        access: Access::new(&store, &addresses).unwrap(),
         password: Password::start(&store).await.unwrap(),
         addresses,
         store,

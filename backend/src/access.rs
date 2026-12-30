@@ -10,8 +10,7 @@ use crate::{
         apps::{Approval, ConnectedApp, ProfileLogin},
     },
     http::unavailable,
-    settings::Addresses,
-    store::{Profile, Store, access::TOKEN_LASTS, hash},
+    store::{Profile, access::TOKEN_LASTS, hash},
 };
 use anyhow::Context;
 use axum::{
@@ -42,11 +41,6 @@ const LONGEST_ID: usize = 4000;
 const LARGEST_REGISTRATION: usize = 64 * 1024;
 
 const ABOUT_PROFILE: &str = "/.well-known/oauth-protected-resource/p";
-
-pub struct Access {
-    store: Store,
-    addresses: Addresses,
-}
 
 /// What an app says about itself. Nobody checks that it's true, and the approval page says so.
 #[derive(Deserialize, Serialize)]
@@ -110,197 +104,169 @@ impl Tokens {
     }
 }
 
-impl Access {
-    pub fn new(store: &Store, addresses: &Addresses) -> anyhow::Result<Self> {
-        Ok(Self {
-            store: store.clone(),
-            addresses: addresses.clone(),
+/// What this request is for, or why it can't be approved. `query` is what the app opened the page with.
+///
+/// Only for someone who is signed in.
+pub async fn asked(app: &App, query: &str) -> Result<Approval, Problem> {
+    let request = checked(app, query).await?;
+    let apps = app.store.connected(&request.profile.id).await?;
+    let logins = request.profile.servers.into_iter();
+    Ok(Approval {
+        name: free_name(&request.says, &apps),
+        says: request.says,
+        profile: request.profile.name,
+        returns_to: request.back.into(),
+        logins: logins.map(|(name, _)| ProfileLogin { name }).collect(),
+    })
+}
+
+/// Approves a request under this name, or declines it without one. Returns the address of the app, where the
+/// browser goes with the answer.
+pub async fn answer(app: &App, query: &str, name: Option<&str>) -> Result<String, Problem> {
+    let request = checked(app, query).await?;
+    let outcome = if let Some(name) = name {
+        let name = name.trim();
+        if !(1..=LONGEST_GIVEN).contains(&name.chars().count()) || name.contains(char::is_control) {
+            return Err(wrong_name(
+                "An app's name needs 1 to 60 characters, without tabs or line breaks.",
+            ));
+        }
+        let code = BASE64.encode(random()?);
+        if !app.store.approve(&request, name, &code).await? {
+            // Either another answer to the same request was faster, or another app has the name.
+            return Err(if app.store.was_approved(&request.challenge).await? {
+                wrong("This request was approved already.")
+            } else {
+                wrong_name("This profile already has an app with this name.")
+            });
+        }
+        ("code", code)
+    } else {
+        ("error", "access_denied".to_owned())
+    };
+    let mut back = request.back;
+    let mut answer = back.query_pairs_mut();
+    answer.append_pair(outcome.0, &outcome.1);
+    if let Some(state) = &request.state {
+        answer.append_pair("state", state);
+    }
+    // So the app notices when another server's answer reaches it.
+    answer.append_pair("iss", &app.addresses.public);
+    drop(answer);
+    Ok(back.into())
+}
+
+async fn checked(app: &App, query: &str) -> Result<Request, Problem> {
+    let mut fields =
+        fields(query.as_bytes()).ok_or_else(|| wrong("The app's request is damaged."))?;
+    let app_id = fields.remove("client_id").unwrap_or_default();
+    let about = About::from_id(&app_id).ok_or_else(|| wrong("The app hasn't registered here."))?;
+    let returns_to = fields.remove("redirect_uri").unwrap_or_default();
+    let back = on_this_computer(&returns_to)
+        .ok_or_else(|| wrong("The app doesn't return to this computer."))?;
+    if !about.returns_to(&back) {
+        return Err(wrong("The app didn't register where it returns to."));
+    }
+    let is = |name: &str, value: &str| fields.get(name).is_some_and(|it| it == value);
+    if !is("response_type", "code")
+        || !is("code_challenge_method", "S256")
+        || fields.contains_key("scope")
+    {
+        return Err(wrong("The app asks for something that isn't offered."));
+    }
+    let challenge = fields.remove("code_challenge").unwrap_or_default();
+    if !is_hash(&challenge) {
+        return Err(wrong("The app's request is damaged."));
+    }
+    let id = fields.get("resource").and_then(|it| profile_id(app, it));
+    let Some(profile) = app.store.profile(id.unwrap_or_default()).await? else {
+        return Err(wrong("The app asks for a profile that doesn't exist."));
+    };
+    if app.store.was_approved(&challenge).await? {
+        return Err(wrong("This request was approved already."));
+    }
+    Ok(Request {
+        app_id,
+        says: about.client_name,
+        profile,
+        returns_to,
+        back,
+        challenge,
+        state: fields.remove("state"),
+    })
+}
+
+/// The ID in the URL of a profile. Only the exact URL has one.
+fn profile_id<'a>(app: &App, url: &'a str) -> Option<&'a str> {
+    let rest = url.strip_prefix(&app.addresses.public)?;
+    rest.strip_prefix("/p/")?.strip_suffix("/mcp")
+}
+
+/// What an app gets for this form.
+async fn tokens_for(app: &App, form: &[u8]) -> anyhow::Result<Result<Value, Refused>> {
+    let Some(fields) = fields(form) else {
+        return Ok(Err("invalid_request"));
+    };
+    let field = |name: &str| fields.get(name).map(String::as_str);
+    // An app takes `invalid_grant` as "sign in again", so a missing field is something else.
+    let (Some(kind), Some(app_id)) = (field("grant_type"), field("client_id")) else {
+        return Ok(Err("invalid_request"));
+    };
+    let profile = match field("resource") {
+        Some(url) => match profile_id(app, url) {
+            Some(id) => Some(id),
+            None => return Ok(Err("invalid_target")),
+        },
+        None => None,
+    };
+    let tokens = match kind {
+        "authorization_code" => {
+            let (Some(code), Some(verifier)) = (field("code"), field("code_verifier")) else {
+                return Ok(Err("invalid_request"));
+            };
+            // Checked here and not before the approval, because only its hash was known there.
+            if !is_verifier(verifier) {
+                return Ok(Err("invalid_grant"));
+            }
+            let tokens = Tokens::new()?;
+            let challenge = BASE64.encode(hash(verifier));
+            let swapped = app.store.swap(
+                code,
+                app_id,
+                field("redirect_uri"),
+                &challenge,
+                profile,
+                &tokens,
+            );
+            swapped.await?.then_some(tokens)
+        }
+        "refresh_token" => {
+            let Some(renewal) = field("refresh_token") else {
+                return Ok(Err("invalid_request"));
+            };
+            app.store
+                .renew(renewal, app_id, profile, &random()?)
+                .await?
+        }
+        _ => return Ok(Err("unsupported_grant_type")),
+    };
+    let answer = tokens.map(|tokens| {
+        json!({
+            "access_token": tokens.access,
+            "refresh_token": tokens.renewal,
+            "token_type": "Bearer",
+            "expires_in": TOKEN_LASTS.whole_seconds(),
         })
-    }
+    });
+    Ok(answer.ok_or("invalid_grant"))
+}
 
-    /// What this request is for, or why it can't be approved. `query` is what the app opened the page with.
-    ///
-    /// Only for someone who is signed in.
-    pub async fn asked(&self, query: &str) -> Result<Approval, Problem> {
-        let request = self.checked(query).await?;
-        let apps = self.apps(&request.profile.id).await?;
-        let logins = request.profile.servers.into_iter();
-        Ok(Approval {
-            name: free_name(&request.says, &apps),
-            says: request.says,
-            profile: request.profile.name,
-            returns_to: request.back.into(),
-            logins: logins.map(|(name, _)| ProfileLogin { name }).collect(),
-        })
-    }
-
-    /// Approves a request under this name, or declines it without one. Returns the address of the app, where the
-    /// browser goes with the answer.
-    pub async fn answer(&self, query: &str, name: Option<&str>) -> Result<String, Problem> {
-        let request = self.checked(query).await?;
-        let outcome = if let Some(name) = name {
-            let name = name.trim();
-            if !(1..=LONGEST_GIVEN).contains(&name.chars().count())
-                || name.contains(char::is_control)
-            {
-                return Err(wrong_name(
-                    "An app's name needs 1 to 60 characters, without tabs or line breaks.",
-                ));
-            }
-            let code = BASE64.encode(random()?);
-            if !self.store.approve(&request, name, &code).await? {
-                // Either another answer to the same request was faster, or another app has the name.
-                return Err(if self.store.was_approved(&request.challenge).await? {
-                    wrong("This request was approved already.")
-                } else {
-                    wrong_name("This profile already has an app with this name.")
-                });
-            }
-            ("code", code)
-        } else {
-            ("error", "access_denied".to_owned())
-        };
-        let mut back = request.back;
-        let mut answer = back.query_pairs_mut();
-        answer.append_pair(outcome.0, &outcome.1);
-        if let Some(state) = &request.state {
-            answer.append_pair("state", state);
-        }
-        // So the app notices when another server's answer reaches it.
-        answer.append_pair("iss", &self.addresses.public);
-        drop(answer);
-        Ok(back.into())
-    }
-
-    async fn checked(&self, query: &str) -> Result<Request, Problem> {
-        let mut fields =
-            fields(query.as_bytes()).ok_or_else(|| wrong("The app's request is damaged."))?;
-        let app_id = fields.remove("client_id").unwrap_or_default();
-        let about =
-            About::from_id(&app_id).ok_or_else(|| wrong("The app hasn't registered here."))?;
-        let returns_to = fields.remove("redirect_uri").unwrap_or_default();
-        let back = on_this_computer(&returns_to)
-            .ok_or_else(|| wrong("The app doesn't return to this computer."))?;
-        if !about.returns_to(&back) {
-            return Err(wrong("The app didn't register where it returns to."));
-        }
-        let is = |name: &str, value: &str| fields.get(name).is_some_and(|it| it == value);
-        if !is("response_type", "code")
-            || !is("code_challenge_method", "S256")
-            || fields.contains_key("scope")
-        {
-            return Err(wrong("The app asks for something that isn't offered."));
-        }
-        let challenge = fields.remove("code_challenge").unwrap_or_default();
-        if !is_hash(&challenge) {
-            return Err(wrong("The app's request is damaged."));
-        }
-        let id = fields.get("resource").and_then(|it| self.profile_id(it));
-        let Some(profile) = self.store.profile(id.unwrap_or_default()).await? else {
-            return Err(wrong("The app asks for a profile that doesn't exist."));
-        };
-        if self.store.was_approved(&challenge).await? {
-            return Err(wrong("This request was approved already."));
-        }
-        Ok(Request {
-            app_id,
-            says: about.client_name,
-            profile,
-            returns_to,
-            back,
-            challenge,
-            state: fields.remove("state"),
-        })
-    }
-
-    /// The ID in the URL of a profile. Only the exact URL has one.
-    fn profile_id<'a>(&self, url: &'a str) -> Option<&'a str> {
-        let rest = url.strip_prefix(&self.addresses.public)?;
-        rest.strip_prefix("/p/")?.strip_suffix("/mcp")
-    }
-
-    /// What an app gets for this form.
-    async fn token(&self, form: &[u8]) -> anyhow::Result<Result<Value, Refused>> {
-        let Some(fields) = fields(form) else {
-            return Ok(Err("invalid_request"));
-        };
-        let field = |name: &str| fields.get(name).map(String::as_str);
-        // An app takes `invalid_grant` as "sign in again", so a missing field is something else.
-        let (Some(kind), Some(app)) = (field("grant_type"), field("client_id")) else {
-            return Ok(Err("invalid_request"));
-        };
-        let profile = match field("resource") {
-            Some(url) => match self.profile_id(url) {
-                Some(id) => Some(id),
-                None => return Ok(Err("invalid_target")),
-            },
-            None => None,
-        };
-        let tokens = match kind {
-            "authorization_code" => {
-                let (Some(code), Some(verifier)) = (field("code"), field("code_verifier")) else {
-                    return Ok(Err("invalid_request"));
-                };
-                // Checked here and not before the approval, because only its hash was known there.
-                if !is_verifier(verifier) {
-                    return Ok(Err("invalid_grant"));
-                }
-                let tokens = Tokens::new()?;
-                let challenge = BASE64.encode(hash(verifier));
-                let swapped = self.store.swap(
-                    code,
-                    app,
-                    field("redirect_uri"),
-                    &challenge,
-                    profile,
-                    &tokens,
-                );
-                swapped.await?.then_some(tokens)
-            }
-            "refresh_token" => {
-                let Some(renewal) = field("refresh_token") else {
-                    return Ok(Err("invalid_request"));
-                };
-                self.store.renew(renewal, app, profile, &random()?).await?
-            }
-            _ => return Ok(Err("unsupported_grant_type")),
-        };
-        let answer = tokens.map(|tokens| {
-            json!({
-                "access_token": tokens.access,
-                "refresh_token": tokens.renewal,
-                "token_type": "Bearer",
-                "expires_in": TOKEN_LASTS.whole_seconds(),
-            })
-        });
-        Ok(answer.ok_or("invalid_grant"))
-    }
-
-    /// The ID of the access that this token belongs to, if it opens this profile now.
-    pub async fn verify(&self, profile: &str, token: &str) -> anyhow::Result<Option<String>> {
-        self.store.verify(profile, token).await
-    }
-
-    /// Tells an app that isn't let in where it can sign in.
-    pub fn challenge(&self, profile: &str) -> String {
-        // Whoever asks chose the ID, and it must not end the header or the quotes.
-        let id: String = form_urlencoded::byte_serialize(profile.as_bytes()).collect();
-        let public = &self.addresses.public;
-        format!("Bearer resource_metadata=\"{public}{ABOUT_PROFILE}/{id}/mcp\"")
-    }
-
-    /// The apps that may use this profile.
-    pub async fn apps(&self, profile: &str) -> anyhow::Result<Vec<ConnectedApp>> {
-        self.store.connected(profile).await
-    }
-
-    /// Ends an access, also one whose app hasn't come for it yet.
-    pub async fn remove(&self, id: &str) -> anyhow::Result<()> {
-        match id.parse() {
-            Ok(id) => self.store.remove_access(id).await,
-            Err(_) => Ok(()),
-        }
-    }
+/// Tells an app that isn't let in where it can sign in.
+pub fn challenge(app: &App, profile: &str) -> String {
+    // Whoever asks chose the ID, and it must not end the header or the quotes.
+    let id: String = form_urlencoded::byte_serialize(profile.as_bytes()).collect();
+    let public = &app.addresses.public;
+    format!("Bearer resource_metadata=\"{public}{ABOUT_PROFILE}/{id}/mcp\"")
 }
 
 /// The request can't be approved at all.
@@ -512,7 +478,7 @@ async fn register(details: Result<Json<Value>, JsonRejection>) -> Response {
 }
 
 async fn token(State(app): State<Arc<App>>, RawForm(form): RawForm) -> Response {
-    let (status, answer) = match app.access.token(&form).await {
+    let (status, answer) = match tokens_for(&app, &form).await {
         Ok(Ok(tokens)) => (StatusCode::OK, tokens),
         Ok(Err(error)) => (StatusCode::BAD_REQUEST, json!({ "error": error })),
         // An app would take a refusal as "sign in again".
