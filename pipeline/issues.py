@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """List the issues that can be started now. The project's coordinator picks one, because it knows what else is going on."""
 import os
 from datetime import datetime, timedelta, timezone

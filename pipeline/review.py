@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Get one reviewer ready for Anthropic's action, and check that it gave a whole answer. .github/actions/ask runs both.
 
 Usage: review.py prepare TASK   writes prompt.md. TASK is a file in reviewers/

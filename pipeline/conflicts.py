@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Tell every open pull request that has a conflict now. GitHub starts no tests then, so nobody else would.
 
 Reads REPOSITORY.

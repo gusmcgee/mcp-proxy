@@ -88,11 +88,11 @@ Pull requests are limited to collaborators, so ask Gus for access first.
 - **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, this lists what is ready:
 
   ```
-  GH_TOKEN=$(gh auth token) python3 pipeline/issues.py
+  GH_TOKEN=$(gh auth token) uv run pipeline/issues.py
   ```
 
   An issue counts as yours once your pull request is open and says `Part of #n`.
 
-- **To run every check,** run `python3 pipeline/check_all.py`. It needs Python 3, [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
+- **To run every check,** run `uv run pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
 
 Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.

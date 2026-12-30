@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Find the pull request to judge, apply the rules, and hand both to the next jobs.
 
 Usage: start.py             after the tests

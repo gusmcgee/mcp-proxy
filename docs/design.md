@@ -232,7 +232,7 @@ Three containers under Compose. They run on your own computer first, and from st
 
 ### On your own computer
 
-`python3 app.py start` builds and starts everything, prints the dashboard's address and, on the first day, the one-time code. `check` says which part isn't running and how to fix it, and `stop` stops it.
+`uv run app.py start` builds and starts everything, prints the dashboard's address and, on the first day, the one-time code. `check` says which part isn't running and how to fix it, and `stop` stops it.
 
 | Address | What it serves |
 |---|---|
