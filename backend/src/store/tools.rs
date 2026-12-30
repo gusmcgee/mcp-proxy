@@ -1,5 +1,3 @@
-//! The tools of each login, and which of them a call goes to.
-
 use super::{
     Store,
     logins::{Login, Row},
@@ -7,9 +5,19 @@ use super::{
 use sqlx::FromRow;
 use std::collections::BTreeMap;
 
-/// A login, and the tool that was looked for: what its server calls it, and whether it wants headers.
+pub struct SavedTool {
+    pub name: String,
+    pub wants_headers: bool,
+}
+
+pub struct Route {
+    pub login: Login,
+    pub name_on_server: String,
+    pub wants_headers: bool,
+}
+
 #[derive(FromRow)]
-struct Found {
+struct FoundRow {
     #[sqlx(flatten)]
     login: Row,
     name: String,
@@ -17,13 +25,10 @@ struct Found {
 }
 
 impl Store {
-    /// Saves all the tools a login has now, in place of the ones it had. Leaves out names that it can't hold.
-    ///
-    /// Each comes with whether it wants some of its parameters repeated as headers.
-    pub async fn save_tools(&self, login: i64, tools: &[(String, bool)]) -> anyhow::Result<()> {
+    pub async fn replace_tools(&self, login: i64, tools: &[SavedTool]) -> anyhow::Result<()> {
         let mut now = BTreeMap::new();
-        for (name, wants_headers) in tools.iter().filter(|(name, _)| Self::can_hold(name)) {
-            *now.entry(name.as_str()).or_default() |= wants_headers;
+        for tool in tools.iter().filter(|tool| Self::can_hold(&tool.name)) {
+            *now.entry(tool.name.as_str()).or_default() |= tool.wants_headers;
         }
         let (read, names, wants): (bool, Vec<String>, Vec<bool>) = sqlx::query_as(
             "select tools_read,
@@ -34,14 +39,13 @@ impl Store {
         .bind(login)
         .fetch_one(&self.pool)
         .await?;
-        // Every listing ends up here, and the tools rarely change.
-        if read && now == names.iter().map(String::as_str).zip(wants).collect() {
+        let unchanged = read && now == names.iter().map(String::as_str).zip(wants).collect();
+        if unchanged {
             return Ok(());
         }
         let (names, wants): (Vec<_>, Vec<_>) = now.into_iter().unzip();
 
         let mut transaction = self.pool.begin().await?;
-        // This locks the login's row first, so two lists saved at once can't end up mixed.
         sqlx::query("update logins set tools_read = true where id = $1")
             .bind(login)
             .execute(&mut *transaction)
@@ -63,20 +67,11 @@ impl Store {
         Ok(())
     }
 
-    /// Which login of the profile a call to `name` goes to, what its server calls that tool, and whether the tool wants
-    /// headers.
-    ///
-    /// Names are compared whole and never split. `a_` with the tool `x` and `a` with the tool `_x` are both `a___x`,
-    /// and a name that two logins share belongs to neither.
-    pub async fn find(
-        &self,
-        profile: &str,
-        name: &str,
-    ) -> anyhow::Result<Option<(Login, String, bool)>> {
+    pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Option<Route>> {
         if name.contains('\0') {
             return Ok(None);
         }
-        let mut rows: Vec<Found> = sqlx::query_as(
+        let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, tools_read, name, wants_headers
              from logins
              join profile_logins on profile_logins.login_id = id
@@ -87,21 +82,17 @@ impl Store {
         .bind(name)
         .fetch_all(&self.pool)
         .await?;
-        let Some(Found {
-            login,
-            name,
-            wants_headers,
-        }) = rows.pop()
-        else {
-            return Ok(None);
-        };
-        if !rows.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some((self.login(login)?, name, wants_headers)))
+        let only = rows.pop().filter(|_| rows.is_empty());
+        only.map(|row| {
+            Ok(Route {
+                login: self.login(row.login)?,
+                name_on_server: row.name,
+                wants_headers: row.wants_headers,
+            })
+        })
+        .transpose()
     }
 
-    /// The names that `find` doesn't find because several logins of the profile share them.
     pub async fn shared_names(&self, profile: &str) -> anyhow::Result<Vec<String>> {
         let names = sqlx::query_scalar(
             "select label || '__' || name from logins

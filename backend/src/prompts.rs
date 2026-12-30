@@ -3,7 +3,7 @@
 //! The person answers in the app that made the call. The proxy never answers for them.
 
 use crate::{
-    store::Login,
+    store::{Login, Route},
     upstream::{
         Connection, connect, explain_failure, failed, learn_headers, never_connected, unanswered,
     },
@@ -35,11 +35,11 @@ pub fn capabilities() -> ClientCapabilities {
 /// Calls the tool that `Store::find` found for an app's request.
 pub async fn call(
     client: &reqwest::Client,
-    (login, tool, wants_headers): (Login, String, bool),
+    route: Route,
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
 ) -> Result<CallToolResponse, ErrorData> {
-    let mut call = CallToolRequestParams::new(tool);
+    let mut call = CallToolRequestParams::new(route.name_on_server);
     call.arguments = request.arguments;
     // An app on the newest version calls again with these, and nothing is kept until then.
     call.input_responses = request.input_responses;
@@ -52,9 +52,9 @@ pub async fn call(
         .and_then(|capabilities| capabilities.elicitation)
         .is_some_and(|elicitation| elicitation.supports_form());
 
-    let login = &login;
+    let login = &route.login;
     let connection = connect(client, login).await?;
-    if wants_headers {
+    if route.wants_headers {
         learn_headers(&connection, login).await?;
     }
     let mut waits = 0;

@@ -42,7 +42,6 @@ export type NewProfile = {
 
 export type NewServer = {
   name: string;
-  /** The profile's ID. */
   profile: string;
   url: string;
 };
@@ -57,7 +56,6 @@ export type Profile = {
   id: string;
   name: string;
   servers: Array<Server>;
-  /** What an app needs to use it. */
   url: string;
 };
 
@@ -72,7 +70,6 @@ export type Refusal = {
 
 export type Server = {
   name: string;
-  /** Only up to the port. The rest can hold a key. */
   url: string;
 };
 
@@ -98,10 +95,8 @@ export type Requests = {
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
   /** Set the first password. */
   "POST /api/password": { body: NewPassword; answer: Session };
-  /** All profiles. It doesn't contact any server. */
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };
-  /** Add a server to a profile, if it can be used. */
   "POST /api/servers": { body: NewServer; answer: undefined };
   "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };

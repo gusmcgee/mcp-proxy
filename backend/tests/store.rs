@@ -2,8 +2,12 @@
 
 mod common;
 
-use backend::{settings::Settings, store::Store};
+use backend::{
+    settings::Settings,
+    store::{Route, SavedTool, Store},
+};
 use common::*;
+use futures_util::future::join_all;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use sqlx::PgPool;
 use std::{collections::HashSet, fs, path::Path, process::Stdio};
@@ -38,14 +42,25 @@ fn app_key(profile: &str) -> String {
 
 /// The label and key of the login that a call goes to, and the name it calls there.
 async fn find(store: &Store, profile: &str, name: &str) -> Option<[String; 3]> {
-    let (login, tool, _) = store.find(profile, name).await.unwrap()?;
+    let Route {
+        login,
+        name_on_server,
+        ..
+    } = store.find(profile, name).await.unwrap()?;
     let key = login.key.unwrap().expose_secret().into();
-    Some([login.label, key, tool])
+    Some([login.label, key, name_on_server])
 }
 
-/// Tools that want no headers, for `save_tools`.
-fn plain(names: &[&str]) -> Vec<(String, bool)> {
-    names.iter().map(|name| (name.to_string(), false)).collect()
+fn tool(name: &str, wants_headers: bool) -> SavedTool {
+    let name = name.to_owned();
+    SavedTool {
+        name,
+        wants_headers,
+    }
+}
+
+fn plain(names: &[&str]) -> Vec<SavedTool> {
+    names.iter().map(|name| tool(name, false)).collect()
 }
 
 fn found(label: &str, tool: &str) -> Option<[String; 3]> {
@@ -81,7 +96,7 @@ async fn a_login_comes_back_with_its_key() {
         [login(home, "home", false), login(work, "work", false)]
     );
 
-    store.save_tools(work, &plain(&["send"])).await.unwrap();
+    store.replace_tools(work, &plain(&["send"])).await.unwrap();
     assert_eq!(
         logins(&store, "a").await,
         [login(home, "home", false), login(work, "work", true)]
@@ -131,7 +146,10 @@ async fn a_tool_is_only_found_in_its_own_profile() {
             let id = add_login(&store, &label).await;
             let own: Vec<_> = own.into_iter().collect();
             let tools_of_login: Vec<_> = own.iter().map(String::as_str).collect();
-            store.save_tools(id, &plain(&tools_of_login)).await.unwrap();
+            store
+                .replace_tools(id, &plain(&tools_of_login))
+                .await
+                .unwrap();
             tools.extend(own.into_iter().map(|tool| (profile, label.clone(), tool)));
             members[profile].push(label);
         }
@@ -157,7 +175,7 @@ async fn a_name_that_two_logins_share_is_not_found() {
     let store = open(&database).await;
     for (label, tool) in [("a_", "x"), ("a", "_x")] {
         let id = add_login(&store, label).await;
-        store.save_tools(id, &plain(&[tool])).await.unwrap();
+        store.replace_tools(id, &plain(&[tool])).await.unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "first", &["a_"]).await;
@@ -175,12 +193,15 @@ async fn saving_tools_replaces_the_old_ones() {
     let work = add_login(&store, "work").await;
     let home = add_login(&store, "home").await;
     add_profile(&store, "a", &["work", "home"]).await;
-    store.save_tools(home, &plain(&["x"])).await.unwrap();
+    store.replace_tools(home, &plain(&["x"])).await.unwrap();
 
-    store.save_tools(work, &plain(&["x", "y"])).await.unwrap();
+    store
+        .replace_tools(work, &plain(&["x", "y"]))
+        .await
+        .unwrap();
     // A server may name a tool twice.
     store
-        .save_tools(work, &plain(&["y", "z", "z"]))
+        .replace_tools(work, &plain(&["y", "z", "z"]))
         .await
         .unwrap();
 
@@ -191,6 +212,32 @@ async fn saving_tools_replaces_the_old_ones() {
 }
 
 #[tokio::test]
+async fn two_lists_saved_at_once_never_mix() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    let lists = [["a1", "a2"], ["b1", "b2"]].map(|names| plain(&names));
+
+    for _ in 0..20 {
+        store.replace_tools(work, &plain(&["old"])).await.unwrap();
+        let saves = lists.each_ref().map(|list| store.replace_tools(work, list));
+        for saved in join_all(saves).await {
+            saved.unwrap();
+        }
+        let mut kept = Vec::new();
+        for name in ["a1", "a2", "b1", "b2"] {
+            let tool = find(&store, "a", &format!("work__{name}")).await;
+            kept.extend(tool.map(|_| name));
+        }
+        assert!(
+            [["a1", "a2"], ["b1", "b2"]].contains(&kept[..].try_into().unwrap()),
+            "{kept:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn it_knows_which_tools_want_headers() {
     let database = empty_database().await;
     let store = open(&database).await;
@@ -198,14 +245,14 @@ async fn it_knows_which_tools_want_headers() {
     add_profile(&store, "a", &["work"]).await;
     let wants = async |tool: &str| {
         let found = store.find("a", &format!("work__{tool}")).await.unwrap();
-        found.unwrap().2
+        found.unwrap().wants_headers
     };
 
     // The second time, only that changes. A server may name a tool twice, and either may want them.
     for (x, y) in [(false, true), (true, false)] {
         let tools = [("x", x), ("y", y), ("z", x), ("z", y)];
-        let tools = tools.map(|(tool, wants)| (tool.to_owned(), wants));
-        store.save_tools(work, &tools).await.unwrap();
+        let tools = tools.map(|(name, wants)| tool(name, wants));
+        store.replace_tools(work, &tools).await.unwrap();
         assert_eq!([wants("x").await, wants("y").await], [x, y]);
         assert!(wants("z").await);
     }
@@ -284,15 +331,22 @@ async fn it_can_use_the_tools_that_the_version_before_saved() {
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    store.save_tools(work, &plain(&["x"])).await.unwrap();
-    let wants = async || store.find("a", "work__x").await.unwrap().unwrap().2;
+    store.replace_tools(work, &plain(&["x"])).await.unwrap();
+    let wants = async || {
+        store
+            .find("a", "work__x")
+            .await
+            .unwrap()
+            .unwrap()
+            .wants_headers
+    };
 
     // This is how it saves them.
     database.sql("delete from tools");
     database.sql("insert into tools (login_id, name) select id, 'x' from logins");
     assert!(wants().await);
 
-    store.save_tools(work, &plain(&["x"])).await.unwrap();
+    store.replace_tools(work, &plain(&["x"])).await.unwrap();
     assert!(!wants().await);
 }
 
@@ -398,7 +452,7 @@ async fn odd_text_from_outside_breaks_nothing() {
     // Postgres can't hold the first, or look up the second.
     let odd = ["x\0", &"x".repeat(10_000)];
     let names = plain(&[odd[0], odd[1], "y"]);
-    store.save_tools(work, &names).await.unwrap();
+    store.replace_tools(work, &names).await.unwrap();
 
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
     for name in odd {

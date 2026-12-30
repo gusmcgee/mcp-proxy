@@ -2,7 +2,13 @@
 //!
 //! Nothing about a login is kept between requests, so there is nothing to mix up.
 
-use crate::{api::App, callers::Profile, prompts, store::Login, upstream};
+use crate::{
+    api::App,
+    callers::Profile,
+    prompts,
+    store::{Login, Route},
+    upstream,
+};
 use axum::http::request::Parts;
 use futures_util::future::join_all;
 use rmcp::{
@@ -32,7 +38,7 @@ impl Proxy {
     }
 
     /// What `Store::find` finds, after reading the lists that nobody has read yet.
-    async fn route(&self, profile: &str, name: &str) -> Result<(Login, String, bool), ErrorData> {
+    async fn route(&self, profile: &str, name: &str) -> Result<Route, ErrorData> {
         let store = &self.app.store;
         let find = async || store.find(profile, name).await.map_err(own_problem);
         if let Some(found) = find().await? {
@@ -66,7 +72,7 @@ impl Proxy {
         for (login, list) in logins.iter().zip(&lists) {
             if let Ok(tools) = list {
                 let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
-                let saved = self.app.store.save_tools(login.id, &tools).await;
+                let saved = self.app.store.replace_tools(login.id, &tools).await;
                 saved.map_err(own_problem)?;
             }
         }

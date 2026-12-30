@@ -46,7 +46,7 @@ function Layout() {
   );
 }
 
-function NotFound() {
+export function NotFound() {
   return (
     <>
       <h2 className="text-base">There's no page here</h2>
