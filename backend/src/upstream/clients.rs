@@ -38,6 +38,8 @@ fn client_with(names: impl Resolve + 'static) -> anyhow::Result<reqwest::Client>
         .tls_backend_preconfigured(tls)
         // No connection is kept after its request, so none is ever used for another login.
         .pool_max_idle_per_host(0)
+        // A web proxy would look the names up itself, so the check below wouldn't see where they lead.
+        .no_proxy()
         .redirect(Policy::custom(follow))
         .dns_resolver(names)
         .build()?;

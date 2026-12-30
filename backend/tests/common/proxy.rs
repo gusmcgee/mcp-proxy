@@ -389,9 +389,10 @@ pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     program
         .env("DATABASE_URL", database.url())
         .env("KEY_FILE", folder.join("key"))
-        // Every test server is on this machine, where the proxy of a cloud thread can't reach it.
-        // The first is for names, the second for numbers.
-        .env("NO_PROXY", "*,0.0.0.0/0");
+        // It has to ignore a web proxy, which would look names up without our check. Nothing answers at this one.
+        .envs(["http_proxy", "https_proxy"].map(|name| (name, "http://127.0.0.1:9")))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
     let certificates = folder.join("certificates");
     if certificates.exists() {
         // Cargo can set the second one, which would add the real ones.
