@@ -28,7 +28,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
     <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-4">
       {firstVisit && (
         <>
-          <p>The code is in the terminal where you started the app. If you can't find it, start the app again to get a new one.</p>
+          <p>The code is in the backend's log, which “docker compose logs backend” shows. After a password reset, use the one that the reset printed.</p>
           <Field label="One-time code" value={code} onValue={setCode} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} required />
         </>
       )}
