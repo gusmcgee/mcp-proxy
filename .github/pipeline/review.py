@@ -58,9 +58,14 @@ del ANSWERS["properties"]["answers"]["maxItems"]
 
 
 def read_change(repo, gate, config):
-    names = rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0")
-    shown = [name for name in names if name and not rules.matches(name, config["generated"])]
-    hidden = [name for name in names if name and name not in shown]
+    names = [
+        name for name in rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0") if name
+    ]
+    hidden = [name for name in names if rules.matches(name, config["generated"])]
+    pictures = [
+        name for name in names if name not in hidden and rules.is_picture(repo, [gate["start"], gate["commit"]], [name])
+    ]
+    shown = [name for name in names if name not in hidden + pictures]
     change = (
         rules.git(repo, *rules.DIFF_THAT_HIDES_NOTHING, gate["start"], gate["commit"], "--", *shown) if shown else ""
     )
@@ -69,6 +74,8 @@ def read_change(repo, gate, config):
             "\nAlso changed, but too long to show here. A tool should have made them. Look at one if the change gives you a reason to:\n"
             + "\n".join(hidden)
         )
+    if pictures:
+        change += "\n\nPictures. You can open those that are still there:\n" + "\n".join(pictures)
     return change.encode(errors="replace").decode()
 
 
