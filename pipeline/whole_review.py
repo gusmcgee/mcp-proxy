@@ -28,7 +28,7 @@ def file(repository):
     for finding in json.loads(os.environ["FINDINGS"]):
         print(github.call("POST", f"repos/{repository}/issues", write_issue(finding, os.environ["RUN"]))["html_url"])
     for milestone in json.loads(os.environ["MILESTONES"]):
-        github.call("PATCH", f"repos/{repository}/milestones/{milestone}", {"state": "closed"}, repeat=True)
+        github.call("PATCH", f"repos/{repository}/milestones/{milestone}", {"state": "closed"}, safe_to_repeat=True)
 
 
 if __name__ == "__main__":

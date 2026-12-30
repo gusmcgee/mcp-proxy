@@ -107,7 +107,7 @@ class Main(unittest.TestCase):
                        "GATE": json.dumps(gate()) if gate_text is None else gate_text, "REVIEWED": json.dumps(answers)}
         with mock.patch.object(decide.github, "get", return_value=current), \
                 mock.patch.object(decide.github, "newest_tests", return_value=tests and {"conclusion": tests if tests != "running" else None}), \
-                mock.patch.object(decide.github, "call", side_effect=lambda *call, **_: self.said.append(call)), \
+                mock.patch.object(decide.github, "call", autospec=True, side_effect=lambda *call, **_: self.said.append(call)), \
                 mock.patch.object(decide.github, "comment", comment), \
                 mock.patch.object(decide.github, "output") as self.output, mock.patch.dict("os.environ", environment):
             decide.main(*mode)
@@ -119,7 +119,7 @@ class Main(unittest.TestCase):
         self.assertEqual(self.said[0][2]["context"], "ready for development")
 
     def test_a_pass_for_one_target_is_none_for_another(self):
-        with mock.patch.object(decide.github, "call") as call:
+        with mock.patch.object(decide.github, "call", autospec=True) as call:
             for base in ("development", "main"):
                 decide.set_status("me/app", "abc", base, "Passed", "run")
         self.assertEqual([each.args[2]["context"] for each in call.call_args_list], ["ready for development", "ready for main"])

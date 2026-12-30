@@ -38,7 +38,7 @@ class Write(unittest.TestCase):
 
     def test_the_findings_are_filed_before_the_milestone_is_closed(self):
         found = json.dumps([FINDING, {**FINDING, "title": "Other"}])
-        with mock.patch.object(whole_review.github, "call", return_value={"html_url": "x"}) as call, \
+        with mock.patch.object(whole_review.github, "call", autospec=True, return_value={"html_url": "x"}) as call, \
                 mock.patch.dict("os.environ", FINDINGS=found, MILESTONES="[1]", RUN="run"):
             whole_review.file("me/app")
         self.assertEqual([each.args[:2] for each in call.call_args_list],
@@ -49,7 +49,7 @@ class Write(unittest.TestCase):
         ended = {"title": "Late", "milestone": {"number": 2}, "state": "closed", "labels": []}
         lists = {"issues?state=all": [ended], "milestones?state=open": [{"number": 1}, {"number": 2}]}
         with mock.patch.object(whole_review.github, "pages", lambda path: lists[path.split("/")[-1]]), \
-                mock.patch.object(whole_review.github, "call") as call, \
+                mock.patch.object(whole_review.github, "call", autospec=True) as call, \
                 mock.patch.dict("os.environ", FINDINGS="[]", MILESTONES="[1]", RUN="run"):
             whole_review.file("me/app")
         self.assertEqual([each.args[1] for each in call.call_args_list], ["repos/me/app/milestones/1"])
