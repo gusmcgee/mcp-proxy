@@ -5,7 +5,8 @@
         clippy::unwrap_used,
         clippy::dbg_macro,
         clippy::print_stdout,
-        clippy::let_underscore_must_use
+        clippy::let_underscore_must_use,
+        clippy::mod_module_files
     )
 )]
 
