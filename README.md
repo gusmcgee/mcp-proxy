@@ -26,18 +26,18 @@ Claude Code, Codex and other AI apps each keep their own list of MCP servers. Wi
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Docker](https://docs.docker.com/get-started/get-docker/).
+You need [Docker](https://docs.docker.com/get-started/get-docker/).
 
 ```sh
 git clone https://github.com/gusmcgee/mcp-proxy.git
 cd mcp-proxy
-uv run app.py start
+docker compose up -d
 ```
 
-The first start takes a few minutes. Then:
+The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
-1. Open `http://localhost:8800` and set a password with the one-time code that `start` printed.
-2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-made-up-accounts).
+1. Open `http://localhost:8800` and set a password with that code.
+2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-test-servers).
 3. Copy the profile's URL and add it to your app.
 
    Claude Code, where you then run `/mcp` to sign in:
