@@ -8,53 +8,70 @@ You run it yourself, on any host with Docker. It's at an early stage: each copy 
 
 ## Run it on your own computer
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), which gets the right Python by itself, and a running [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io), and the first time takes a few minutes:
+On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. All it needs is [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
 
 ```
-uv run app.py start
+docker compose up -d
 ```
 
-It prints the dashboard's address, `http://localhost:8800`, and the one-time code to set its password with. Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
+Then open the dashboard at http://localhost:8800. It asks for a one-time code, which is in the backend's log:
 
-**With Podman,** you still need the command `docker` with its parts Compose and Buildx, but Docker itself can stay off. `start` finds Podman by itself and prints an `export` line. Run that line before the `docker` commands below. After Podman restarts, run `start` again.
+```
+docker compose logs backend
+```
+
+Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
 
 | To | Do |
 |---|---|
-| see which part isn't running, and what to do | `uv run app.py check` |
-| stop it | `uv run app.py stop` |
-| update it | `git pull`, then `uv run app.py start` again. It builds the new version first, so the app is only gone for some seconds |
-| use other ports | Change them in `~/.mcp-proxy/settings.json`, then `start`. Apps then need the new address |
+| see what runs | `docker compose ps --all`. The parts `secrets` and `database-user` do one job and end, so `Exited (0)` is right for them |
+| see why something doesn't run | `docker compose logs`, with the part's name behind it |
+| stop it | `docker compose stop` |
+| update it | `git pull`, then `docker compose up -d` again. It builds the new version first, so the app is only gone for some seconds |
+| use other ports | Put `DASHBOARD_PORT=9000` and `APP_PORT=9001` in a file `.env` next to `compose.yaml`, then `docker compose up -d`. Apps then need the new address |
+| set a new password | `docker compose exec backend backend reset-password` prints a one-time code for it, and signs every browser out. Your apps stay connected |
 
-**None of these deletes your data.** The database is in the Docker volume `mcp-proxy_postgres`, and the key that opens its logins is in the folder `~/.mcp-proxy`. Keep that folder: without it the logins can't be opened, and `start` refuses to make a new key for them.
+**None of these deletes your data.** It's in three Docker volumes: `mcp-proxy_postgres` has the database, `mcp-proxy_key` the key that opens its logins, and `mcp-proxy_passwords` the database's passwords. Without the key the logins can't be opened, so the app doesn't start if the database is there and the key isn't.
 
-**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected.
-
-```
-docker exec mcp-proxy-backend-1 backend reset-password
-```
-
-**To begin from nothing,** delete all of it. Nothing brings the logins back after this:
+**To begin from nothing,** delete all of it. Nothing brings the logins back after this. It also helps if the very first start was interrupted and the database doesn't come up:
 
 ```
-docker rm --force $(docker ps --all --quiet --filter label=com.docker.compose.project=mcp-proxy)
-docker volume rm mcp-proxy_postgres
-rm -r ~/.mcp-proxy
+docker compose down
+docker volume rm mcp-proxy_postgres mcp-proxy_key mcp-proxy_passwords
 ```
 
 ## Try it
 
-This starts a second copy of the app with test servers and two made-up accounts, `work` and `home`. It can run beside the real one:
+This starts a second copy of the app with test servers. It can run beside the real one and has its own data:
 
 ```
-uv run test-servers/try.py start
+docker compose -f test-servers/try.yaml up -d
+docker compose -f test-servers/try.yaml logs backend
 ```
 
-It prints the dashboard's address, the one-time code for its password, and the command that adds the app to Claude Code. If something doesn't work, `uv run test-servers/try.py check` says which part isn't running and what to do. `uv run test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
+The second command shows the one-time code for its dashboard, http://localhost:8810. A test server to add there is `http://open-server:8000/mcp`.
 
-`stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
+This adds a profile with two made-up accounts, `work` and `home`, and connects Claude Code to it:
 
 ```
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server && docker builder prune --all
+docker compose -f test-servers/try.yaml run --rm seed
+claude mcp add --transport http mcp-proxy-try http://localhost:8811/p/try/mcp --header "Authorization: Bearer made-up-key-app"
+```
+
+Ask Claude Code to send one message from work and one from home. http://localhost:8812/record shows which account each of them really used.
+
+To delete the copy and its data:
+
+```
+docker compose -f test-servers/try.yaml down
+docker volume rm mcp-proxy-try_postgres mcp-proxy-try_key mcp-proxy-try_passwords
+```
+
+The images and Docker's build cache stay, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
+
+```
+docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server
+docker builder prune --all
 ```
 
 ## Where things are

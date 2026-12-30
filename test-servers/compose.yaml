@@ -1,17 +1,11 @@
-# What try.py adds to the app: two test servers and made-up logins. It builds the images first.
 services:
-  backend:
-    image: mcp-proxy-try-backend
-
-  dashboard:
-    image: mcp-proxy-try-dashboard
-
   test-server: &test-server
-    build: test-servers
     image: mcp-proxy-try-test-server
+    build: test-servers
+    pull_policy: build
     init: true
     environment:
-      ACCOUNTS: ${ACCOUNTS:?}
+      ACCOUNTS: '{"made-up-key-work": "work", "made-up-key-home": "home"}'
     ports:
       - 127.0.0.1:8812:8000
     networks:
@@ -22,7 +16,6 @@ services:
       start_period: 60s
       start_interval: 1s
 
-  # To add on the dashboard, as http://open-server:8000/mcp. It wants no sign-in, and asks before it deletes.
   open-server:
     <<: *test-server
     environment:
@@ -31,16 +24,35 @@ services:
     ports:
       - 127.0.0.1:8813:8000
 
-  # Runs only when it's asked to, and ends when the logins are in the database.
   seed:
-    image: mcp-proxy-try-seed
+    build:
+      context: backend
+      target: seed
+    pull_policy: build
     profiles:
       - seed
+    command:
+      - sh
+      - -c
+      - |
+        seed <<'JSON'
+        {
+          "logins": [
+            { "label": "work", "url": "http://test-server:8000/mcp", "key": "made-up-key-work" },
+            { "label": "home", "url": "http://test-server:8000/mcp", "key": "made-up-key-home" }
+          ],
+          "profiles": [{ "id": "try", "logins": ["work", "home"], "key": "made-up-key-app" }]
+        }
+        JSON
     environment:
-      DATABASE_URL: postgres://postgres@postgres/postgres
-      PGPASSWORD: ${DATABASE_PASSWORD:?}
-      KEY_FILE: /run/secrets/key
-    secrets:
-      - key
+      DATABASE_URL: postgres://backend@postgres/postgres
+      PGPASSFILE: /passwords/backend-pgpass
+      KEY_FILE: /key/key
+    volumes:
+      - key:/key:ro
+      - passwords:/passwords:ro
     networks:
       - database
+    depends_on:
+      backend:
+        condition: service_healthy

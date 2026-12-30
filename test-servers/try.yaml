@@ -1,0 +1,7 @@
+name: mcp-proxy-try
+
+include:
+  - path:
+      - ../compose.yaml
+      - compose.yaml
+    env_file: try.env
