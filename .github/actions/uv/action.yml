@@ -6,8 +6,6 @@ runs:
   steps:
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
-        # The newest version whose checksum comes with this action, so the commit above also fixes uv's version.
         version: latest-known
         require-checksums: true
-        # No script uses a package, so there's nothing to keep.
         enable-cache: false

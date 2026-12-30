@@ -1,7 +1,5 @@
 name: Review the whole app
 
-# Started by an agent when issues.py says so. It reads the whole codebase, files issues and closes the finished milestone.
-
 on:
   workflow_dispatch:
 

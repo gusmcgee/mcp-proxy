@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SETUP = ROOT / ".claude/cloud-setup.sh"
 CLAUDE = "Co-Authored-By: Claude <noreply@anthropic.com>"
-GUS = "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
+MAINTAINER = "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
 SESSION = "Claude-Session: https://claude.ai/code/session_01AbC"
 
 
@@ -18,17 +18,15 @@ class CloudSetup(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        # Stands in for the machine's own git settings, so the test leaves those alone.
         self.env = {
             **os.environ, "GIT_CONFIG_SYSTEM": str(self.folder / "gitconfig"), "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_AUTHOR_NAME": "A", "GIT_AUTHOR_EMAIL": "a@example.com",
             "GIT_COMMITTER_NAME": "A", "GIT_COMMITTER_EMAIL": "a@example.com",
         }
         self.env.pop("GIT_CONFIG_NOSYSTEM", None)
-        # The script writes to HOME, and these stand in for the programs that download and build.
-        self.programs = self.folder / "programs"
-        self.programs.mkdir()
-        self.env |= {"HOME": str(self.folder), "PATH": f"{self.programs}:{os.environ['PATH']}"}
+        self.stand_ins = self.folder / "stand-ins"
+        self.stand_ins.mkdir()
+        self.env |= {"HOME": str(self.folder), "PATH": f"{self.stand_ins}:{os.environ['PATH']}"}
         for program in ["cargo", "docker", "dockerd"]:
             self.stand_in(program, "exit 1")
         self.run_in(self.folder, "git", "init", "-q", "repo")
@@ -40,8 +38,7 @@ class CloudSetup(unittest.TestCase):
         return done.stdout
 
     def stand_in(self, program, then):
-        """Put a program in place that writes down how it was called, and then does this."""
-        path = self.programs / program
+        path = self.stand_ins / program
         path.write_text(f'#!/bin/sh\necho "$(basename "$PWD"): {program} $*" >> "{self.folder}/calls"\n{then}\n')
         path.chmod(0o755)
 
@@ -56,30 +53,32 @@ class CloudSetup(unittest.TestCase):
         self.run_in(self.folder / "repo", "git", "commit", "-q", "--allow-empty", *options)
         return self.run_in(self.folder / "repo", "git", "log", "-1", "--format=%B").strip().split("\n")
 
-    def test_a_commit_credits_gus_beside_claude(self):
-        self.assertEqual(self.commit("-m", f"Add a thing\n\n{CLAUDE}"), ["Add a thing", "", CLAUDE, GUS])
+    def test_a_commit_credits_the_maintainer_beside_claude(self):
+        self.assertEqual(self.commit("-m", f"Add a thing\n\n{CLAUDE}"), ["Add a thing", "", CLAUDE, MAINTAINER])
 
     def test_a_commit_has_no_link_to_the_session(self):
         for message, expected in [
-            (f"Add a thing\n\nWhy.\n\n{CLAUDE}\n{SESSION}", ["Add a thing", "", "Why.", "", CLAUDE, GUS]),
-            (f"Add a thing\n\n{SESSION}", ["Add a thing", "", GUS]),
-            ("Drop the Claude-Session: line", ["Drop the Claude-Session: line", "", GUS]),
+            (f"Add a thing\n\nWhy.\n\n{CLAUDE}\n{SESSION}", ["Add a thing", "", "Why.", "", CLAUDE, MAINTAINER]),
+            (f"Add a thing\n\n{SESSION}", ["Add a thing", "", MAINTAINER]),
+            ("Drop the Claude-Session: line", ["Drop the Claude-Session: line", "", MAINTAINER]),
         ]:
             with self.subTest(message):
                 self.assertEqual(self.commit("-m", message), expected)
 
-    def test_amending_a_commit_credits_gus_only_once(self):
+    def test_amending_a_commit_credits_the_maintainer_only_once(self):
         self.commit("-m", "Add a thing")
-        self.assertEqual(self.commit("--amend", "--no-edit"), ["Add a thing", "", GUS])
+        self.assertEqual(self.commit("--amend", "--no-edit"), ["Add a thing", "", MAINTAINER])
 
     def test_setting_up_twice_changes_nothing(self):
         self.set_up()
-        self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", GUS])
+        self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", MAINTAINER])
 
     def test_failed_downloads_dont_stop_a_thread(self):
-        # In setUp, every one of them failed.
+        for program in ["cargo", "docker", "dockerd"]:
+            self.stand_in(program, "exit 1")
+        self.set_up()
         self.assertIn("backend: cargo test --no-run", self.calls())
-        self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", GUS])
+        self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", MAINTAINER])
 
     def test_slow_downloads_dont_stop_a_thread(self):
         for program in ["cargo", "docker", "dockerd"]:
