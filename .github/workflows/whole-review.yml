@@ -37,7 +37,7 @@ jobs:
       - id: start
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run pipeline/whole_review.py start
+        run: uv run .github/pipeline/whole_review.py start
       - id: review
         if: steps.start.outputs.milestones != '[]'
         uses: ./.github/actions/ask
@@ -65,4 +65,4 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MILESTONES: ${{ needs.review.outputs.milestones }}
           FINDINGS: ${{ needs.review.outputs.findings }}
-        run: uv run pipeline/whole_review.py file
+        run: uv run .github/pipeline/whole_review.py file

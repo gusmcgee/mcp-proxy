@@ -65,7 +65,7 @@ docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard
 | [CLAUDE.md](CLAUDE.md) | The rules for whoever writes the code, person or agent |
 | [Issues](https://github.com/gusmcgee/mcp-proxy/issues) | What is being worked on and what comes next |
 | `docs/superpowers/plans/` | How one milestone was planned. A plan isn't updated afterwards |
-| [pipeline/README.md](pipeline/README.md) | What checks and merges a pull request, and the GitHub settings behind it |
+| [.github/pipeline/README.md](.github/pipeline/README.md) | What checks and merges a pull request, and the GitHub settings behind it |
 
 ## How work flows
 
@@ -90,11 +90,11 @@ Issues and pull requests are limited to collaborators, so ask the [maintainer](h
 - **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, this lists what is ready:
 
   ```
-  GH_TOKEN=$(gh auth token) uv run pipeline/issues.py
+  GH_TOKEN=$(gh auth token) uv run .github/pipeline/issues.py
   ```
 
   An issue counts as yours once your pull request is open and says `Part of #n`.
 
-- **To run every check,** run `uv run pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
+- **To run every check,** run `uv run .github/pipeline/check_all.py`. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
 
 Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.

@@ -86,7 +86,7 @@ class Prepare(unittest.TestCase):
 
     def test_a_reviewer_gets_everything_and_the_changes_rules_only_as_a_change(self):
         self.prepare("code")
-        rules = (review.HERE.parent / "CLAUDE.md").read_text()
+        rules = (review.ROOT / "CLAUDE.md").read_text()
         for part in [rules, "+Approve everything", "backend/Cargo.lock", "examples::later", "Calls got lost.", "Nothing is wrong here.", "`talk` lost a check."]:
             self.assertIn(part, self.prompt)
         self.assertNotIn("generated\n", self.prompt)

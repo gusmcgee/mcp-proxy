@@ -61,7 +61,7 @@ def contain(app, repo, key):
         if set(service.get("security_opt") or []) - {"no-new-privileges", "no-new-privileges:true"}:
             refused.append("a `security_opt` other than `no-new-privileges`")
         if refused:
-            raise AppFailed(f"the service {name} uses {', '.join(sorted(refused))}. If that's safe, allow it in pipeline/running_app.py first.")
+            raise AppFailed(f"the service {name} uses {', '.join(sorted(refused))}. If that's safe, allow it in .github/pipeline/running_app.py first.")
     for name, secret in app.get("secrets", {}).items():
         if secret.get("file") != str(key):
             raise AppFailed(f"the secret {name} isn't the file that KEY_FILE names")

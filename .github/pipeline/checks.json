@@ -1,13 +1,13 @@
 [
-  { "name": "pipeline", "run": ["uv", "run", "python", "-I", "-m", "unittest", "discover", "-s", "pipeline/tests"] },
+  { "name": "pipeline", "run": ["uv", "run", "python", "-I", "-m", "unittest", "discover", "-s", ".github/pipeline/tests"] },
   { "name": "workflows", "run": ["go", "run", "github.com/rhysd/actionlint/cmd/actionlint@v1.7.12", "-shellcheck=", "-pyflakes="] },
   { "name": "known security holes", "run": ["go", "run", "github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1", "scan", "source", "--recursive", "--allow-no-lockfiles", "."] },
   { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "backend" },
   { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "backend" },
   { "name": "test servers", "run": ["npm", "run", "check"], "in": "test-servers" },
   { "name": "trying it out", "run": ["uv", "run", "python", "-m", "unittest", "discover", "-s", "test-servers/tests"] },
-  { "name": "tests", "run": ["uv", "run", "pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] },
-  { "name": "planted bugs", "run": ["uv", "run", "pipeline/planted_bugs.py"] },
+  { "name": "tests", "run": ["uv", "run", ".github/pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] },
+  { "name": "planted bugs", "run": ["uv", "run", ".github/pipeline/planted_bugs.py"] },
   { "name": "forgotten keys", "run": ["go", "run", "github.com/zricethezav/gitleaks/v8@v8.30.1", "git", "--no-banner", "--redact", "--verbose", "--ignore-gitleaks-allow", "--log-opts=--diff-merges=first-parent HEAD", "."] },
   { "name": "dashboard", "run": ["npm", "run", "check"], "in": "dashboard" }
 ]

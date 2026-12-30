@@ -305,7 +305,7 @@ The main risk is a call that goes through the wrong login while everything looks
 - **Database checks run against a live database,** because the copies `sqlx` saves for building offline still pass after a column is gone.
 - **Every bug found becomes a permanent test before its fix merges.**
 - **Tests with a real model report and don't block.** The exception is a call from the wrong login, which stops everything.
-- **The whole app is tested too:** with real Claude Code and Codex, a real browser, the [official MCP tests](https://github.com/modelcontextprotocol/conformance) on old and new versions, and an ARM build before a release. Each joins `pipeline/checks.json` with the milestone that first needs it.
+- **The whole app is tested too:** with real Claude Code and Codex, a real browser, the [official MCP tests](https://github.com/modelcontextprotocol/conformance) on old and new versions, and an ARM build before a release. Each joins `.github/pipeline/checks.json` with the milestone that first needs it.
 
 ## Uses
 
