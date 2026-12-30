@@ -1,4 +1,4 @@
-// Written by types.ts. Don't change it by hand.
+// Written by write-api-types.ts. Don't change it by hand.
 
 export type Answer = {
   approve: boolean;
