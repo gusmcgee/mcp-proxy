@@ -42,6 +42,10 @@ async fn main() -> anyhow::Result<()> {
     let settings = Settings::read()?;
     let setup: Setup = serde_json::from_reader(io::stdin()).context("the setup can't be read")?;
     let store = Store::open(&settings).await?;
+    let already_filled = !store.profiles().await?.is_empty();
+    if already_filled {
+        return Ok(());
+    }
     for login in setup.logins {
         store
             .add_login(&login.label, &login.url, &login.key)

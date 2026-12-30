@@ -1,4 +1,3 @@
-"""Starts, updates and breaks the app the way a person would. Its data and its names are its own, so it never touches the real one."""
 import json
 import re
 import shutil
@@ -36,7 +35,6 @@ class TheApp(unittest.TestCase):
         APP.works("down", "--volumes")
 
     def version(self, file, old, new):
-        """Get a newer version, which differs in this."""
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         newer = folder / "newer"

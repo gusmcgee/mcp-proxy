@@ -42,7 +42,7 @@ docker volume rm mcp-proxy_postgres mcp-proxy_key mcp-proxy_passwords
 
 ## Try it
 
-This starts a second copy of the app with test servers. It can run beside the real one and has its own data:
+This starts a second copy of the app with test servers and two made-up accounts, `work` and `home`. It can run beside the real one and has its own data:
 
 ```
 docker compose -f test-servers/try.yaml up -d
@@ -51,14 +51,15 @@ docker compose -f test-servers/try.yaml logs backend
 
 The second command shows the one-time code for its dashboard, http://localhost:8810. A test server to add there is `http://open-server:8000/mcp`.
 
-This adds a profile with two made-up accounts, `work` and `home`, and connects Claude Code to it:
+The two accounts are in a profile. This connects Claude Code to it:
 
 ```
-docker compose -f test-servers/try.yaml run --rm seed
 claude mcp add --transport http mcp-proxy-try http://localhost:8811/p/try/mcp --header "Authorization: Bearer made-up-key-app"
 ```
 
 Ask Claude Code to send one message from work and one from home. http://localhost:8812/record shows which account each of them really used.
+
+If something doesn't work, `docker compose -f test-servers/try.yaml ps --all` shows which part doesn't run, and `logs` in place of `ps --all` shows why. `Exited (0)` is right for `secrets`, `database-user` and `seed`. Starting again from nothing helps if you can't tell: delete the copy, then start it.
 
 To delete the copy and its data:
 

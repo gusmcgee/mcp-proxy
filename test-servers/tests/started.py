@@ -1,4 +1,3 @@
-"""Runs the same commands that a person would, for a copy of the app with a name of its own."""
 import json
 import os
 import re
@@ -42,7 +41,6 @@ class Copy:
         self.label = f"label=com.docker.compose.project={project}"
 
     def compose(self, *arguments, folder=ROOT):
-        """Return the exit code and everything it printed."""
         files = ["--file", self.file, "--file", "-"]
         return run("docker", "compose", "--project-name", self.project, *files, *arguments, folder=folder, typed=self.override, **self.environment)
 
@@ -65,7 +63,6 @@ class Copy:
         return re.findall(r"(\S+):(\d+)->(\d+)/", docker("ps", "--filter", self.label, "--format", "{{.Ports}}"))
 
     def api(self, path, body=None, secret=""):
-        """Ask what the dashboard's page would ask. A refusal raises an error."""
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {secret}", "Origin": self.dashboard}
         with urlopen(Request(f"{self.dashboard}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30) as answer:
             return json.loads(answer.read() or "null")

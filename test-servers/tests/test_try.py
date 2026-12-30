@@ -1,4 +1,3 @@
-"""Starts the copy with test servers the way a person would. It replaces one that's being tried out on this machine."""
 import json
 import unittest
 from urllib.request import Request, urlopen
@@ -10,7 +9,6 @@ PROFILE = "http://localhost:8811/p/try/mcp"
 
 
 def call(url, authorization, tool, text):
-    """Call a tool as an app on the newest version of MCP would, and return the answer."""
     meta = {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1.0.0"},
@@ -34,11 +32,13 @@ class TryItOut(unittest.TestCase):
             for name, made in app[kind].items():
                 self.assertEqual(made["name"], f"{TRY.project}_{name}")
 
-    def test_it_starts_with_two_accounts_and_two_test_servers(self):
+    def test_every_start_brings_up_two_accounts_and_two_test_servers(self):
         TRY.works("down", "--volumes")
         self.addCleanup(TRY.works, "down", "--volumes")
-        TRY.works("up", "--wait")
-        TRY.works("run", "--rm", "--no-TTY", "seed")
+        for _ in range(2):
+            TRY.works("up", "--detach")
+            self.assertEqual(docker("wait", TRY.container("seed")), "0\n", TRY.works("logs", "seed"))
+        TRY.works("up", "--wait", "dashboard", "test-server", "open-server")
 
         call(PROFILE, "Bearer made-up-key-app", "work__send", "to a colleague")
         call(PROFILE, "Bearer made-up-key-app", "home__send", "to a friend")
