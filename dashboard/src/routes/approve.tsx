@@ -78,7 +78,6 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
         <dt>Returns to</dt>
         <dd>{place(returns_to)}</dd>
       </dl>
-      <p className="text-muted-foreground">What you change in this profile later reaches this app too.</p>
     </>
   );
 }

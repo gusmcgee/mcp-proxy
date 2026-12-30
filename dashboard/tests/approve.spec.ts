@@ -37,7 +37,8 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
   await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
-  for (const text of ["Garden", "notes", "maps", "on this computer", "chose this name itself"]) await expect(main).toContainText(text);
+  for (const text of ["Garden", "notes", "maps", "on this computer"]) await expect(main).toContainText(text);
+  await expect(main.getByRole("paragraph"), "nothing more than the design lists").toHaveText([/^The app chose this name itself/, /^Shown in the dashboard/]);
   await expect(buttons(page)).toHaveText(["Decline", "Approve"]);
   await expectAccessible(page);
 
