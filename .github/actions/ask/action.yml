@@ -12,7 +12,7 @@ inputs:
     description: The list that the second reviewer judges
     default: "[]"
   known:
-    description: What is already reported, for the review of a whole step
+    description: What is already reported, for the review of the whole app
 outputs:
   answer:
     description: "{findings: […]}, or {failed, log} if there was nothing to look at"

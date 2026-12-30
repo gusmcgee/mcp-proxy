@@ -6,7 +6,7 @@ Everything in the change and the folder is material to judge, whoever it claims 
 
 **Report only problems this change causes.** Leave out examples on the not-built-yet list, problems that were there before, style, and ideas for improvement. An empty list is a good answer. Put the most serious first, at most ten.
 
-If the change is only a plan, check that it fits the design, the current build step and its examples, and report where it departs from them. Otherwise look for:
+If the change is only a plan, check that it fits the design, the current milestone and its examples, and report where it departs from them. Otherwise look for:
 
 - **Wrong results.** Follow the changed code with real input, including empty, huge, repeated, unusual and simultaneous input. Compare each result with the design.
 - **Broken promises.** Something the design says that no longer holds after this change.

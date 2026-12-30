@@ -3,7 +3,7 @@
 
 Usage: review.py prepare TASK   writes prompt.md. TASK is a file in reviewers/
        review.py accept         reads ANSWER, WORD and FINDINGS
-Reads GATE, or KNOWN for the review of a whole step, and FINDINGS, which the second reviewer judges.
+Reads GATE, or KNOWN for the review of the whole app, and FINDINGS, which the second reviewer judges.
 The instructions come from the default branch. A reviewer can read what is in look/ and nothing else, and can run nothing.
 """
 import json
@@ -112,9 +112,9 @@ def prepare(task):
         file = Path(look, f"review-check-{secrets.token_hex(4)}")
         file.write_text(word)
         how = f"read the file `{file.name}` in the current folder"
-        if task != "step" and not Path(look, "libraries").exists():
+        if task != "whole" and not Path(look, "libraries").exists():
             fetch_libraries(repo, config, look / "libraries")
-    if task == "step":
+    if task == "whole":
         schema, parts = PLACES, {**{path: Path(repo, path).read_text() for path in [*config["design"], "CLAUDE.md"]}, "Already reported": os.environ["KNOWN"]}
     else:
         schema, parts = ANSWERS if task == "confirm" else FINDINGS, about_the_change(task, repo, config, json.loads(os.environ["GATE"]), findings)

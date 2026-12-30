@@ -54,7 +54,7 @@ class Case(unittest.TestCase):
         self.assertIn(text, " / ".join(verdict["blocked"]))
 
     def assert_checked(self, verdict, text):
-        """The second reviewer looks at it, and Gus isn't asked."""
+        """The second reviewer looks at it, and the maintainer isn't asked."""
         self.assertEqual((verdict["blocked"], verdict["ask"]), ([], []))
         self.assertIn(text, " / ".join(verdict["tests"]))
 
@@ -71,8 +71,8 @@ class Size(Case):
         self.assert_blocked(self.judge(File(APP, added=["x"] * 401, removed=["y"] * 100)), "501 changed lines")
 
     def test_a_plan_on_its_own_may_be_long_and_needs_no_issue(self):
-        plan = File("docs/superpowers/plans/step-1.md", status="A", added=["x"] * 900)
-        verdict = self.judge(plan, body="The plan of step 1")
+        plan = File("docs/superpowers/plans/first.md", status="A", added=["x"] * 900)
+        verdict = self.judge(plan, body="The plan of a milestone")
         self.assert_clean(verdict)
         self.assertIn("code", verdict["reviewers"])
         verdict = self.judge(plan, File(APP, added=["x"]), body="")
@@ -81,13 +81,13 @@ class Size(Case):
 
     def test_a_steps_examples_need_no_issue_because_gus_reads_them_all(self):
         examples = [File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"), File(LIST, added=["examples::new"])]
-        self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="Step 1's examples"), "approved examples")
+        self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="A milestone's examples"), "approved examples")
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
 
     def test_what_needs_no_issue_still_closes_none_that_is_not_built(self):
         body = "Closes #7"
         issues = {7: "`examples::empty_box`"}
-        plan = File("docs/superpowers/plans/step-1.md", status="A", added=["x"])
+        plan = File("docs/superpowers/plans/first.md", status="A", added=["x"])
         for files in ([plan], [File("app/DESIGN.md", added=["x"])]):
             self.assert_blocked(self.judge(*files, body=body, issues=issues), "examples::empty_box isn't built yet")
             self.assert_blocked(self.judge(*files, body="", messages=body, issues=issues), "examples::empty_box isn't built yet")

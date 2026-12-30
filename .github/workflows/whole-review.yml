@@ -1,13 +1,13 @@
-name: Review the whole step
+name: Review the whole app
 
-# Started by an agent when issues.py says so. It reads the whole codebase, files issues and closes the step's milestone.
+# Started by an agent when issues.py says so. It reads the whole codebase, files issues and closes the finished milestone.
 
 on:
   workflow_dispatch:
 
 permissions: {}
 
-concurrency: step-review
+concurrency: whole-review
 
 env:
   REPOSITORY: ${{ github.repository }}
@@ -24,7 +24,7 @@ jobs:
       contents: read
       issues: read
     outputs:
-      steps: ${{ steps.start.outputs.steps }}
+      milestones: ${{ steps.start.outputs.milestones }}
       findings: ${{ steps.review.outputs.findings }}
     steps:
       - uses: actions/checkout@v7
@@ -38,18 +38,18 @@ jobs:
       - id: start
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run pipeline/step_review.py start
+        run: uv run pipeline/whole_review.py start
       - id: review
-        if: steps.start.outputs.steps != '[]'
+        if: steps.start.outputs.milestones != '[]'
         uses: ./.github/actions/ask
         with:
-          task: step
+          task: whole
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           known: ${{ steps.start.outputs.known }}
 
   file:
     needs: review
-    if: needs.review.outputs.steps != '[]'
+    if: needs.review.outputs.milestones != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -63,6 +63,6 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STEPS: ${{ needs.review.outputs.steps }}
+          MILESTONES: ${{ needs.review.outputs.milestones }}
           FINDINGS: ${{ needs.review.outputs.findings }}
-        run: uv run pipeline/step_review.py file
+        run: uv run pipeline/whole_review.py file

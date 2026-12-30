@@ -1,7 +1,7 @@
 name: Update Superpowers
 
 # Opens a pull request when obra/superpowers tags a newer release.
-# Gus has to approve it, because skills are instructions Claude follows. Then GitHub merges it.
+# The maintainer has to approve it, because skills are instructions Claude follows. Then GitHub merges it.
 # Closing the pull request without merging skips that version.
 
 on:
@@ -78,7 +78,7 @@ jobs:
             --title "Update Superpowers to $latest" \
             --body "Updates the copied skills from $current to $latest. [Upstream changes]($UPSTREAM/compare/$current...$latest).
 
-          These files are instructions Claude follows, so Gus has to approve them. GitHub then merges this. Close it without merging to skip this version."
+          These files are instructions Claude follows, so the maintainer has to approve them. GitHub then merges this. Close it without merging to skip this version."
           gh pr merge "$branch" --auto --squash
           # GitHub starts neither tests nor a review for a pull request that a workflow opened. This does.
           gh workflow run ci.yml --ref "$branch"

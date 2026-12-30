@@ -7,7 +7,7 @@
 //!   It isn't part of the app. A profile's key is the one that its app uses.
 //! - A profile's URL is PUBLIC_ADDRESS/p/ID/mcp.
 //!
-//! From step 2 on, `backend` also reads:
+//! For the dashboard and app sign-in, `backend` also reads:
 //! - PUBLIC_ADDRESS, what apps use, without a path. DASHBOARD_PORT, the dashboard's port on the same host.
 //! - LISTEN_DASHBOARD, where it serves `/api` for the dashboard's web server and nobody else.
 //! - TEST_CLOCK, in debug builds only: a file with the number of seconds to add to the time, read at every use.

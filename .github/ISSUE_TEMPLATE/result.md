@@ -1,6 +1,6 @@
 ---
 name: A result
-about: One thing Gus would notice, with the examples that show it works
+about: One thing a user would notice, with the examples that show it works
 labels: triage
 ---
 

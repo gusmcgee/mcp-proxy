@@ -1,10 +1,10 @@
 #!/usr/bin/env -S uv run --script
-"""Review the whole codebase at the end of a build step, and file what it finds as issues to be sorted.
+"""Review the whole codebase at the end of a milestone, and file what it finds as issues to be sorted.
 
-A step's milestone is closed once its review is filed. That is the record that the review took place.
+A milestone is closed once its review is filed. That is the record that the review took place.
 
-Usage: step_review.py start   says which steps wait for their review, and what is already reported
-       step_review.py file    files the issues from FINDINGS, and closes STEPS
+Usage: whole_review.py start   says which milestones wait for their review, and what is already reported
+       whole_review.py file    files the issues from FINDINGS, and closes MILESTONES
 Both read REPOSITORY.
 """
 import json
@@ -23,22 +23,22 @@ def reported(issues):
 
 def write_issue(finding, run):
     places = "\n".join(f"- {plain(place)}" for place in finding["places"])
-    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a step]({run}). It waits to be sorted. The rules for that are in CLAUDE.md."
+    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a milestone]({run}). It waits to be sorted. The rules for that are in CLAUDE.md."
     return {"title": plain(finding["title"])[:200], "body": body, "labels": ["triage"]}
 
 
 def start(repository):
-    # Taken now, because a step that ends while Claude reads isn't in what it reads.
+    # Taken now, because a milestone that ends while Claude reads isn't in what it reads.
     issues = read_issues(repository)
-    github.output("steps", [step["number"] for step in finished(github.pages(f"repos/{repository}/milestones?state=open"), issues)])
+    github.output("milestones", [milestone["number"] for milestone in finished(github.pages(f"repos/{repository}/milestones?state=open"), issues)])
     github.output("known", reported(issues))
 
 
 def file(repository):
     for finding in json.loads(os.environ["FINDINGS"]):
         print(github.call("POST", f"repos/{repository}/issues", write_issue(finding, os.environ["RUN"]))["html_url"])
-    for step in json.loads(os.environ["STEPS"]):
-        github.call("PATCH", f"repos/{repository}/milestones/{step}", {"state": "closed"}, repeat=True)
+    for milestone in json.loads(os.environ["MILESTONES"]):
+        github.call("PATCH", f"repos/{repository}/milestones/{milestone}", {"state": "closed"}, repeat=True)
 
 
 if __name__ == "__main__":

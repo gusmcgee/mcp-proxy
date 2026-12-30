@@ -25,7 +25,7 @@ def message(pull, comments):
     base, mark = pull["base"]["ref"], f"<!-- conflict {pull['head']['sha']} -->"
     if pull["mergeable"] is not False or any(comment["user"]["login"] == BOT and mark in comment["body"] for comment in comments):
         return None
-    return f"**This has a conflict with `{base}`.** If you wrote this, merge `{base}` into this branch and push, even if it waits for Gus.\n\n{mark}"
+    return f"**This has a conflict with `{base}`.** If you wrote this, merge `{base}` into this branch and push, even if it waits for the maintainer.\n\n{mark}"
 
 
 def main():

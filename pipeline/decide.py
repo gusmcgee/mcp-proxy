@@ -2,7 +2,7 @@
 """Turn what the rules and the reviewers found into one decision, and say it on the pull request.
 
 Usage: decide.py            reads GATE, and REVIEWED (how the reviewers' job ended and what each one answered)
-       decide.py approved   after Gus pressed the button
+       decide.py approved   after the maintainer pressed the button
 Both read REPOSITORY, PULL, COMMIT, BASE and RUN.
 """
 import json
@@ -14,7 +14,7 @@ import github
 
 BOT = "github-actions[bot]"
 # What GitHub shows next to the merge button. Only "success" lets it merge.
-STATUS = {"running": "pending", "Passed": "success", "Blocked": "failure", "Waits for Gus": "pending", "Couldn't be judged": "error"}
+STATUS = {"running": "pending", "Passed": "success", "Blocked": "failure", "Waits for the maintainer": "pending", "Couldn't be judged": "error"}
 
 
 def read(text):
@@ -46,7 +46,7 @@ def decide(gate, reviewed):
     blocking += [{"title": answer["failed"], "why": "So it couldn't be reviewed.", "rule": "", "line_text": "", "log": answer["log"]} for answer in answers.values() if "failed" in answer]
     if blocking:
         return "Blocked", [], blocking, remarks
-    return "Waits for Gus" if verdict["ask"] else "Passed", verdict["ask"], [], remarks
+    return "Waits for the maintainer" if verdict["ask"] else "Passed", verdict["ask"], [], remarks
 
 
 def plain(text):
@@ -78,10 +78,10 @@ def comment(decision, reasons, blocking, remarks, commit, run):
     lines = [f"**{decision}** `{commit[:7]}`"]
     if reasons:
         lines.append("\n".join(f"- {reason}" for reason in reasons[:20]))
-    if decision == "Waits for Gus":
+    if decision == "Waits for the maintainer":
         lines.append(f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges, and nothing is deployed: that's only GitHub's name for the button.")
         lines.append("**No, or a question:** say so in the project chat.")
-        lines.append("If you wrote this, don't push to it or edit it until Gus answers. That would ask Gus again.")
+        lines.append("If you wrote this, don't push to it or edit it until the maintainer answers. That would ask again.")
     if decision == "Couldn't be judged":
         lines.append(f"[The run]({run}) says why. If you wrote this, start the review again as CLAUDE.md says. The Claude plan's limit may have to reset first.")
     lines += map(show_finding, blocking)
@@ -116,16 +116,16 @@ def main(*mode):
     tests = tests_of(repository, number, commit, base)
     if mode:
         found = ("Passed", [], [], [])
-        text = f"**Approved by Gus** `{commit[:7]}`"
+        text = f"**Approved by the maintainer** `{commit[:7]}`"
     else:
         found = decide(json.loads(os.environ["GATE"] or "null"), json.loads(os.environ["REVIEWED"]))
         text = comment(*found, commit, run)
     print(text)
-    if not tests or tests != "success" and found[0] in ("Passed", "Waits for Gus"):
+    if not tests or tests != "success" and found[0] in ("Passed", "Waits for the maintainer"):
         print("The pull request changed meanwhile, so this doesn't count any more.")
         return
     set_status(repository, commit, base, found[0], run)
-    github.output("decision", found[0])  # Before the comment, so that Gus's button is there even if that fails.
+    github.output("decision", found[0])  # Before the comment, so that the maintainer's button is there even if that fails.
     github.comment(repository, number, text)
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 """Take the "Requested by" line out of every open pull request's description. Reads REPOSITORY.
 
-Claude's project threads are told to put it there, no setting turns it off, and its link only opens for Gus.
+Claude's project threads are told to put it there, no setting turns it off, and its link only opens for the maintainer.
 """
 import os
 import re

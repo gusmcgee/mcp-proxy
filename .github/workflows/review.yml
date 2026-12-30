@@ -141,10 +141,10 @@ jobs:
       - id: decide
         run: uv run pipeline/decide.py
 
-  # Starts only when Gus presses the button. Once, because a newer review may have ended differently.
+  # Starts only when the maintainer presses the button. Once, because a newer review may have ended differently.
   approved:
     needs: [rules, decision]
-    if: ${{ !cancelled() && needs.decision.outputs.decision == 'Waits for Gus' && github.run_attempt == 1 }}
+    if: ${{ !cancelled() && needs.decision.outputs.decision == 'Waits for the maintainer' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
