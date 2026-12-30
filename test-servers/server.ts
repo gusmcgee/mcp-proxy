@@ -1,6 +1,6 @@
 // An MCP server with made-up accounts. It keeps its own record of every request, and tests judge the proxy by that.
 import { createServer } from "node:http";
-import { toNodeHandler } from "@modelcontextprotocol/node";
+import { pipeline } from "node:stream/promises";
 import { acceptedContent, createMcpHandler, inputRequired, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
@@ -13,7 +13,7 @@ const record: { account: string | null; method?: string; tool?: string; text?: s
 /** What was deleted, after a yes. */
 const deleted: string[] = [];
 
-const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
+const mcp = createMcpHandler(({ authInfo }) => {
   const account = authInfo!.clientId;
   const server = new McpServer({ name: "test-server", version: "1.0.0" });
   const text = z.string();
@@ -51,7 +51,7 @@ const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
       inputRequired({ inputRequests: { page: inputRequired.elicitUrl({ message: `Open ${text}?`, url: "https://example.com" }) } }));
   }
   return server;
-}));
+});
 
 createServer(async (request, response) => {
   if (request.url === "/record") return response.end(JSON.stringify(record));
@@ -62,5 +62,11 @@ createServer(async (request, response) => {
   const account = accounts[key] ?? null;
   record.push({ account, method: message.method, tool: message.params?.name, text: message.params?.arguments?.text });
   if (!account) return response.writeHead(401).end();
-  await mcp(Object.assign(request, { auth: { token: key, clientId: account, scopes: [] } }), response, message);
+  // The library takes and gives what `fetch` does.
+  const { method, headers } = request as { method: string; headers: Record<string, string> };
+  const asked = new Request(`http://${headers.host}${request.url}`, { method, headers, body: body || undefined });
+  const answer = await mcp.fetch(asked, { authInfo: { token: key, clientId: account, scopes: [] }, parsedBody: message });
+  response.writeHead(answer.status, Object.fromEntries(answer.headers));
+  // An app may leave in the middle of an answer.
+  await pipeline(answer.body ?? [], response).catch(() => {});
 }).listen(8000);

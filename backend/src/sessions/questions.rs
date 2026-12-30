@@ -62,6 +62,11 @@ impl SessionManager for Sessions {
         self.0.has_session(id).await
     }
 
+    /// The library's answer without this is always no. Then a session that ends during a request isn't brought back.
+    fn is_session_gone(&self, error: &Self::Error) -> bool {
+        self.0.is_session_gone(error)
+    }
+
     async fn close_session(&self, id: &SessionId) -> Result<(), Self::Error> {
         self.0.close_session(id).await
     }
@@ -152,5 +157,17 @@ fn add(id: &mut RequestId, number: i64) {
     };
     if let Some(old) = old {
         *id = NumberOrString::Number(old.wrapping_add(number));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_ended_session_is_known_to_be_gone() {
+        let sessions = Sessions::default();
+        let ended = sessions.create_standalone_stream(&"ended".into()).await;
+        assert!(sessions.is_session_gone(&ended.err().unwrap()));
     }
 }

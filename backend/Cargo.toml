@@ -13,7 +13,7 @@ chacha20poly1305 = "0.11.0"
 futures-util = "0.3"
 getrandom = "0.4.4"
 reqwest = { version = "0.13.5", default-features = false }
-rmcp = { version = "=3.17.0", default-features = false, features = ["client", "elicitation", "reqwest", "server", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
+rmcp = { version = "=3.17.1", default-features = false, features = ["client", "elicitation", "reqwest", "server", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 rustls-platform-verifier = "0.7.1"
 secrecy = { version = "0.10.3", features = ["serde"] }
