@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
           # All commits, because a forgotten key stays public after a later commit removes it.
           fetch-depth: 0
+      - uses: ./.github/actions/uv
       - uses: actions/cache/restore@v6
         id: cache
         with:
@@ -50,7 +51,7 @@ jobs:
             */target
           key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
           restore-keys: ${{ matrix.name }}-
-      - run: python3 pipeline/check_all.py ${{ matrix.checks }}
+      - run: uv run pipeline/check_all.py ${{ matrix.checks }}
         # Shorter than the job's limit, which would count as cancelled, and then nobody would hear about it.
         timeout-minutes: 20
         env:

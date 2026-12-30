@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Turn what the rules and the reviewers found into one decision, and say it on the pull request.
 
 Usage: decide.py            reads GATE, and REVIEWED (how the reviewers' job ended and what each one answered)

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Run a Rust project's tests and judge them against its not-built-yet list.
 
 Usage: run_tests.py PROJECT_DIR LIST_FILE

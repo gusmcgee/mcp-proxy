@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Plant each bug in planted-bugs/ in a copy of the code, and make sure that its test notices.
 
 Usage: planted_bugs.py [TOP_FOLDER]

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Run every check in checks.json, or only the ones named.
 
 Usage: check_all.py [--list FILE] [NAME ...]

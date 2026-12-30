@@ -46,7 +46,8 @@ Whoever wrote the example tests doesn't build the code for them.
 
 ## Checks
 
-- `python3 pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same checks, side by side.
+- `uv run pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same checks, side by side.
+- Run Python only through `uv run`, never `python3` or `pip`. It gets the version in `.python-version` by itself.
 - Every test must fail when the code it covers is wrong.
 - Plain `cargo test` must work on a clean machine that has Docker. Tests start what they need themselves, such as Postgres.
 - A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
@@ -73,7 +74,7 @@ The skills expect someone who answers. Here nobody does, so these rules come fir
 
 No person reads the code. Scripts and Claude reviewers on GitHub judge each pull request, and a comment on it says the result.
 
-- `python3 pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it.
+- `uv run pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it.
 - Work merges into `development`. `main` is the last finished step, and only moves at a checkpoint: see `pipeline/README.md`.
 - One task, one branch, one pull request, at most 500 changed lines without tests. Say `Part of #n` in the description, or `Closes #n` when it finishes the issue: its last example passes, or it has none.
 - Don't tick boxes in plan files. Rulings and leftovers go on the issue.

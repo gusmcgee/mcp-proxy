@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Review the whole codebase at the end of a build step, and file what it finds as issues to be sorted.
 
 A step's milestone is closed once its review is filed. That is the record that the review took place.
