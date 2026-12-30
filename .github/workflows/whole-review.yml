@@ -14,6 +14,7 @@ env:
 
 jobs:
   review:
+    name: Claude's review
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -48,6 +49,7 @@ jobs:
           known: ${{ steps.start.outputs.known }}
 
   file:
+    name: File issues and close the milestone
     needs: review
     if: needs.review.outputs.milestones != '[]'
     runs-on: ubuntu-24.04

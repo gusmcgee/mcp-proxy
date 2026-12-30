@@ -18,6 +18,7 @@ concurrency: update-superpowers
 
 jobs:
   update:
+    name: Look for a newer release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
