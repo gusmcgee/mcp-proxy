@@ -1,16 +1,12 @@
-//! The proxy itself, used from outside like any app would.
-
 use super::*;
 
-/// Sends the requests. Making one takes a while, so calls that each made their own wouldn't really come at once.
-pub(super) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(super) static CLIENT_FOR_CALLS_AT_ONCE: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .pool_max_idle_per_host(0)
         .build()
         .unwrap()
 });
 
-/// The backend and its database, and the dashboard if the test uses one.
 pub struct Proxy {
     backend: Child,
     pub(super) ports: Ports,
@@ -19,7 +15,6 @@ pub struct Proxy {
     dashboard: Option<Container>,
 }
 
-/// Where the backend listens, and where the dashboard is.
 pub(super) struct Ports {
     pub(super) apps: u16,
     pub(super) api: u16,
@@ -27,7 +22,6 @@ pub(super) struct Ports {
 }
 
 impl Proxy {
-    /// The logins named in `profile` go in the profile, the others only in another one.
     pub async fn start(server: &TestServer, logins: &[Login], profile: &[&str]) -> Self {
         let others: Vec<_> = logins
             .iter()
@@ -47,12 +41,10 @@ impl Proxy {
         Self::start_with(&json!({ "logins": logins, "profiles": profiles })).await
     }
 
-    /// Starts with this input for `seed`.
     pub async fn start_with(setup: &Value) -> Self {
         Self::start_trusting(setup, None).await
     }
 
-    /// Starts on a system that has these certificates, as one text, instead of the ones that are really there.
     pub async fn start_trusting(setup: &Value, certificates: Option<&str>) -> Self {
         Self::start_new(|database, folder| {
             if let Some(certificates) = certificates {
@@ -72,16 +64,14 @@ impl Proxy {
         .await
     }
 
-    /// Starts as on the first day, with a dashboard and nothing in the database.
     pub async fn start_empty() -> Self {
-        // First, so nothing has to stop when it can't be built.
-        let image = &*DASHBOARD;
+        let built_before_anything_starts = &*DASHBOARD;
         let mut proxy = Self::start_new(|_, _| ()).await;
         proxy.dashboard = Some(Container::start(&[
             "--network=host",
             &format!("--env=LISTEN=:{}", proxy.ports.dashboard),
             &format!("--env=BACKEND=127.0.0.1:{}", proxy.ports.api),
-            image,
+            built_before_anything_starts,
         ]));
         wait_for("The dashboard", async || {
             let page = reqwest::get(proxy.dashboard()).await.ok()?;
@@ -98,9 +88,9 @@ impl Proxy {
         fs::write(folder.join("key"), [7; 32]).unwrap();
         fill(&database, &folder);
         let ports = Ports {
-            apps: free_port(),
-            api: free_port(),
-            dashboard: free_port(),
+            apps: port_that_stays_free(),
+            api: port_that_stays_free(),
+            dashboard: port_that_stays_free(),
         };
         Self {
             backend: start_backend(&database, &folder, &ports).await,
@@ -111,7 +101,6 @@ impl Proxy {
         }
     }
 
-    /// Stops the backend and the database without warning, and starts them again.
     pub async fn restart(&mut self) {
         self.backend.kill().unwrap();
         self.backend.wait().unwrap();
@@ -120,7 +109,6 @@ impl Proxy {
         self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
     }
 
-    /// Makes the backend believe that this much more time has passed.
     pub fn wait_an_hour(&self) {
         let clock = self.folder.join("clock");
         let already = fs::read_to_string(&clock).unwrap_or("0".into());
@@ -128,12 +116,10 @@ impl Proxy {
         fs::write(clock, seconds.to_string()).unwrap();
     }
 
-    /// The dashboard's address.
     pub fn dashboard(&self) -> String {
         format!("http://localhost:{}", self.ports.dashboard)
     }
 
-    /// The one-time code for the first visit.
     pub fn code(&self) -> String {
         let logs = self.logs();
         let (_, rest) = logs
@@ -148,14 +134,13 @@ impl Proxy {
 
     pub async fn start_database(&self) {
         docker(&["start", self.database.id()]);
-        self.database.wait().await;
+        self.database.wait_for_its_port().await;
     }
 
     pub fn sql(&self, statement: &str) {
         self.database.sql(statement);
     }
 
-    /// Keeps everyone else from reading this table for so long, starting when this returns.
     pub fn block(&self, table: &str, time: Duration) -> thread::JoinHandle<()> {
         let lock = format!(
             "begin; lock table {table}; select pg_sleep({}); commit",
@@ -165,14 +150,15 @@ impl Proxy {
         let blocked = thread::spawn(move || {
             run(&mut psql);
         });
-        self.sql(&format!(
+        let wait_until_locked = format!(
             "do $$ begin
                while not exists (
                  select from pg_locks
                  where relation = '{table}'::regclass and mode = 'AccessExclusiveLock' and granted
                ) loop perform pg_sleep(0.05); end loop;
              end $$"
-        ));
+        );
+        self.sql(&wait_until_locked);
         blocked
     }
 
@@ -180,7 +166,6 @@ impl Proxy {
         format!("{}/p/{PROFILE}/mcp", self.ports.public())
     }
 
-    /// Whether `backend health` finds nothing wrong.
     pub fn healthy(&self) -> bool {
         let mut health = program("backend", &self.database, &self.folder);
         let done = health
@@ -190,7 +175,6 @@ impl Proxy {
         done.unwrap().status.success()
     }
 
-    /// Everything the backend and the database have logged.
     pub fn logs(&self) -> String {
         let database = Command::new("docker")
             .args(["logs", self.database.id()])
@@ -200,12 +184,10 @@ impl Proxy {
             + &String::from_utf8_lossy(&database.stderr)
     }
 
-    /// Everything the database holds.
     pub fn stored(&self) -> String {
         self.database.stored()
     }
 
-    /// Sends one MCP request with exactly this header, as an app on the newest version would.
     pub async fn send(
         &self,
         authorization: Option<&str>,
@@ -219,7 +201,6 @@ impl Proxy {
         self.send_with(&headers, method, parameters).await
     }
 
-    /// Sends one MCP request with these headers besides the usual ones.
     pub async fn send_with(
         &self,
         headers: &[(&str, &str)],
@@ -229,7 +210,6 @@ impl Proxy {
         Self::send_to(&self.url(), headers, method, parameters).await
     }
 
-    /// The same, to the profile with this URL.
     pub async fn send_to(
         url: &str,
         headers: &[(&str, &str)],
@@ -242,7 +222,7 @@ impl Proxy {
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
             "io.modelcontextprotocol/clientCapabilities": { "elicitation": {} },
         });
-        let mut request = CLIENT
+        let mut request = CLIENT_FOR_CALLS_AT_ONCE
             .post(url)
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2026-07-28")
@@ -261,12 +241,11 @@ impl Proxy {
             .expect("the proxy didn't answer");
         let status = response.status();
         let text = response.text().await.unwrap();
-        // The answer is JSON, or the last event of a stream.
-        let answer = text
+        let last_event = text
             .lines()
             .filter_map(|line| line.strip_prefix("data:"))
-            .next_back()
-            .unwrap_or(&text);
+            .next_back();
+        let answer = last_event.unwrap_or(&text);
         Reply {
             status,
             message: serde_json::from_str(answer).unwrap_or_default(),
@@ -274,14 +253,12 @@ impl Proxy {
         }
     }
 
-    /// Asks for the tools of the profile with this URL, with an app's access.
     pub async fn list_tools(url: &str, token: &str) -> Reply {
         let authorization = format!("Bearer {token}");
         let headers = [("authorization", &*authorization)];
         Self::send_to(url, &headers, "tools/list", json!({})).await
     }
 
-    /// Sends a request to the dashboard without its page, from someone who isn't signed in.
     pub async fn ask(&self, method: &str, path: &str, body: &Value) -> Reply {
         let method = method.parse().unwrap();
         let request = reqwest::Client::new()
@@ -298,14 +275,12 @@ impl Proxy {
         }
     }
 
-    /// Makes a call with the app's own key.
     pub async fn call(&self, call: &Call) -> Reply {
         let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
         self.send(Some(&format!("Bearer {APP_KEY}")), "tools/call", parameters)
             .await
     }
 
-    /// The names of the tools that an app sees.
     pub async fn tools(&self) -> Vec<String> {
         let reply = self
             .send(Some(&format!("Bearer {APP_KEY}")), "tools/list", json!({}))
@@ -319,7 +294,6 @@ impl Proxy {
             .collect()
     }
 
-    /// Has the real Claude Code make these calls in one go, and returns whether it says that each went well.
     pub fn claude_code(&self, calls: &[Call]) -> Vec<bool> {
         let uses: Vec<_> = calls
             .iter()
@@ -338,16 +312,18 @@ impl Proxy {
         ]);
         tool_results(&output)
             .into_iter()
-            .map(|(worked, _)| worked)
+            .map(|outcome| outcome.worked)
             .collect()
     }
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        // The reason is often only in the log, which goes away with the test.
         if thread::panicking() {
-            println!("What the proxy and its database logged:\n{}", self.logs());
+            println!(
+                "What the proxy and its database logged, which goes away now:\n{}",
+                self.logs()
+            );
         }
         let _ = self.backend.kill();
         let _ = self.backend.wait();
@@ -359,7 +335,6 @@ impl Drop for Proxy {
 pub struct Reply {
     pub status: StatusCode,
     pub message: Value,
-    /// The answer as it came.
     pub text: String,
 }
 
@@ -369,22 +344,22 @@ impl Reply {
     }
 }
 
-/// One of the backend's programs, set up for this database.
+const WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK: &str = "http://127.0.0.1:9";
+
 pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
-    // Asked for while running, so the tests also compile before the program exists.
     let path = env::var(format!("CARGO_BIN_EXE_{name}"))
         .unwrap_or_else(|_| panic!("the program `{name}` doesn't exist yet"));
     let mut program = Command::new(path);
     program
         .env("DATABASE_URL", database.url())
         .env("KEY_FILE", folder.join("key"))
-        // It has to ignore a web proxy, which would look names up without our check. Nothing answers at this one.
-        .envs(["http_proxy", "https_proxy"].map(|name| (name, "http://127.0.0.1:9")))
+        .env("http_proxy", WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK)
+        .env("https_proxy", WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK)
         .env_remove("NO_PROXY")
         .env_remove("no_proxy");
     let certificates = folder.join("certificates");
     if certificates.exists() {
-        // Cargo can set the second one, which would add the real ones.
+        // Cargo can set SSL_CERT_DIR, which adds the system's certificates.
         program
             .env("SSL_CERT_FILE", certificates)
             .env_remove("SSL_CERT_DIR");
@@ -397,13 +372,11 @@ impl Ports {
         format!("127.0.0.1:{}", self.apps)
     }
 
-    /// What apps use.
     pub(super) fn public(&self) -> String {
         format!("http://localhost:{}", self.apps)
     }
 }
 
-/// Returns the program once it says that it listens.
 async fn start_backend(database: &Database, folder: &Path, ports: &Ports) -> Child {
     let log = fs::File::options()
         .create(true)

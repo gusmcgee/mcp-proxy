@@ -3,7 +3,7 @@ mod common;
 use backend::settings::Addresses;
 use common::*;
 use serde_json::json;
-use std::process::Command;
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::Command};
 
 #[tokio::test]
 async fn only_the_public_name_is_answered() {
@@ -147,4 +147,20 @@ fn every_address_comes_from_the_public_one() {
         assert_eq!(addresses.dashboard, dashboard);
         assert_eq!(addresses.profile("k3v9"), format!("{own}/p/k3v9/mcp"));
     }
+}
+
+#[test]
+fn a_setting_that_isnt_text_is_refused_without_repeating_it() {
+    let password_in_latin_1 = [MARKERS[0].as_bytes(), b"\xe9"].concat();
+    let done = Command::new(env!("CARGO_BIN_EXE_backend"))
+        .env_clear()
+        .env("LISTEN", OsString::from_vec(password_in_latin_1))
+        .output()
+        .unwrap();
+    let error = String::from_utf8(done.stderr).unwrap();
+    assert!(
+        error.contains("LISTEN isn't set, or isn't plain text"),
+        "{error}"
+    );
+    assert!(!error.contains(MARKERS[0]), "{error}");
 }

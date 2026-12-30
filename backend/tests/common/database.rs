@@ -1,14 +1,10 @@
-//! A Postgres for one test, and the logins to put in it.
-
 use super::*;
 
-/// A login to put in the database: its label, and the account whose key it holds.
 pub struct Login {
     pub label: &'static str,
     pub account: &'static str,
 }
 
-/// Logins that each hold their own account's key.
 pub fn logins(labels: &[&'static str]) -> Vec<Login> {
     labels
         .iter()
@@ -19,25 +15,23 @@ pub fn logins(labels: &[&'static str]) -> Vec<Login> {
         .collect()
 }
 
-/// A Postgres of its own, which goes away with the test.
 pub struct Database {
     container: Container,
     port: u16,
 }
 
-/// A database with nothing in it, not even tables.
 pub async fn empty_database() -> Database {
-    let port = free_port();
+    let port = port_that_stays_free();
+    let loses_data_only_in_a_power_cut = "fsync=off";
     let container = Container::start(&[
         &format!("--publish=127.0.0.1:{port}:5432"),
         "--env=POSTGRES_PASSWORD=postgres",
         POSTGRES,
-        // Nobody needs its data after a power cut, and waiting for the disk takes time.
         "-c",
-        "fsync=off",
+        loses_data_only_in_a_power_cut,
     ]);
     let database = Database { container, port };
-    database.wait().await;
+    database.wait_for_its_port().await;
     database
 }
 
@@ -53,7 +47,6 @@ impl Database {
         )
     }
 
-    /// Runs SQL without going through any of our own code.
     pub fn sql(&self, statement: &str) {
         run(&mut self.psql(statement));
     }
@@ -65,13 +58,11 @@ impl Database {
         psql
     }
 
-    /// Everything it holds.
     pub fn stored(&self) -> String {
         docker(&["exec", self.id(), "pg_dumpall", "--username=postgres"])
     }
 
-    pub(super) async fn wait(&self) {
-        // While it sets itself up, it answers on its socket but not on the network yet.
+    pub(super) async fn wait_for_its_port(&self) {
         wait_for("Postgres", async || {
             sqlx::PgConnection::connect(&self.url()).await.ok()
         })

@@ -1,5 +1,3 @@
-//! The sessions of apps that speak an older version.
-
 use super::Store;
 use crate::{callers::Caller, clock};
 use async_trait::async_trait;
@@ -9,13 +7,11 @@ use rmcp::transport::streamable_http_server::session::{
 use sqlx::types::Json;
 use time::{Duration, OffsetDateTime};
 
-/// A session that was last used before this has expired.
-fn expired() -> OffsetDateTime {
+fn a_week_ago() -> OffsetDateTime {
     clock::now() - Duration::weeks(1)
 }
 
 impl Store {
-    /// Says whose a new session is. Without that, nobody can use it.
     pub async fn give_app_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
         let given =
             sqlx::query("update app_sessions set caller = $2 where id = $1 and caller is null")
@@ -26,7 +22,6 @@ impl Store {
         Ok(given.rows_affected() == 1)
     }
 
-    /// Whether this app may use the session. If so, that counts as a use.
     pub async fn use_app_session(&self, id: &str, caller: &Caller) -> anyhow::Result<bool> {
         let used = sqlx::query(
             "update app_sessions set last_used_at = $3
@@ -35,7 +30,7 @@ impl Store {
         .bind(id)
         .bind(&caller.0)
         .bind(clock::now())
-        .bind(expired())
+        .bind(a_week_ago())
         .execute(&self.pool)
         .await?;
         Ok(used.rows_affected() == 1)
@@ -43,14 +38,14 @@ impl Store {
 
     pub async fn delete_expired_app_sessions(&self) -> anyhow::Result<()> {
         sqlx::query("delete from app_sessions where last_used_at <= $1")
-            .bind(expired())
+            .bind(a_week_ago())
             .execute(&self.pool)
             .await?;
         Ok(())
     }
 }
 
-/// The library asks these when it doesn't have a session in memory. It doesn't know whose it is.
+// rmcp doesn't say here whose session it is.
 #[async_trait]
 impl SessionStore for Store {
     async fn load(&self, id: &str) -> Result<Option<SessionState>, SessionStoreError> {
