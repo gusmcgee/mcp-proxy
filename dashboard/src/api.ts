@@ -58,8 +58,14 @@ export async function api<Request extends keyof Requests>(
 const NO_ANSWER = "The proxy doesn't answer. Try again in a moment.";
 
 export const queryClient = new QueryClient({
-  // Asking again doesn't change a refusal.
-  defaultOptions: { queries: { retry: (count, error) => count < 3 && !(error instanceof Refused) } },
+  defaultOptions: {
+    queries: {
+      networkMode: "always",
+      refetchOnReconnect: true,
+      retry: (count, error) => count < 3 && !(error instanceof Refused),
+    },
+    mutations: { networkMode: "always" },
+  },
 });
 
 /** Whether this browser is signed in, and whether there is a password at all. */
