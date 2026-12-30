@@ -2,7 +2,7 @@
 //!
 //! An app registers its name and gets an ID that holds it, so nothing is stored for whoever comes along. Then it opens
 //! the approval page with its request. The answer takes the browser back to the app with a code, which the app swaps for
-//! a token that opens one profile for an hour.
+//! two tokens. One opens one profile for an hour. The other one gets the next two, once.
 
 use crate::{
     api::{
@@ -24,6 +24,7 @@ use axum::{
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, Ipv6Addr},
@@ -83,6 +84,18 @@ impl Tokens {
             access: BASE64.encode(random()?),
             renewal: BASE64.encode(random()?) + &BASE64.encode(random()?),
         })
+    }
+
+    /// The ones that follow this renewal token. The same salt always gives the same ones.
+    ///
+    /// Only the salt is stored, and it says nothing without the token.
+    pub fn after(family: &str, renewal: &str, salt: &[u8]) -> Self {
+        let next =
+            |kind: &[u8]| BASE64.encode(Sha256::digest([salt, kind, renewal.as_bytes()].concat()));
+        Self {
+            access: next(b"access"),
+            renewal: family.to_owned() + &next(b"renewal"),
+        }
     }
 
     pub fn family(&self) -> &str {
@@ -224,6 +237,12 @@ impl Access {
                     &tokens,
                 );
                 swapped.await?.then_some(tokens)
+            }
+            "refresh_token" => {
+                let Some(renewal) = field("refresh_token") else {
+                    return Ok(Err("invalid_request"));
+                };
+                self.store.renew(renewal, app, profile, &random()?).await?
             }
             _ => return Ok(Err("unsupported_grant_type")),
         };
@@ -385,6 +404,7 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/oauth/authorize", get(approval_page))
         .route("/oauth/token", post(token))
+        .route("/oauth/revoke", post(revoke))
         .route(
             "/oauth/register",
             post(register).layer(DefaultBodyLimit::max(LARGEST_REGISTRATION)),
@@ -406,11 +426,13 @@ async fn about_sign_in(State(app): State<Arc<App>>) -> Json<Value> {
         "issuer": public,
         "authorization_endpoint": format!("{public}/oauth/authorize"),
         "token_endpoint": format!("{public}/oauth/token"),
+        "revocation_endpoint": format!("{public}/oauth/revoke"),
         "registration_endpoint": format!("{public}/oauth/register"),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
+        "revocation_endpoint_auth_methods_supported": ["none"],
         // The answer comes from the approval page, on another port. Without this, an app can refuse that.
         "authorization_response_iss_parameter_supported": true,
     }))
@@ -456,6 +478,21 @@ async fn token(State(app): State<Arc<App>>, RawForm(form): RawForm) -> Response 
         Err(error) => return unavailable(&error),
     };
     (status, [(CACHE_CONTROL, "no-store")], Json(answer)).into_response()
+}
+
+/// Ends the access of an app that signs out.
+async fn revoke(State(app): State<Arc<App>>, RawForm(form): RawForm) -> Response {
+    let fields = fields(&form).unwrap_or_default();
+    let Some(token) = fields.get("token") else {
+        let answer = Json(json!({ "error": "invalid_request" }));
+        return (StatusCode::BAD_REQUEST, answer).into_response();
+    };
+    // A wrong token is no error, because it opens nothing either way.
+    let app_id = fields.get("client_id").map(String::as_str);
+    match app.store.revoke(token, app_id).await {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(error) => unavailable(&error),
+    }
 }
 
 /// Deletes what has expired.
