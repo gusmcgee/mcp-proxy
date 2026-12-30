@@ -12,8 +12,7 @@ HERE = Path(__file__).resolve().parent
 # What reads the change's Compose files.
 COMPOSE = "docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439"
 PROJECT = "pipeline"
-# The browser joins the network of the dashboard's container. At any other name than localhost, browsers want https before
-# they keep the session's cookie.
+# The browser joins the network of the dashboard's container, where the app is at localhost, as on a person's own computer.
 NETWORK = f"container:{PROJECT}-dashboard-1"
 ADDRESS = "http://localhost:8080/"
 CHECK_PAGE = "http://localhost:8099/"
