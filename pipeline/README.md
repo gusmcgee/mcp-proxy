@@ -79,3 +79,4 @@ These aren't in the code. Whoever changes one updates this list.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Releases** can't be changed once they're published. A bad one is followed by a new PATCH.
 - **Pull requests and issues** are limited to collaborators.
+- **Security holes** can be reported privately, by anyone with a GitHub account.
