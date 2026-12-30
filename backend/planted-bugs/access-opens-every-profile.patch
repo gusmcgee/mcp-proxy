@@ -1,0 +1,14 @@
+Must fail: an_access_opens_one_profile
+diff --git a/backend/src/store/access.rs b/backend/src/store/access.rs
+index 79608d3..4ab58ab 100644
+--- a/backend/src/store/access.rs
++++ b/backend/src/store/access.rs
+@@ -205,7 +205,7 @@ impl Store {
+         let now = clock::now();
+         let found: Option<Found> = sqlx::query_as(
+             "select id, last_used_at, first_used_at from app_access join app_tokens on access_id = id
+-             where hash = $1 and profile_id = $2 and app_tokens.ends_at > $3",
++             where hash = $1 and $2::text is not null and app_tokens.ends_at > $3",
+         )
+         .bind(hash(token))
+         .bind(profile)

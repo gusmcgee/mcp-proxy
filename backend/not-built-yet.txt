@@ -1,18 +1,3 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-
-examples::the_dashboard_needs_the_password
-
-examples::a_server_is_added_by_its_url
-
-examples::an_app_signs_in_through_the_browser
-
 examples::an_app_stays_signed_in
-
-examples::an_app_only_gets_its_profile
-
-examples::a_removed_app_is_cut_off
-
-examples::a_prompt_waits_for_my_answer
-
-examples::a_declined_prompt_does_nothing
