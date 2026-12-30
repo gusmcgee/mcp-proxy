@@ -103,7 +103,7 @@ class Main(unittest.TestCase):
             if comment_error:
                 raise comment_error
         current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "main"}, **(pull or {})}
-        environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "BASE": "main", "RUN": "run",
+        environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "RUN": "run",
                        "GATE": json.dumps(gate()) if gate_text is None else gate_text, "REVIEWED": json.dumps(answers)}
         with mock.patch.object(decide.github, "get", return_value=current), \
                 mock.patch.object(decide.github, "newest_tests", return_value=tests and {"conclusion": tests if tests != "running" else None}), \
@@ -113,16 +113,10 @@ class Main(unittest.TestCase):
             decide.main(*mode)
         return self.said[0][2]["state"] if self.said else None
 
-    def test_a_pass_is_green_for_that_commit_and_target(self):
+    def test_a_pass_is_green_for_that_commit(self):
         self.assertEqual(self.run_it(), "success")
         self.assertEqual(self.said[0][1], "repos/me/app/statuses/abc")
-        self.assertEqual(self.said[0][2]["context"], "ready for main")
-
-    def test_a_pass_for_one_target_is_none_for_another(self):
-        with mock.patch.object(decide.github, "call", autospec=True) as call:
-            for base in ("main", "other"):
-                decide.set_status("me/app", "abc", base, "Passed", "run")
-        self.assertEqual([each.args[2]["context"] for each in call.call_args_list], ["ready for main", "ready for other"])
+        self.assertEqual(self.said[0][2]["context"], "Claude's review")
 
     def test_the_maintainers_button_is_there_even_if_the_comment_fails(self):
         with self.assertRaises(OSError):

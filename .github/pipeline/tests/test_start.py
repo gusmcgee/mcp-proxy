@@ -58,6 +58,7 @@ class Find(unittest.TestCase):
             asked = []
             self.assertEqual(start.find(lambda path: asked.append(path) or pulls, "me/app", "work"), found)
             self.assertIn("head=me%3Awork", asked[0])
+            self.assertIn("base=main", asked[0], "one into another branch would count for `main` once its target changes")
 
     def test_an_issue_that_only_a_commit_closes_is_read_too(self):
         asked = []
@@ -88,7 +89,7 @@ class Find(unittest.TestCase):
 
 class TakeBack(unittest.TestCase):
     def test_a_pass_ends_when_the_tests_start(self):
-        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "main"}}, [mock.call("me/app", "abc", "main", "running", "run")]), (None, [])]:
+        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "main"}}, [mock.call("me/app", "abc", "Waits for the tests", "run")]), (None, [])]:
             with mock.patch.object(start, "find", return_value=pull), mock.patch.object(start.decide, "set_status") as status, \
                     mock.patch.dict("os.environ", REPOSITORY="me/app", BRANCH="work", RUN="run"):
                 start.take_back()
@@ -115,9 +116,10 @@ class Main(unittest.TestCase):
 
     def test_an_old_pass_ends_before_anything_else(self):
         found = self.judge()
-        self.assertEqual(self.done[0], ("status", "me/app", "abc", "main", "running", "this run"))
-        self.assertEqual(start.decide.STATUS["running"], "pending")
-        self.assertEqual((found["pull"], found["commit"], found["base"], found["reviewers"]), (4, "abc", "main", ["code"]))
+        self.assertEqual(self.done[0], ("status", "me/app", "abc", "Claude is reviewing", "this run"))
+        self.assertEqual(start.decide.STATUS["Claude is reviewing"], "pending")
+        self.assertEqual(start.decide.STATUS["Waits for the tests"], "pending")
+        self.assertEqual((found["pull"], found["commit"], found["reviewers"]), (4, "abc", ["code"]))
         self.assertEqual(found["gate"]["unbuilt"], ["examples::later"])
         json.dumps(found["gate"])
 

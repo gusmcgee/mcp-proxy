@@ -119,16 +119,16 @@ class Release(unittest.TestCase):
 
 
 class Stuck(unittest.TestCase):
-    def find(self, decision, base="main"):
-        return issues.stuck({"base": {"ref": base}}, [{"context": "ready for main", "description": decision}] if decision else [])
+    def find(self, decision, name="Claude's review"):
+        return issues.stuck([{"context": name, "description": decision}] if decision else [])
 
     def test_a_blocked_or_unjudged_change(self):
-        for decision in ("Blocked", "Couldn't be judged", "running", None):
+        for decision in ("Blocked", "Couldn't be judged", "Claude is reviewing", None):
             self.assertIn("finish", self.find(decision), decision)
 
     def test_a_pass_that_never_merged(self):
         self.assertIn("never merged", self.find("Passed"))
-        self.assertIn("finish", self.find("Passed", base="other"), "a pass for another branch counts")
+        self.assertIn("finish", self.find("Passed", name="another check"), "another check's pass counts")
 
     def test_the_maintainer_is_not_an_agent(self):
         self.assertIsNone(self.find("Waits for the maintainer"))

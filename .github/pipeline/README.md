@@ -15,10 +15,10 @@ Review's jobs, in order:
 
 1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It tells the code reviewer about tests that were removed or loosened, but can't see one that is weakened through a helper.
 2. **Claude's review** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
-3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status `ready for main`. It also runs after a crash, so a pull request never waits without a word.
+3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status "Claude's review". It also runs after a crash, so a pull request never waits without a word.
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
-**What makes `ready for main` green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". The status belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
+**What makes the status "Claude's review" green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". It's only given to pull requests into `main`. It belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for a fix first.
 
@@ -30,7 +30,7 @@ Review's jobs, in order:
 
 **Text by strangers could give orders to agents.** So `issues.py` and the review of the whole app leave out strangers' issues, `issues.py` leaves out pull requests from copies, and a pull request that the pipeline comments on is locked, except while it posts.
 
-**Where to see a run:** the comment on the pull request says the result, and the `ready for main` line in its list of checks links to the run.
+**Where to see a run:** the comment on the pull request says the result, and the line "Claude's review" in its list of checks says what it's doing now and links to the run. That's the only line where Claude works. The ones that start with "CI" are scripts.
 
 ## Releases
 
@@ -79,7 +79,7 @@ What the review runs is `main`'s copy of `running_app.py`. So a new kind of opti
 These aren't in the code. Whoever changes one updates this list.
 
 - **Default branch:** `main`. GitHub runs the review from it.
-- **Rule on `main`,** "Only passed pull requests": changes only through a pull request with the status `ready for main` from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
+- **Rule on `main`,** "Only passed pull requests": changes only through a pull request with the status "Claude's review" from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
 - **Merging:** only squashing is allowed, automatic merging too, and merged branches are deleted.
 - **Environment `gus-approves`:** the button. Only the maintainer can press it, and administrators can't skip it.
 - **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until the maintainer makes a new one with `claude setup-token` and saves it there.

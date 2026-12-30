@@ -15,7 +15,7 @@ FITS_IN_ONE_LINUX_SETTING = 100_000
 
 def find(get, repository, branch):
     owner = repository.split("/")[0]
-    pulls = get(f"repos/{repository}/pulls?state=open&head={quote(f'{owner}:{branch}', safe='')}")
+    pulls = get(f"repos/{repository}/pulls?state=open&head={quote(f'{owner}:{branch}', safe='')}&base=main")
     return pulls[0] if len(pulls) == 1 else None
 
 
@@ -37,7 +37,7 @@ def last_findings(comments):
 def take_back():
     repository = os.environ["REPOSITORY"]
     if pull := find(github.get, repository, os.environ["BRANCH"]):
-        decide.set_status(repository, pull["head"]["sha"], pull["base"]["ref"], "running", os.environ["RUN"])
+        decide.set_status(repository, pull["head"]["sha"], "Waits for the tests", os.environ["RUN"])
 
 
 def main():
@@ -46,18 +46,18 @@ def main():
     head = pull and pull["head"]["sha"]
     tests = pull and github.newest_tests(repository, head)
     if not tests or tests["status"] != "completed" or tests["conclusion"] == "cancelled":
-        print(f"Nothing to judge: {branch} doesn't have exactly one open pull request whose tests have run.")
+        print(f"Nothing to judge: {branch} doesn't have exactly one open pull request into main whose tests have run.")
         return
 
-    number, base = pull["number"], pull["base"]["ref"]
+    number = pull["number"]
     # GitHub sends no `requested` event when someone starts tests again.
-    decide.set_status(repository, head, base, "running", run)
-    for name, value in {"pull": number, "commit": head, "base": base}.items():
+    decide.set_status(repository, head, "Claude is reviewing", run)
+    for name, value in {"pull": number, "commit": head}.items():
         github.output(name, value)
 
     config = json.loads((ROOT / ".github/pipeline/config.json").read_text())
     # GitHub's own `base.sha` of a pull request is as old as its last push.
-    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{base}:refs/pipeline/base")
+    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/main:refs/pipeline/base")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)
     said, unbuilt = f"{pull['title']}\n\n{pull['body'] or ''}", []
     if tests["conclusion"] != "success":

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import github
 import rules
-from decide import BOT
+from decide import BOT, STATUS_NAME
 
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
@@ -77,8 +77,8 @@ def quiet(updated, now):
     return now - datetime.fromisoformat(updated) > ABANDONED_AFTER
 
 
-def stuck(pull, statuses):
-    decision = next((status["description"] for status in statuses if status["context"] == f"ready for {pull['base']['ref']}"), None)
+def stuck(statuses):
+    decision = next((status["description"] for status in statuses if status["context"] == STATUS_NAME), None)
     return {
         "Passed": "it passed but never merged, so it may have a conflict",
         "Waits for the maintainer": None,
@@ -122,7 +122,7 @@ def main():
     for pull in pulls:
         if not quiet(pull["updated_at"], now):
             continue
-        if need := stuck(pull, github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
+        if need := stuck(github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
             print(f"First: pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours: {need}.")
 
     if due:

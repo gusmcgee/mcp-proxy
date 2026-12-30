@@ -45,7 +45,6 @@ jobs:
     outputs:
       pull: ${{ steps.start.outputs.pull }}
       commit: ${{ steps.start.outputs.commit }}
-      base: ${{ steps.start.outputs.base }}
       reviewers: ${{ steps.start.outputs.reviewers }}
       gate: ${{ steps.start.outputs.gate }}
     steps:
@@ -110,7 +109,7 @@ jobs:
   decision:
     name: Decide and comment
     needs: [rules, review]
-    if: ${{ !cancelled() && needs.rules.outputs.base && github.run_attempt == 1 }}
+    if: ${{ !cancelled() && needs.rules.outputs.pull && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -124,7 +123,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      BASE: ${{ needs.rules.outputs.base }}
       GATE: ${{ needs.rules.outputs.gate }}
       REVIEWED: ${{ toJSON(needs.review) }}
     steps:
@@ -153,7 +151,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      BASE: ${{ needs.rules.outputs.base }}
     steps:
       - uses: actions/checkout@v7
         with:
