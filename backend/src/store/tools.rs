@@ -1,6 +1,6 @@
 use super::{
     Store,
-    logins::{Login, Row},
+    logins::{Login, LoginRow},
 };
 use sqlx::FromRow;
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ pub struct Route {
 #[derive(FromRow)]
 struct FoundRow {
     #[sqlx(flatten)]
-    login: Row,
+    login: LoginRow,
     name: String,
     wants_headers: bool,
 }
