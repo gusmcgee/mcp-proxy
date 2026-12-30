@@ -17,7 +17,8 @@ Now, each copy of the app has one user, who can have several logins to one serve
 - `docs/design.md` is the only description of the app. Where a skill asks for a spec, change the design instead.
 - A change in what the app does goes into the design first, in its own pull request. Its code comes after that merges, because reviewers judge by the merged design.
 - When a change makes something in a document untrue, correct it in the same pull request. Plans stay as they were.
-- Progress, rulings and leftovers go on the issue, not in a document. Don't tick boxes in plans.
+- Progress and rulings go on the issue, not in a document. Don't tick boxes in plans.
+- A leftover gets an issue of its own. Nobody looks again at a closed issue or a merged pull request.
 
 ## Who decides
 
@@ -50,7 +51,7 @@ The skills expect someone who answers. Here nobody does, so these rules come bef
 
 ## Pull requests
 
-- `uv run .github/pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one and starts a thread on it.
+- `uv run .github/pipeline/issues.py` lists the issues that are ready, and the ones without a milestone. The project's coordinator picks a ready one and starts a thread on it, and sorts the others as they come in.
 - One pull request per task, with at most 500 changed lines without tests. Its description says `Part of #n`, or `Closes #n` if it finishes the issue.
 - Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`, or outside Claude's cloud `gh pr merge --auto --squash {n}`. If GitHub answers "clean status", it already passed, so merge it.
 - Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=main -f 'inputs[branch]=YOUR-BRANCH'`.

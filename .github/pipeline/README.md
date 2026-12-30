@@ -28,7 +28,7 @@ Review's jobs, in order:
 
 **A review that will be skipped has a concurrency group of its own.** Otherwise a fork's branch with the same name as one here could cancel a real review.
 
-**Text by strangers could give orders to agents.** So `issues.py` and the review of the whole app leave out strangers' issues, `issues.py` leaves out pull requests from copies, and a pull request that the pipeline comments on is locked, except while it posts.
+**Text by strangers could give orders to agents.** So the review of the whole app leaves out strangers' issues, `issues.py` gives only their numbers and leaves out pull requests from copies, and a pull request that the pipeline comments on is locked, except while it posts.
 
 **Where to see a run:** the comment on the pull request says the result, and the line "Claude's review" in its list of checks says what it's doing now and links to the run. That's the only line where Claude works. The ones that start with "CI" are scripts.
 
