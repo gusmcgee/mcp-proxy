@@ -1,10 +1,7 @@
-//! The test server, what it has seen, and how that compares with what a test meant.
-
 use super::*;
 
-/// An address of this machine that isn't `localhost`.
 pub fn outside() -> IpAddr {
-    // This only asks the system which of its addresses it would use. It sends nothing.
+    // Connecting a UDP socket sends nothing. It only picks the address to send from.
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
     socket
         .connect("192.0.2.1:9")
@@ -12,7 +9,6 @@ pub fn outside() -> IpAddr {
     socket.local_addr().unwrap().ip()
 }
 
-/// One request that reached the test server. Without an account, its key was wrong or missing.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Request {
     pub account: Option<String>,
@@ -20,6 +16,8 @@ pub struct Request {
     pub tool: Option<String>,
     pub text: Option<String>,
 }
+
+const NO_KEY: &str = "";
 
 pub struct TestServer {
     container: Container,
@@ -35,21 +33,17 @@ impl TestServer {
         Self::start_at("127.0.0.1", accounts, "ASKS=").await
     }
 
-    /// One that needs no sign-in, at an address that isn't `localhost`. It also has the tool `delete`, which asks first.
-    /// Whoever sends it a key is refused, so it notices an app's access that is passed on to it.
     pub async fn open() -> Self {
-        Self::start_outside(json!({ "": "open" }), "ASKS=1").await
+        let refuses_any_key = json!({ NO_KEY: "open" });
+        Self::start_outside(refuses_any_key, "ASKS=1").await
     }
 
-    /// One at an address like that which needs a key.
     pub async fn locked() -> Self {
         Self::start_outside(json!({ key_of("work"): "work" }), "ASKS=1").await
     }
 
-    /// One at an address like that with the tool `route`, which wants its parameter `region` as a header too. It has the
-    /// account `work`, and one that needs no key.
     pub async fn routing() -> Self {
-        let accounts = json!({ "": "open", key_of("work"): "work" });
+        let accounts = json!({ NO_KEY: "open", key_of("work"): "work" });
         Self::start_outside(accounts, "ROUTES=1").await
     }
 
@@ -81,25 +75,21 @@ impl TestServer {
             .ok()
     }
 
-    /// What its tool `delete` has deleted.
     pub async fn deleted(&self) -> Vec<String> {
         let url = format!("http://{}/deleted", self.address);
         reqwest::get(url).await.unwrap().json().await.unwrap()
     }
 
-    /// Its MCP address.
     pub fn url(&self) -> String {
         format!("http://{}/mcp", self.address)
     }
 
-    /// Every request so far, in order.
     pub async fn record(&self) -> Vec<Request> {
         self.try_record()
             .await
             .expect("the test server has stopped")
     }
 
-    /// Only the tool calls.
     pub async fn calls(&self) -> Vec<Request> {
         self.record()
             .await
@@ -109,7 +99,6 @@ impl TestServer {
     }
 }
 
-/// A call as a test meant it: this tool, with this text, through this login.
 #[derive(Clone, Debug)]
 pub struct Call {
     pub login: String,
@@ -131,7 +120,6 @@ impl Call {
     }
 }
 
-/// Everything in the record that isn't as meant. Each call has to be there once, from its login's account.
 pub fn mistakes(meant: &[Call], record: &[Request]) -> Vec<String> {
     let mut left = record.to_vec();
     let mut mistakes = Vec::new();

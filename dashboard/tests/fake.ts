@@ -1,21 +1,16 @@
 import type { Page } from "@playwright/test";
 import type * as Api from "../src/api.gen";
 
-/** What signing in returns. Without it, a request counts as signed out. */
 export const SECRET = "made-up-secret";
 
 type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
-  /** What the approval page's address asks for. Without it, the address isn't a valid request. */
   approval?: Api.Approval;
-  /** Where the browser goes after an answer. */
   go: string;
-  /** Requests that are refused, such as `{"POST /api/session": [429, "Wait a minute."]}`. A test can change this at any time. */
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
 };
 
-/** Answers `/api` in the backend's place, as it would after these. Returns what it holds, which changes along with the page. */
 export async function fake(page: Page, start: Partial<Backend>) {
   const backend: Backend = { state: "signed_in", profiles: [], go: "http://localhost:4173/", refuse: {}, ...start };
   const requests: { request: string; query: string; body: unknown }[] = [];
@@ -72,7 +67,6 @@ export async function fake(page: Page, start: Partial<Backend>) {
     const request = `${route.request().method()} ${pathname}`;
     const body: unknown = route.request().postDataJSON();
     const headers = route.request().headers();
-    // The backend refuses these too.
     if (body && headers["content-type"] !== "application/json") return route.fulfill({ status: 415 });
     requests.push({ request, query: search, body });
     const [status, json] = answer(request, body, headers.authorization);

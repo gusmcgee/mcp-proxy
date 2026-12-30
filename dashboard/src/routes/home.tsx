@@ -1,48 +1,53 @@
-import { useQuery } from "@tanstack/react-query";
-import { createRoute } from "@tanstack/react-router";
-import { Problem } from "../components/problem";
-import { Button } from "../components/button";
-import { AddServer } from "../home/add-server";
-import { MakeProfile } from "../home/make-profile";
-import { Profile, profilesQuery } from "../home/profiles";
-import { rootRoute } from "./root";
+import { createRoute, Link } from "@tanstack/react-router";
+import type * as Api from "../api.gen";
+import { LOOKS_LIKE_A_BUTTON } from "../components/button";
+import { FirstSteps, NewProfile } from "../home/new-profile";
+import { Profile } from "../home/profile";
+import { WithProfiles } from "../home/profiles";
+import { NotFound, rootRoute } from "./root";
 
 export const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
+export const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/profiles/$profile", component: OneProfile });
 
 function Home() {
-  const { data: profiles, failureReason, refetch } = useQuery(profilesQuery);
+  return <WithProfiles>{(profiles) => (profiles[0] ? <Tabs profiles={profiles} shown={profiles[0]} /> : <FirstSteps />)}</WithProfiles>;
+}
+
+function OneProfile() {
+  const { profile } = profileRoute.useParams();
   return (
-    <div className="grid gap-3">
-      {failureReason && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Problem error={failureReason} />
-          <Button variant="outline" onClick={() => void refetch()}>
-            Try again
-          </Button>
-        </div>
-      )}
-      {profiles && (
-        <>
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]">
-            <MakeProfile />
-            <AddServer profiles={profiles} />
-          </div>
-          {profiles.length === 0 && <FirstSteps />}
-          {profiles.map((profile) => (
-            <Profile key={profile.id} {...profile} />
-          ))}
-        </>
-      )}
-    </div>
+    <WithProfiles>
+      {(profiles) => {
+        const shown = profiles.find(({ id }) => id === profile);
+        return shown ? <Tabs profiles={profiles} shown={shown} /> : <NotFound />;
+      }}
+    </WithProfiles>
   );
 }
 
-function FirstSteps() {
+function Tabs({ profiles, shown }: { profiles: Api.Profile[]; shown: Api.Profile }) {
   return (
-    <ol className="panel grid list-outside list-decimal gap-2 py-4 pr-4 pl-10 marker:font-mono marker:text-muted-foreground">
-      <li>Make a profile. It decides which servers an app gets.</li>
-      <li>Add a server to it by its URL.</li>
-      <li>Give the profile's URL to an app, such as Claude Code or Codex. It signs in through your browser.</li>
-    </ol>
+    <>
+      <div className="flex flex-wrap items-center gap-1 max-sm:gap-y-2">
+        <nav aria-label="Profiles" className="contents">
+          {profiles.map(({ id, name }) => (
+            <Link
+              key={id}
+              to="/profiles/$profile"
+              params={{ profile: id }}
+              aria-current={id === shown.id ? "page" : undefined}
+              className="flex min-h-7 min-w-0 items-center rounded-control px-[13px] py-1 font-medium wrap-anywhere text-muted-foreground hover:bg-card aria-[current]:bg-muted aria-[current]:font-semibold aria-[current]:text-foreground pointer-coarse:min-h-10"
+            >
+              {name}
+            </Link>
+          ))}
+        </nav>
+        <NewProfile />
+        <Link to="/profiles/$profile/add-server" params={{ profile: shown.id }} className={`${LOOKS_LIKE_A_BUTTON} ml-auto`}>
+          Add server
+        </Link>
+      </div>
+      <Profile key={shown.id} {...shown} />
+    </>
   );
 }

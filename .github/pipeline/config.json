@@ -13,7 +13,7 @@
     "/.github/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
     "osv-scanner.toml", ".gitleaks.toml", ".gitleaksignore", "/docs/design.md",
-    ".python-version*", "uv.toml", "pyproject.toml", ".venv/"
+    ".python-version*", ".node-version", "uv.toml", "pyproject.toml", ".venv/"
   ],
   "manifests": ["Cargo.toml", "package.json"],
   "plans": ["/docs/superpowers/plans/"],

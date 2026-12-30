@@ -1,9 +1,9 @@
 Must fail: many_calls_at_once
-diff --git a/backend/src/upstream/mod.rs b/backend/src/upstream/mod.rs
+diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
 index 533114c..5aba68f 100644
---- a/backend/src/upstream/mod.rs
-+++ b/backend/src/upstream/mod.rs
-@@ -95,13 +95,17 @@ async fn open(
+--- a/backend/src/upstream.rs
++++ b/backend/src/upstream.rs
+@@ -91,13 +91,17 @@ async fn open(
      url: &str,
      key: Option<&SecretString>,
  ) -> Result<Connection, Failure> {
@@ -14,7 +14,7 @@ index 533114c..5aba68f 100644
      let mut config = StreamableHttpClientTransportConfig::with_uri(url)
          .max_json_response_size(MAX_MESSAGE)
          .max_sse_event_size(MAX_MESSAGE)
-         // It would send a call again.
+         // rmcp would send a call again when the server has ended the session.
          .reinit_on_expired_session(false);
      if let Some(key) = key {
 -        config = config.auth_header(key.expose_secret());

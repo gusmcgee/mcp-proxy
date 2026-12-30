@@ -1,5 +1,4 @@
 #!/bin/sh
-# Build the image and run it as the app does, so every page is tested behind the real web server and its security policy.
 set -e
 cd "$(dirname "$0")/.."
 docker build --quiet --tag mcp-proxy-dashboard-test --network host --build-arg HTTPS_PROXY \

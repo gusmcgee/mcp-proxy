@@ -17,7 +17,7 @@ CHECK_PAGE = "http://localhost:8099/"
 MADE_UP_PASSWORD = "made-up password"
 TEST_SERVERS = ("http://open-server:8000/mcp", "http://test-server:8000/mcp")
 OPTIONS_A_SERVICE_MAY_SET = {"build", "cap_drop", "command", "depends_on", "entrypoint", "environment", "healthcheck", "image", "init", "networks",
-                             "read_only", "restart", "secrets", "security_opt", "volumes"}
+                             "read_only", "restart", "secrets", "security_opt", "tmpfs", "volumes"}
 # Docker gives the machine an address on every network, internal ones too, unless its gateway is isolated.
 CUT_OFF = {"internal": True, "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}}
 
@@ -51,6 +51,7 @@ def read_where_only_the_change_is(repo, files, key):
 def contain(app, repo, key):
     for name, service in app["services"].items():
         service.pop("ports", None)
+        service.pop("pull_policy", None)
         build = service.get("build")
         refused = [f"`{option}`" for option in service.keys() - OPTIONS_A_SERVICE_MAY_SET]
         if build and (build.keys() - {"context", "dockerfile", "args"} or build["dockerfile"] != "Dockerfile"

@@ -26,7 +26,7 @@ Claude Code, Codex and other AI apps each keep their own list of MCP servers. Wi
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/).
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer.
 
 ```sh
 git clone https://github.com/gusmcgee/mcp-proxy.git

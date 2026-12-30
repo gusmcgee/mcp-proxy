@@ -1,236 +1,205 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fake } from "./fake";
+import { nothingSticksOut } from "./layout";
 
+const NOW_IN_NEW_YORK = "Dec 31, 2026, 11:30 PM";
 test.use({ locale: "en-US", timezoneId: "America/New_York" });
-
-// This year, and just before midnight on the last day of it in New York.
-test.beforeEach(({ page }) => page.clock.setFixedTime("2027-01-01T04:30:00Z"));
+test.beforeEach(({ page }) => page.clock.setFixedTime(`${NOW_IN_NEW_YORK} GMT-0500`));
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 const profile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const tabs = (page: Page) => page.getByRole("navigation", { name: "Profiles" });
+const app = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
 
 const made = (name: string) => ({ id: `id-of-${name}`, name, url: `https://machine.example/p/${name}/mcp`, servers: [], apps: [] });
-const app = (id: string, name = "Claude Code") => ({ id, name, connected_at: "2026-12-20T15:04:00Z", last_used_at: "2026-12-28T04:30:00Z" });
+const connected = (name: string, last_used_at: string | null = "2026-12-28T04:30:00Z") => ({ id: `id/of ${name}`, name, connected_at: "2026-12-20T15:04:00Z", last_used_at });
 
-/** Holds back every answer to this request until it's called. */
-async function hold(page: Page, address: string) {
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(address, async (route) => {
-    await released;
-    await route.fallback();
-  });
-  return release;
+async function askToRemove(page: Page, name: string) {
+  await button(page, `More for ${name}`).click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  return page.getByRole("dialog", { name: `Remove ${name}?`, exact: true });
 }
 
 test.afterEach(async ({ page }) => {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test("with nothing added yet, it says the three first steps", async ({ page }) => {
-  const backend = await fake(page, {});
+test("with nothing added yet, it shows the three first steps, and the first one can be done there", async ({ page }) => {
+  await fake(page, {});
   await page.goto("/");
-  await expect(page.getByRole("listitem")).toHaveText([/profile/, /server/, /app/]);
-  await expect(button(page, "Add server")).toBeDisabled();
-  await expect(page.getByRole("combobox", { name: "Profile" })).toBeDisabled();
-  await field(page, "Server URL").fill("https://maps.example/mcp");
-  await field(page, "Name").fill("maps");
-  await field(page, "Name").press("Enter");
+  await expect(page.getByRole("listitem")).toHaveText([/Make profile/, /Add server/, /Connect app/]);
+  await expect(button(page, "New profile")).toHaveCount(0);
 
-  await field(page, "Profile name").fill("trip");
-  await button(page, "Make profile").click();
-  await expect(profile(page, "trip")).toBeVisible();
-  await expect(page.getByText("Make a profile")).toHaveCount(0);
-  await expect(button(page, "Add server")).toBeEnabled();
-  expect(backend.requests.filter(({ request }) => request === "POST /api/servers")).toEqual([]);
-});
-
-test("a new profile and a new server show without reloading", async ({ page }) => {
-  const backend = await fake(page, { profiles: [made("general")] });
-  await page.goto("/");
+  await expect(field(page, "Profile name")).toBeFocused();
+  await expect(field(page, "Profile name")).toHaveValue("general");
   await field(page, "Profile name").fill("trip");
   await button(page, "Make profile").click();
   await expect(profile(page, "trip")).toContainText("https://machine.example/p/trip/mcp");
-  await expect(field(page, "Profile name")).toHaveValue("");
-
-  await field(page, "Server URL").fill("https://maps.example/mcp");
-  await field(page, "Name").fill("maps");
-  await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption("trip");
-  await button(page, "Add server").click();
-  await expect(profile(page, "trip").getByRole("listitem")).toHaveText([/maps.*https:\/\/maps\.example\/mcp/]);
-  await expect(profile(page, "general").getByRole("listitem")).toHaveCount(0);
-  await expect(field(page, "Server URL")).toHaveValue("");
-  await expect(field(page, "Name")).toHaveValue("");
-  expect(backend.requests).toContainEqual({
-    request: "POST /api/servers",
-    query: "",
-    body: { url: "https://maps.example/mcp", name: "maps", profile: "trip" },
-  });
+  await expect(page.getByText("Set up mcp-proxy")).toHaveCount(0);
 });
 
-test("the rule for a server's name is said before you pick one", async ({ page }) => {
+test("one profile shows at a time, and its tab has an address of its own", async ({ page }) => {
+  const [home, work] = [made("home"), made("work")];
+  await fake(page, { profiles: [{ ...home, apps: [connected("Codex")] }, { ...work, apps: [connected("Claude Code")] }] });
+  await page.goto("/");
+  await expect(profile(page, "home")).toContainText("Codex");
+  await expect(profile(page, "work")).toHaveCount(0);
+  await expect(link(page, "home")).toHaveAttribute("aria-current", "page");
+
+  await link(page, "work").click();
+  await expect(profile(page, "work")).toContainText("Claude Code");
+  await expect(profile(page, "home")).toHaveCount(0);
+  await expect(tabs(page).locator("[aria-current]")).toHaveText(["work"]);
+
+  await page.reload();
+  await expect(profile(page, "work")).toBeVisible();
+  await page.goBack();
+  await expect(profile(page, "home")).toBeVisible();
+});
+
+test("the address of a profile that isn't there says so", async ({ page }) => {
+  await fake(page, { profiles: [made("home")] });
+  await page.goto("/profiles/no-such-profile");
+  await expect(page.getByRole("heading", { name: "There's no page here" })).toBeVisible();
+  await expect(profile(page, "home")).toHaveCount(0);
+});
+
+test("a new profile opens as soon as it's made", async ({ page }) => {
   await fake(page, { profiles: [made("general")] });
   await page.goto("/");
-  await expect(field(page, "Name")).toHaveAccessibleDescription(/16 characters.*can't change/);
-});
-
-test("a server never goes to a profile that you didn't pick", async ({ page }) => {
-  const backend = await fake(page, { profiles: [made("home"), made("work")] });
-  await page.goto("/");
-  await field(page, "Server URL").fill("https://maps.example/mcp");
-  await field(page, "Name").fill("maps");
-  await button(page, "Add server").click();
-  await expect(page.getByRole("combobox", { name: "Profile", exact: true })).toBeFocused();
-  expect(backend.requests.map(({ request }) => request)).not.toContain("POST /api/servers");
-});
-
-test("while a server is checked, it says so and can't be sent again", async ({ page }) => {
-  const backend = await fake(page, { profiles: [made("general")] });
-  const release = await hold(page, "/api/servers");
-  await page.goto("/");
-  await field(page, "Server URL").fill("https://maps.example/mcp");
-  await field(page, "Name").fill("maps");
+  await button(page, "New profile").click();
+  await expect(field(page, "Profile name")).toBeFocused();
+  await page.keyboard.type("trap");
+  await page.keyboard.press("Escape");
+  await button(page, "New profile").click();
+  await expect(field(page, "Profile name")).toHaveValue("");
+  await page.keyboard.type("trip");
   await page.keyboard.press("Enter");
-  await expect(button(page, "Checking…")).toBeDisabled();
-  await page.keyboard.press("Enter");
-  await button(page, "Checking…").click({ force: true });
-  release();
-  await expect(profile(page, "general")).toContainText("maps");
-  await expect(button(page, "Add server")).toBeEnabled();
-  expect(backend.requests.filter(({ request }) => request === "POST /api/servers")).toHaveLength(1);
+  await expect(profile(page, "trip")).toContainText("https://machine.example/p/trip/mcp");
+  await expect(tabs(page).getByRole("link")).toHaveText(["general", "trip"]);
 });
 
-for (const { how, send } of [
-  { how: "a double click", send: (page: Page, name: string) => button(page, name).dblclick() },
-  { how: "Enter pressed twice", send: (page: Page) => Promise.all([page.keyboard.press("Enter"), page.keyboard.press("Enter")]) },
+for (const { where, profiles } of [
+  { where: "the first steps", profiles: [] },
+  { where: "the dialog", profiles: [made("general")] },
 ]) {
-  test(`${how} sends a form once`, async ({ page }) => {
-    const backend = await fake(page, { profiles: [made("general")] });
+  test(`in ${where}, a profile that was refused keeps its name and says why`, async ({ page }) => {
+    const sentence = "There's already a profile with that name.";
+    const backend = await fake(page, { profiles, refuse: { "POST /api/profiles": [409, sentence] } });
     await page.goto("/");
+    if (profiles.length > 0) await button(page, "New profile").click();
     await field(page, "Profile name").fill("trip");
-    await send(page, "Make profile");
-    await expect(profile(page, "trip")).toBeVisible();
-    await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption("trip");
-    await field(page, "Server URL").fill("https://maps.example/mcp");
-    await field(page, "Name").fill("maps");
-    await send(page, "Add server");
-    await expect(profile(page, "trip")).toContainText("maps");
-    const changes = backend.requests.filter(({ request }) => request.startsWith("POST"));
-    expect(changes.map(({ request }) => request)).toEqual(["POST /api/profiles", "POST /api/servers"]);
-  });
-}
-
-test("a double click on Remove leaves the app that moves up into its place", async ({ page }) => {
-  const backend = await fake(page, { profiles: [{ ...made("general"), apps: [app("1"), app("2", "Codex")] }] });
-  await page.goto("/");
-  const items = profile(page, "general").getByRole("listitem");
-  const { x, y } = (await items.first().getByRole("button").boundingBox())!;
-  await page.mouse.click(x + 5, y + 5);
-  await expect(items).toHaveText([/Codex/]);
-  await page.mouse.move(x + 5, y + 5);
-  await page.mouse.down({ clickCount: 2 });
-  await page.mouse.up({ clickCount: 2 });
-  await expect(items).toHaveText([/Codex/]);
-  // A click of its own still works.
-  await items.getByRole("button").click();
-  await expect(items).toHaveCount(0);
-  expect(backend.requests.filter(({ request }) => request.startsWith("DELETE"))).toHaveLength(2);
-});
-
-for (const { request, sentence, fields, name } of [
-  { request: "POST /api/profiles", sentence: "There's already a profile with that name.", fields: ["Profile name"], name: "Make profile" },
-  { request: "POST /api/servers", sentence: "That server needs a sign-in.", fields: ["Server URL", "Name"], name: "Add server" },
-] as const) {
-  test(`${name} says why it was refused, and keeps what was typed`, async ({ page }) => {
-    const backend = await fake(page, { profiles: [made("general")], refuse: { [request]: [422, sentence] } });
-    await page.goto("/");
-    for (const label of fields) await field(page, label).fill(`my ${label}`);
-    await button(page, name).click();
-    const form = page.locator("form").filter({ has: button(page, name) });
-    await expect(form.getByRole("alert")).toHaveText(sentence);
-    await expect(page.getByRole("alert")).toHaveCount(1);
-    for (const label of fields) await expect(field(page, label)).toHaveValue(`my ${label}`);
+    await button(page, "Make profile").click();
+    await expect(page.getByRole("alert")).toHaveText(sentence);
+    await expect(field(page, "Profile name")).toHaveValue("trip");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
     backend.refuse = {};
-    await button(page, name).click();
+    await button(page, "Make profile").dblclick();
+    await expect(profile(page, "trip")).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
-    for (const label of fields) await expect(field(page, label)).toHaveValue("");
+    expect(backend.requests.filter(({ request }) => request === "POST /api/profiles")).toHaveLength(2);
   });
 }
 
-test("an app shows when it was connected and last used, with the year if it isn't this one", async ({ page }) => {
-  const old = { ...app("3", "Old one"), connected_at: "2026-01-01T04:59:00Z", last_used_at: "2026-01-01T05:00:00Z" };
-  await fake(page, { profiles: [{ ...made("general"), apps: [app("1"), { ...app("2", "Codex"), last_used_at: null }, old] }] });
+test("a profile's servers show with their addresses, each column in one line", async ({ page }) => {
+  const servers = [
+    { name: "maps", url: "https://maps.example" },
+    { name: "a_much_longer_1", url: "http://notes.example:8080" },
+  ];
+  await fake(page, { profiles: [{ ...made("general"), servers }] });
+  await page.goto("/");
+  const rows = profile(page, "general").getByRole("list", { name: "Servers" }).getByRole("listitem");
+  await expect(rows).toHaveText([/^mapsmaps\.example$/, /a_much_longer_1.*http:\/\/notes\.example:8080/]);
+  const left = async (text: string) => (await profile(page, "general").getByText(text, { exact: true }).boundingBox())!.x;
+  expect(new Set(await Promise.all(["Name", "maps", "a_much_longer_1"].map(left))).size).toBe(1);
+  expect(new Set(await Promise.all(["Server", "maps.example", "http://notes.example:8080"].map(left))).size).toBe(1);
+});
+
+test("a profile without servers or apps says what to do", async ({ page }) => {
+  await fake(page, { profiles: [made("general")] });
+  await page.goto("/");
+  await expect(profile(page, "general")).toContainText("No apps yet. Give one this URL, and it signs in through your browser.");
+  await expect(profile(page, "general")).toContainText("No servers yet.");
+  await profile(page, "general").getByRole("link", { name: "Add one" }).click();
+  await expect(page.getByRole("heading", { name: "Add server" })).toBeVisible();
+});
+
+test("an app shows when it was last used: the time if that's today, and the year if it isn't this one", async ({ page }) => {
+  const apps = [
+    connected("Today", "2026-12-31T05:00:00Z"),
+    connected("Yesterday", "2026-12-31T04:59:00Z"),
+    connected("This year", "2026-01-01T05:00:00Z"),
+    connected("Last year", "2026-01-01T04:59:00Z"),
+    connected("Never", null),
+  ];
+  await fake(page, { profiles: [{ ...made("general"), apps }] });
   await page.goto("/");
   await expect(profile(page, "general").getByRole("listitem")).toHaveText([
-    /Claude Code.*Connected Dec 20, 10:04\sAM.*Last used Dec 27, 11:30\sPM/,
-    /Codex.*Connected Dec 20, 10:04\sAM.*Not used yet/,
-    /Old one.*Connected Dec 31, 2025, 11:59\sPM.*Last used Jan 1, 12:00\sAM/,
+    /^Today used 12:00\sAM/,
+    /^Yesterday used Dec 30(?!,)/,
+    /^This year used Jan 1(?!,)/,
+    /^Last year used Dec 31, 2025/,
+    /^Never not used yet/,
   ]);
 });
 
-test("Remove takes away the right one of two with the same name", async ({ page }) => {
-  const second = { ...app("b/2"), connected_at: "2026-12-21T15:04:00Z" };
-  const backend = await fake(page, { profiles: [{ ...made("general"), apps: [app("a/1"), second] }], refuse: { "DELETE /api/apps/{id}": [500, "That didn't work."] } });
+test("removing an app asks first, and takes away only that one", async ({ page }) => {
+  const backend = await fake(page, { profiles: [{ ...made("general"), apps: [connected("Claude Code"), connected("Codex")] }] });
   await page.goto("/");
-  const items = profile(page, "general").getByRole("listitem");
-  const remove = items.filter({ hasText: "Dec 21" }).getByRole("button", { name: "Remove", exact: true });
-  await expect(remove).toHaveAccessibleDescription(/^Claude Code Connected Dec 21/);
-  await remove.press("Enter");
-  await expect(items.filter({ hasText: "Dec 21" }).getByRole("alert")).toHaveText("That didn't work.");
-  // While it was busy, the button kept the keyboard's place.
-  await expect(remove).toBeFocused();
-  await expect(page.getByRole("alert")).toHaveCount(1);
+  let dialog = await askToRemove(page, "Codex");
+  await expect(dialog).toContainText("general");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(app(page, "Codex")).toBeVisible();
 
-  backend.refuse = {};
-  await remove.click();
-  await expect(items).toHaveText([/Dec 20/]);
-  expect(backend.profiles[0]!.apps.map(({ id }) => id)).toEqual(["a/1"]);
+  dialog = await askToRemove(page, "Codex");
+  await dialog.getByRole("button", { name: "Remove" }).dblclick();
+  await expect(app(page, "Codex")).toHaveCount(0);
+  await expect(app(page, "Claude Code")).toBeVisible();
+  expect(backend.requests.filter(({ request }) => request.startsWith("DELETE"))).toEqual([
+    { request: "DELETE /api/apps/id%2Fof%20Codex", query: "", body: null },
+  ]);
+});
+
+test("an app that couldn't be removed is still there, and the dialog says why", async ({ page }) => {
+  await fake(page, { profiles: [{ ...made("general"), apps: [connected("Codex")] }], refuse: { "DELETE /api/apps/{id}": [500, "That didn't work."] } });
+  await page.goto("/");
+  const dialog = await askToRemove(page, "Codex");
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("That didn't work.");
+  await page.keyboard.press("Escape");
+  await expect(app(page, "Codex")).toBeVisible();
 });
 
 test("a profile's URL can be copied", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await fake(page, { profiles: [made("general"), made("trip")] });
   await page.goto("/");
-  await profile(page, "trip").getByRole("button", { name: "Copy" }).click();
-  await expect(profile(page, "trip").getByRole("button", { name: "Copied" })).toBeVisible();
-  await expect(profile(page, "general").getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await link(page, "trip").click();
+  await profile(page, "trip").getByRole("button", { name: "Copy URL" }).click();
+  await expect(button(page, "Copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://machine.example/p/trip/mcp");
+
+  await expect(button(page, "Copy URL")).toBeVisible();
 });
 
-test("a URL that can't be copied says so", async ({ page }) => {
+test("a URL that can't be copied says so, only at its profile", async ({ page }) => {
   await page.addInitScript(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error("not allowed"));
   });
-  await fake(page, { profiles: [made("general")] });
-  await page.goto("/");
-  await profile(page, "general").getByRole("button", { name: "Copy" }).click();
+  await fake(page, { profiles: [made("general"), made("trip")] });
+  await page.goto("/profiles/id-of-general");
+  await button(page, "Copy URL").click();
   await expect(profile(page, "general").getByRole("alert")).toContainText("Copy it by hand");
-});
 
-test("what was typed is still there when the session has ended and you sign in again", async ({ page }) => {
-  const backend = await fake(page, { profiles: [made("home"), made("work")] });
-  await page.goto("/");
-  await field(page, "Profile name").fill("half a na");
-  await field(page, "Server URL").fill("https://maps.example/mcp");
-  await field(page, "Name").fill("maps");
-  await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption("work");
-  backend.state = "signed_out";
-  await button(page, "Add server").click();
-  await expect(field(page, "Password")).toBeFocused();
-  await expect(profile(page, "home")).toBeHidden();
-
-  await field(page, "Password").fill("made up password");
-  await page.keyboard.press("Enter");
-  await expect(profile(page, "home")).toBeVisible();
-  await expect(field(page, "Server URL")).toHaveValue("https://maps.example/mcp");
-  await expect(field(page, "Profile name")).toHaveValue("half a na");
+  await link(page, "trip").click();
+  await expect(profile(page, "trip")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await button(page, "Add server").click();
-  await expect(profile(page, "work")).toContainText("maps");
 });
 
 test("Sign out shows the sign-in and none of the profiles", async ({ page }) => {
@@ -245,8 +214,8 @@ test("Sign out shows the sign-in and none of the profiles", async ({ page }) => 
 test("profiles that can't be loaded say so, and can be asked for again", async ({ page }) => {
   const backend = await fake(page, { profiles: [made("general")], refuse: { "GET /api/profiles": [500, "Something went wrong."] } });
   await page.goto("/");
-  await expect(page.getByRole("alert")).toHaveText("Something went wrong.");
-  await expect(button(page, "Add server")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveText("The profiles couldn't be loaded. Something went wrong.");
+  await expect(button(page, "New profile")).toHaveCount(0);
   backend.refuse = {};
   await button(page, "Try again").click();
   await expect(profile(page, "general")).toBeVisible();
@@ -257,44 +226,12 @@ for (const width of [1280, 390]) {
   test(`long names and many servers fit on a page ${width} pixels wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const long = "W".repeat(60);
-    const servers = Array.from({ length: 30 }, (_, i) => ({ name: `${i}`.padEnd(60, "m"), url: `https://${"maps".repeat(15)}.example/mcp?part=${i}` }));
-    const wide = { ...made(long), servers, apps: [app("1", "X".repeat(200)), app("2")] };
-    await fake(page, { profiles: [wide, made("trip")], refuse: { "POST /api/servers": [422, `${"x".repeat(300)} can't be reached.`] } });
+    const servers = Array.from({ length: 30 }, (_, i) => ({ name: `${i}`.padEnd(60, "m"), url: `https://${"maps".repeat(15)}${i}.example` }));
+    const apps = [connected("X".repeat(200)), connected("Codex")];
+    const others = Array.from({ length: 12 }, (_, i) => made(`profile number ${i}`));
+    await fake(page, { profiles: [{ ...made(long), servers, apps }, ...others] });
     await page.goto("/");
-    await field(page, "Server URL").fill("https://maps.example/mcp");
-    await field(page, "Name").fill("maps");
-    await page.getByRole("combobox", { name: "Profile", exact: true }).selectOption("trip");
-    await button(page, "Add server").click();
-    await expect(page.getByRole("alert")).toBeVisible();
     await expect(profile(page, long).getByRole("listitem")).toHaveCount(32);
-
-    // Every line of text stays inside the block that holds it, and every block inside the window.
-    const outside = await page.evaluate(() => {
-      const found: string[] = [];
-      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      while (texts.nextNode()) {
-        const text = texts.currentNode as Text;
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const block = text.parentElement!.closest("p, h1, h2, label, button, li");
-        if (!block) continue;
-        const { right } = block.getBoundingClientRect();
-        if (range.getBoundingClientRect().right > right + 1 || right > innerWidth) found.push(text.data);
-      }
-      return found;
-    });
-    expect(outside).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await nothingSticksOut(page);
   });
 }
-
-test.describe("on a phone", () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-
-  test("the text in a field is big enough that the page doesn't zoom in", async ({ page }) => {
-    await fake(page, { profiles: [made("general")] });
-    await page.goto("/");
-    await expect(field(page, "Server URL")).toBeVisible();
-    for (const box of await page.locator("input, select").all()) await expect(box).toHaveCSS("font-size", "16px");
-  });
-});
