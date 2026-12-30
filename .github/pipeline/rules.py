@@ -4,10 +4,10 @@ import subprocess
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 
-import weakened
 from run_tests import WRITTEN, read_list
 
 
+CODE = ["*.rs", "*.py", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"]
 ADDED, COPIED, DELETED, MODIFIED, MOVED = "A", "C", "D", "M", "R"
 
 
@@ -101,7 +101,7 @@ def coverage(change, config):
     needs_none = config["protected"] + config["generated"]
     left = sorted({
         f.path for f in change.files
-        if f.status != DELETED and (weakened.language(f.path) or matches(f.path, config["screens"] + config["manifests"]))
+        if f.status != DELETED and matches(f.path, CODE + config["screens"] + config["manifests"])
         and not matches(f.path, needs_none) and "." not in named and not any(f.path.startswith(f"{word}/") for word in named if word)
     })
     if left:
@@ -142,20 +142,16 @@ def protected(change, config):
 
 
 def tests(change, config):
-    compared = []
     for f in change.files:
-        was_test, is_test = (bool(path) and matches(path, config["tests"]) for path in (f.old_path or f.path, f.path))
-        was_code, is_code = (bool(weakened.language(path)) for path in (f.old_path or f.path, f.path))
-        if was_test and was_code and (f.status == DELETED or not is_code):
-            yield "tests", f"It deletes the test file {quote(f.old_path or f.path)}."
-        elif was_test and not was_code and f.status != ADDED:
-            yield "tests", f"It changes {quote(f.path)}, which tests compare against."
-        elif is_code or was_code:
-            compared.append((f.path if is_code else f.old_path, was_test or is_test, f.before, f.after))
-        if any(ALLOWED.search(line) for line in f.added) and not is_test:
+        old_path = f.old_path or f.path
+        if matches(old_path, config["tests"]):
+            if not matches(old_path, CODE):
+                if f.status != ADDED:
+                    yield "tests", f"It changes {quote(f.path)}, which tests compare against."
+            elif f.status == DELETED or not matches(f.path, CODE):
+                yield "tests", f"It deletes the test file {quote(old_path)}."
+        if any(ALLOWED.search(line) for line in f.added) and not matches(f.path, config["tests"]):
             yield "ask", f"It switches off code warnings for all of {quote(f.path)}."
-    for reason in weakened.compare(compared):
-        yield "tests", shorten(reason)
 
 
 ALLOWED = re.compile(r"^\s*#!\[allow\(")
@@ -183,13 +179,6 @@ def stored_data(change, config):
 
 def quote(text):
     return "`" + " ".join(text.split()).replace("`", "'").encode(errors="replace").decode() + "`"
-
-
-def shorten(reason):
-    head, colon, detail = reason.partition(": ")
-    if not colon:
-        return reason
-    return f"{head}: {quote(detail if len(detail) <= 120 else detail[:117] + '...')}"
 
 
 def pick_reviewers(change, config):
@@ -247,7 +236,7 @@ def load(repo, base, head, config, body, issues):
         f = File(next(fields) if moved else first, first if moved else None, status[0])
         f.link = new_mode in ("120000", "160000")
         f.added, f.removed = changed_lines(git(repo, *DIFF_THAT_HIDES_NOTHING, "-U0", start, head, "--", *f.paths))
-        if any(weakened.language(path) for path in f.paths) and not f.link:
+        if any(matches(path, config["examples"]) for path in f.paths) and not f.link:
             f.before = read(start, f.old_path or f.path)
             f.after = read(head, f.path)
         files.append(f)
