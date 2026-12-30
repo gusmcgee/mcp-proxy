@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def run(check) -> bool:
@@ -23,7 +23,7 @@ def run(check) -> bool:
 
 def main():
     parser = argparse.ArgumentParser(description="Run every check in checks.json, or only the ones named.")
-    parser.add_argument("--list", default=ROOT / "pipeline/checks.json")
+    parser.add_argument("--list", default=ROOT / ".github/pipeline/checks.json")
     parser.add_argument("names", nargs="*")
     options = parser.parse_args()
 

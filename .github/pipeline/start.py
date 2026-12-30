@@ -10,7 +10,7 @@ import decide
 import github
 import rules
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 FITS_IN_ONE_LINUX_SETTING = 100_000
 
 
@@ -62,7 +62,7 @@ def main():
     for name, value in {"pull": number, "commit": head, "base": base}.items():
         github.output(name, value)
 
-    config = json.loads((ROOT / "pipeline/config.json").read_text())
+    config = json.loads((ROOT / ".github/pipeline/config.json").read_text())
     # GitHub's own `base.sha` of a pull request is as old as its last push.
     rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/{base}:refs/pipeline/base", f"+refs/heads/{default}:refs/pipeline/default")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)

@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).parents[2]
-sys.path.insert(0, str(ROOT / "pipeline"))
+ROOT = Path(__file__).parents[3]
+sys.path.insert(0, str(ROOT / ".github/pipeline"))
 import running_app
 
-CONFIG = json.loads((ROOT / "pipeline/config.json").read_text())
+CONFIG = json.loads((ROOT / ".github/pipeline/config.json").read_text())
 KEY = Path("/made-up/key")
 
 

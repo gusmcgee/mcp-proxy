@@ -28,5 +28,5 @@ jobs:
       - env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN: ${{ github.event.workflow_run.html_url }}
-        run: uv run pipeline/start.py take-back
-      - run: uv run pipeline/description.py
+        run: uv run .github/pipeline/start.py take-back
+      - run: uv run .github/pipeline/description.py

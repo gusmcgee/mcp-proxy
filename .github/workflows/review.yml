@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
           DEFAULT: ${{ github.event.repository.default_branch }}
-        run: uv run pipeline/start.py
+        run: uv run .github/pipeline/start.py
 
   review:
     name: Claude's review
@@ -134,7 +134,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/uv
       - id: decide
-        run: uv run pipeline/decide.py
+        run: uv run .github/pipeline/decide.py
 
   approved:
     name: Accept the maintainer's approval
@@ -160,4 +160,4 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
-      - run: uv run pipeline/decide.py approved
+      - run: uv run .github/pipeline/decide.py approved

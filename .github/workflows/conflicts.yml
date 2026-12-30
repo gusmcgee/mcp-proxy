@@ -24,4 +24,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: uv run pipeline/conflicts.py
+        run: uv run .github/pipeline/conflicts.py

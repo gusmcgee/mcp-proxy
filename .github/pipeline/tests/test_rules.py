@@ -230,7 +230,7 @@ class Examples(Case):
 
 class Protected(Case):
     def test_the_pipeline_and_the_design_ask(self):
-        for path in [".github/workflows/ci.yml", "pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
+        for path in [".github/workflows/ci.yml", ".github/pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
                      "app/DESIGN.md", "app/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
                      ".gitattributes", "app/.claude/settings.json", ".gitleaks.toml", ".gitleaksignore",
                      ".python-version", "uv.toml", "pyproject.toml", ".venv/bin/python"]:
@@ -238,7 +238,7 @@ class Protected(Case):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 
     def test_moving_a_protected_file_away_asks(self):
-        self.assert_asks(self.judge(File("app/old.py", old_path="pipeline/rules.py", status="R")), "pipeline/rules.py")
+        self.assert_asks(self.judge(File("app/old.py", old_path=".github/pipeline/rules.py", status="R")), ".github/pipeline/rules.py")
 
     def test_a_folder_of_the_app_with_the_same_name_is_free(self):
         self.assert_clean(self.judge(File("app/pipeline/mod.rs", added=["x"])))
@@ -267,8 +267,8 @@ class Tests(Case):
         self.assert_only_the_reviewer_is_told(verdict, "deletes the test file")
 
     def test_the_pipelines_own_tests_still_go_to_the_maintainer(self):
-        verdict = self.judge(File("pipeline/tests/test_a.py", before="def test_a(self):\n    self.assertEqual(n(), 3)\n", after="def test_a(self):\n    n()\n"))
-        self.assert_asks(verdict, "pipeline/tests/test_a.py")
+        verdict = self.judge(File(".github/pipeline/tests/test_a.py", before="def test_a(self):\n    self.assertEqual(n(), 3)\n", after="def test_a(self):\n    n()\n"))
+        self.assert_asks(verdict, ".github/pipeline/tests/test_a.py")
         self.assertTrue(verdict["tests"])
 
     def test_moving_it_is_fine(self):
@@ -335,7 +335,7 @@ class Listed(unittest.TestCase):
         paths += config["app"] or []
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] if path.startswith("/")]
-        self.assertEqual([path for path in paths if not Path(ROOT.parent, path).exists()], [], "the config protects or tests nothing there")
+        self.assertEqual([path for path in paths if not Path(ROOT.parents[1], path).exists()], [], "the config protects or tests nothing there")
 
     def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
         for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md"]:
