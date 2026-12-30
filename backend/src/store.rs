@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub use logins::Login;
 pub use profiles::Profile;
+pub use tools::{Route, SavedTool};
 pub(crate) use vault::hash;
 
 #[derive(Clone)]

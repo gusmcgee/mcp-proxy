@@ -5,7 +5,7 @@ mod failure;
 
 use crate::{
     prompts,
-    store::{Login, Store},
+    store::{Login, SavedTool, Store},
 };
 use rmcp::{
     ErrorData, RoleClient,
@@ -56,10 +56,12 @@ pub async fn tools(
     Ok(tools)
 }
 
-/// What a call needs to know about a tool later: its name, and whether it wants some parameters repeated as headers.
-pub fn to_save(tool: &Tool) -> (String, bool) {
+pub fn to_save(tool: &Tool) -> SavedTool {
     let schema = Value::Object((*tool.input_schema).clone());
-    (tool.name.to_string(), wants_headers(&schema))
+    SavedTool {
+        name: tool.name.to_string(),
+        wants_headers: wants_headers(&schema),
+    }
 }
 
 /// This also finds what only looks like the mark, such as a parameter with that name. Then a call lists for nothing.
