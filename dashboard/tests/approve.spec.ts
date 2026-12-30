@@ -38,7 +38,7 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
   await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
   for (const text of ["Garden", "notes", "maps", "on this computer", "chose this name itself"]) await expect(main).toContainText(text);
-  await expect(buttons(page)).toHaveText(["Approve", "Decline"]);
+  await expect(buttons(page)).toHaveText(["Decline", "Approve"]);
   await expectAccessible(page);
 
   expect(backend.requests.filter(({ request }) => request === "GET /api/approval")).toMatchObject([{ query: `?${QUERY}` }]);

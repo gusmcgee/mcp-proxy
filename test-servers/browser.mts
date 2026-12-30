@@ -15,16 +15,9 @@ function within(page: Page, { section, item }: Instruction): Page | Locator {
   return item ? region.getByRole("listitem").filter({ hasText: item }) : region;
 }
 
-async function choose(list: Locator, option: string) {
-  if (await list.evaluate((element) => element.tagName === "SELECT")) return void await list.selectOption({ label: option });
-  await list.click();
-  await page.getByRole("option", { name: option, exact: true }).click();
-}
-
 const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = {
   open: ({ value }) => page.goto(value!).then(() => null),
   fill: ({ name, value }) => page.getByLabel(name!, { exact: true }).fill(value!),
-  choose: ({ name, value }) => choose(page.getByRole("combobox", { name, exact: true }), value!),
   press: (instruction) => within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).click(),
   follow: ({ name }) => page.getByRole("link", { name, exact: true }).click(),
   pick: async (instruction) => {
