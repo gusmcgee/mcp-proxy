@@ -3,6 +3,8 @@ name: mcp-proxy
 
 services:
   postgres:
+    # Also after a crash and when the computer starts, but not after you stopped it yourself.
+    restart: unless-stopped
     # The same image as in backend/tests/common/mod.rs.
     image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
@@ -20,6 +22,7 @@ services:
 
   backend:
     build: backend
+    restart: unless-stopped
     # Passes the signal to stop on, which the first process of a container otherwise ignores.
     init: true
     environment:
@@ -52,6 +55,7 @@ services:
   # What a person's browser reaches. It serves the pages and forwards their requests to port 8001 of the backend.
   dashboard:
     build: dashboard
+    restart: unless-stopped
     read_only: true
     cap_drop:
       - ALL

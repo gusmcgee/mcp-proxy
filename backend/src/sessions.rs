@@ -13,15 +13,9 @@ use axum::{
 };
 use rmcp::{
     ServerHandler,
-    transport::streamable_http_server::{
-        StreamableHttpServerConfig, StreamableHttpService, session::SessionManager,
-    },
+    transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
 };
-use std::{
-    collections::HashMap,
-    sync::{Arc, Weak},
-};
-use tokio::sync::Mutex;
+use std::sync::Arc;
 
 mod questions;
 use questions::Sessions;
@@ -50,49 +44,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let sessions = Arc::new(Sessions::default());
-    let turns = Arc::new(Turns {
-        sessions: sessions.clone(),
-        taken: Mutex::default(),
-    });
     let mcp = StreamableHttpService::new(move || Ok(handler()), sessions, config);
-    Router::new()
-        .route_service("/p/{profile}/mcp", mcp)
-        .route_layer(from_fn_with_state(turns, bring_back))
-}
-
-/// Lets only one request at a time bring a session back into memory.
-struct Turns {
-    sessions: Arc<Sessions>,
-    /// By session, for as long as a request has its turn or waits for it.
-    taken: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-}
-
-impl Turns {
-    async fn of(&self, session: &str) -> Arc<Mutex<()>> {
-        let mut taken = self.taken.lock().await;
-        taken.retain(|_, turn| turn.strong_count() > 0);
-        if let Some(turn) = taken.get(session).and_then(Weak::upgrade) {
-            return turn;
-        }
-        let turn = Arc::default();
-        taken.insert(session.into(), Arc::downgrade(&turn));
-        turn
-    }
-}
-
-/// The library puts a session in memory a moment before it's ready. A request that comes in between would end it.
-async fn bring_back(State(turns): State<Arc<Turns>>, request: Request, next: Next) -> Response {
-    let Some(id) = request.headers().get(SESSION) else {
-        return next.run(request).await;
-    };
-    let id = text(id).to_owned();
-    let turn = turns.of(&id).await;
-    let turn = turn.lock().await;
-    // Without the session in memory, this request brings it back, and keeps its turn until it's answered.
-    if let Ok(true) = turns.sessions.has_session(&id.into()).await {
-        drop(turn);
-    }
-    next.run(request).await
+    Router::new().route_service("/p/{profile}/mcp", mcp)
 }
 
 /// Lets a request use a session only if its app opened it. The library doesn't check that.

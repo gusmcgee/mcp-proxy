@@ -414,6 +414,11 @@ impl OddServer {
                         return (StatusCode::UNAUTHORIZED, [("www-authenticate", "Bearer")])
                             .into_response();
                     }
+                    "refuse without an ID" => {
+                        let error = json!({ "code": -32600, "message": "Not today." });
+                        return Json(json!({ "jsonrpc": "2.0", "id": null, "error": error }))
+                            .into_response();
+                    }
                     "ask for approval" => json!({
                         "resultType": "input_required",
                         "requestState": "waiting",
@@ -439,6 +444,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
         ("end without an answer", unknown),
         ("cut the connection", unknown),
         ("ask for a sign-in", failed),
+        // A server that can't read a message doesn't know its ID.
+        ("refuse without an ID", "Not today."),
     ];
 
     for (text, expected) in cases {

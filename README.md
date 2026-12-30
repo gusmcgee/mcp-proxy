@@ -6,9 +6,42 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 
 **How far is it?** See the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones). Each is one step that ends with something you can try.
 
+## Run it on your own computer
+
+On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+
+```
+python3 app.py start
+```
+
+It prints the dashboard's address, `http://localhost:8800`, and the one-time code to set its password with. Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
+
+| To | Do |
+|---|---|
+| see which part isn't running, and what to do | `python3 app.py check` |
+| stop it | `python3 app.py stop` |
+| update it | `git pull`, then `python3 app.py start` again. It builds the new version first, so the app is only gone for some seconds |
+| use other ports | Change them in `~/.mcp-proxy/settings.json`, then `start`. Apps then need the new address |
+
+**None of these deletes your data.** The database is in the Docker volume `mcp-proxy_postgres`, and the key that opens its logins is in the folder `~/.mcp-proxy`. Keep that folder: without it the logins can't be opened, and `start` refuses to make a new key for them.
+
+**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected.
+
+```
+docker exec mcp-proxy-backend-1 backend reset-password
+```
+
+**To begin from nothing,** delete all of it. Nothing brings the logins back after this:
+
+```
+docker rm --force $(docker ps --all --quiet --filter label=com.docker.compose.project=mcp-proxy)
+docker volume rm mcp-proxy_postgres
+rm -r ~/.mcp-proxy
+```
+
 ## Try it
 
-On the dashboard you can make profiles and add servers that need no sign-in, but not your own logins yet. One command starts the app with test servers and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+This starts a second copy of the app with test servers and two made-up accounts, `work` and `home`. It can run beside the real one:
 
 ```
 python3 test-servers/try.py start
@@ -20,12 +53,6 @@ It prints the dashboard's address, the one-time code for its password, and the c
 
 ```
 docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server && docker builder prune --all
-```
-
-**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected. The real app's container is `mcp-proxy-backend-1`:
-
-```
-docker exec mcp-proxy-try-backend-1 backend reset-password
 ```
 
 ## Where things are
