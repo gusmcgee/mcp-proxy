@@ -12,6 +12,7 @@ import rules
 import running_app
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 BROWSER_TOOLS = ["navigate", "navigate_back", "snapshot", "click", "type", "press_key", "fill_form", "select_option",
                  "hover", "wait_for", "handle_dialog", "console_messages", "network_requests", "resize", "take_screenshot"]
 MOST_CHARACTERS_FOR_ONE_SESSION = 400_000
@@ -57,9 +58,9 @@ def write_prompt(instructions, how_to_find_the_word, parts):
 
 
 def about_the_change(task, repo, config, gate, findings):
-    house_rules = Path(HERE.parent, "CLAUDE.md").read_text()
+    house_rules = Path(ROOT, "CLAUDE.md").read_text()
     parts = {
-        "The design": "\n\n".join(Path(HERE.parent, path).read_text() for path in config["design"]),
+        "The design": "\n\n".join(Path(ROOT, path).read_text() for path in config["design"]),
         "CLAUDE.md, the rules for whoever writes the code": house_rules,
         "Examples not built yet": "\n".join(gate["unbuilt"]) or "None.",
         "What the review of an earlier version found": gate["earlier"],

@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - { name: Backend tests, checks: '"tests"' }
-          - { name: Backend tests catch planted bugs, checks: '"planted bugs" "planted bug script"' }
+          - { name: Backend tests catch planted bugs, checks: '"planted bugs"' }
           - { name: Backend formatting and linting, checks: '"format" "lint"' }
           - { name: Dashboard build and tests, checks: '"dashboard"' }
           - { name: Start commands and test servers, checks: '"trying it out" "test servers"' }
@@ -45,9 +45,9 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             */target
-          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
+          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '.github/pipeline/checks.json') }}
           restore-keys: ${{ matrix.name }}-
-      - run: uv run pipeline/check_all.py ${{ matrix.checks }}
+      - run: uv run .github/pipeline/check_all.py ${{ matrix.checks }}
         # GitHub reports a job that reaches its own limit as cancelled, not as failed.
         timeout-minutes: 20
         env:

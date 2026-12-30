@@ -16,7 +16,7 @@ Now, each copy of the app has one user, who can have several logins to one serve
 - Write for any reader: "the maintainer" or "you", milestones by name, and the plan as it is now, not its history.
 - `docs/design.md` is the only description of the app. Where a skill asks for a spec, change the design instead.
 - A change in what the app does goes into the design first, in its own pull request. Its code comes after that merges, because reviewers judge by the merged design.
-- When a change makes something in `README.md` or `pipeline/README.md` untrue, correct it in the same pull request.
+- When a change makes something in `README.md` or `.github/pipeline/README.md` untrue, correct it in the same pull request.
 - Progress, rulings and leftovers go on the issue, not in a document. Don't tick boxes in plans.
 
 ## Who decides
@@ -27,12 +27,16 @@ Now, each copy of the app has one user, who can have several logins to one serve
 
 ## Checks
 
-- Run `uv run pipeline/check_all.py` before you open or update a pull request.
+- Run `uv run .github/pipeline/check_all.py` before you open or update a pull request.
 - Run Python only through `uv run`, never `python3` or `pip`.
 - Every test must fail when the code it covers is wrong.
 - A library has to earn its place: only common, well-supported ones, and only when they save more than a few lines. Say in the pull request what a new one does and why it's needed.
 - If the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, add an exception to an `osv-scanner.toml` next to the lock file.
 - If the check for forgotten keys finds a real one, tell the maintainer at once so that it gets replaced, and restart the branch without it. Deleting it in a later commit doesn't help. Allow a made-up one by its exact text in `.gitleaks.toml`.
+
+## Comments
+
+Don't write comments: they go stale quietly, while wrong code and tests fail loudly. Say it with a name, a type, a test, or the text of an error, a log line or a workflow step. The only exception is a constraint from outside this repo, such as a library's bug, a limit of GitHub or a protocol's rule, when it forces code that would otherwise look wrong. How our own code works is never a reason for a comment.
 
 ## Working alone
 
@@ -46,7 +50,7 @@ The skills expect someone who answers. Here nobody does, so these rules come bef
 
 ## Pull requests
 
-- `uv run pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one and starts a thread on it.
+- `uv run .github/pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one and starts a thread on it.
 - One pull request per task, with at most 500 changed lines without tests. Its description says `Part of #n`, or `Closes #n` if it finishes the issue.
 - Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`, or outside Claude's cloud `gh pr merge --auto --squash {n}`. If GitHub answers "clean status", it already passed, so merge it.
 - Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=development -f 'inputs[branch]=YOUR-BRANCH'`.
@@ -57,9 +61,9 @@ The skills expect someone who answers. Here nobody does, so these rules come bef
 
 ## Milestones
 
-Between two milestones, `issues.py` says what to do next. When what it asks for is done, move `main` with the checkpoint in `pipeline/README.md`. Then plan the next milestone, starting with what its description says to find out:
+Between two milestones, `issues.py` says what to do next. When what it asks for is done, move `main` with the checkpoint in `.github/pipeline/README.md`. Then plan the next milestone, starting with what its description says to find out:
 
-1. Open a pull request with the milestone's examples ("when I do X, Y happens") in `docs/design.md`, a test for each in the examples file that `pipeline/config.json` names, and the tests' names on the not-built-yet list.
+1. Open a pull request with the milestone's examples ("when I do X, Y happens") in `docs/design.md`, a test for each in the examples file that `.github/pipeline/config.json` names, and the tests' names on the not-built-yet list.
 2. Tell the maintainer in one message what works now, how to try it, what wasn't tested, and where that pull request is. Test everything yourself first, with made-up accounts. The milestone starts when they approve the examples.
 3. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
 4. When both have merged, file all of the milestone's issues together, with the milestone set and without `triage`, and take that label off the ones filed for it earlier.

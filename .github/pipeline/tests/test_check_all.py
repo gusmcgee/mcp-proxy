@@ -55,10 +55,10 @@ class CheckAll(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
 
     def test_github_runs_every_check_once(self):
-        root = SCRIPT.parents[1]
+        root = SCRIPT.parents[2]
         jobs = re.findall(r"checks: '(.+)'", (root / ".github/workflows/ci.yml").read_text())
         run = [name for job in jobs for name in re.findall(r'"(.+?)"', job)]
-        self.assertCountEqual(run, [check["name"] for check in json.loads((root / "pipeline/checks.json").read_text())])
+        self.assertCountEqual(run, [check["name"] for check in json.loads((root / ".github/pipeline/checks.json").read_text())])
 
 
 if __name__ == "__main__":

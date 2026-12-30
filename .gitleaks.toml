@@ -2,5 +2,5 @@
 useDefault = true
 
 [[allowlists]]
-description = "The made-up token in pipeline/tests/test_review.py, as base64"
+description = "The made-up token in .github/pipeline/tests/test_review.py, as base64"
 regexes = ['''^c2Vrcml0LXRva2VuLXZhbHVl$''']

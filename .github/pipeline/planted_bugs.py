@@ -14,7 +14,6 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline"))
 import run_tests
 
 FOLDERS = ["backend", "test-servers"]
@@ -103,4 +102,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:] or [Path(__file__).parent.parent]))
+    sys.exit(main(*sys.argv[1:] or [Path(__file__).parents[2]]))

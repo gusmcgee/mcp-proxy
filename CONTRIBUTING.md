@@ -16,14 +16,14 @@ AI agents write and review the code here, and no person reads it. So the tests a
 2. Ask what's next. With the [GitHub command line tool](https://cli.github.com) signed in, this lists the issues that are ready:
 
    ```sh
-   GH_TOKEN=$(gh auth token) uv run pipeline/issues.py
+   GH_TOKEN=$(gh auth token) uv run .github/pipeline/issues.py
    ```
 
 3. Open a small pull request that says `Part of #n`. From then on the issue counts as yours.
 4. Before you push, run every check. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
 
    ```sh
-   uv run pipeline/check_all.py
+   uv run .github/pipeline/check_all.py
    ```
 
-[pipeline/README.md](pipeline/README.md) explains what checks and merges a pull request, and when the maintainer is asked.
+[.github/pipeline/README.md](.github/pipeline/README.md) explains what checks and merges a pull request, and when the maintainer is asked.

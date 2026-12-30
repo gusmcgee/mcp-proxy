@@ -3,7 +3,7 @@ description: Has Claude look at the code in look/code with one of our instructio
 
 inputs:
   task:
-    description: A file in pipeline/reviewers, without .md
+    description: A file in .github/pipeline/reviewers, without .md
     required: true
   token:
     description: Claude's
@@ -30,7 +30,7 @@ runs:
         TASK: ${{ inputs.task }}
         FINDINGS: ${{ inputs.findings }}
         KNOWN: ${{ inputs.known }}
-      run: uv run pipeline/review.py prepare "$TASK"
+      run: uv run .github/pipeline/review.py prepare "$TASK"
     - name: Run Claude without access to GitHub
       if: ${{ !steps.prepare.outputs.answer }}
       id: claude
@@ -51,4 +51,4 @@ runs:
         ANSWER: ${{ steps.claude.outputs.structured_output }}
         WORD: ${{ steps.prepare.outputs.word }}
         FINDINGS: ${{ inputs.findings }}
-      run: uv run pipeline/review.py accept
+      run: uv run .github/pipeline/review.py accept

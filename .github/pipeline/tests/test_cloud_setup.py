@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SETUP = ROOT / ".claude/cloud-setup.sh"
 CLAUDE = "Co-Authored-By: Claude <noreply@anthropic.com>"
 MAINTAINER = "Co-authored-by: Gus <81196646+gusmcgee@users.noreply.github.com>"
