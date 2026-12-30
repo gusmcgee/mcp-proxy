@@ -70,6 +70,10 @@ All scripts run through [uv](https://docs.astral.sh/uv/), which gets the Python 
 
 `config.json` says which folders, files and limits all of this works with. While its `app` is `null`, there's no page to open and no app reviewer.
 
+## Formatting and linting
+
+`uv run .github/pipeline/formatting.py` formats the Python with Ruff and the TypeScript with Prettier, and fixes what Ruff's linter can fix by itself. Their versions are pinned in that script, which downloads them when needed. With `--check` it changes nothing and fails if something would change.
+
 ## The reviewer with a browser
 
 The app reviewer uses the app instead of reading the code. `running_app.py` starts all of it from the change's own Compose files, which `app` in `config.json` names, and sets a made-up password that opens nothing real. Compose files can name any other file to read, so they are read in a container that holds only the change and has no network. While it runs, the app can reach neither the internet nor the machine, because Claude's token is on that machine. Only building it, before that, may download things. So a service in those files may only set what `running_app.py` allows. Anything else blocks the pull request and says what it was, and so does an app that doesn't start or that nobody can sign in to.
