@@ -1,4 +1,3 @@
-//! One place for MCP servers, their logins and the profiles that apps use. See docs/design.md.
 #![cfg_attr(
     not(test),
     warn(
