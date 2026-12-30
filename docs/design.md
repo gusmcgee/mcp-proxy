@@ -262,7 +262,7 @@ Two more containers do one job at every start and then end:
 - Only this computer can reach the two addresses.
 - An optional `.env` file next to `compose.yaml` changes the ports.
 - The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
-- To update, get the newer version and run the same command. It builds what changed, and it fails if the new version doesn't come up.
+- To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up.
 - A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 
 ### On any other host
