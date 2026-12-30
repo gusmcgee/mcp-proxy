@@ -1,5 +1,3 @@
-//! The dashboard's password and its sessions, used as the dashboard's pages use them.
-
 mod common;
 
 use axum::{
@@ -8,8 +6,8 @@ use axum::{
 };
 use common::*;
 use serde_json::{Value, json};
-use std::{collections::HashSet, process::Command, thread};
-use tokio::{net::TcpListener, sync::mpsc};
+use std::{collections::HashSet, process::Command, thread, time::Duration};
+use tokio::{net::TcpListener, sync::mpsc, time::timeout};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -23,7 +21,6 @@ async fn state(proxy: &Proxy) -> Value {
     reply.message["state"].clone()
 }
 
-/// The status and the sentence of an attempt that has to be refused.
 fn refusal(attempt: Result<Session, Reply>) -> (u16, String) {
     let reply = attempt.err().expect("it wasn't refused");
     let sentence = reply.message["error"].as_str().unwrap().to_owned();
@@ -31,7 +28,6 @@ fn refusal(attempt: Result<Session, Reply>) -> (u16, String) {
     (reply.status.as_u16(), sentence)
 }
 
-/// How a text looks where bytes are shown as hex.
 fn hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -54,9 +50,9 @@ async fn a_code_works_once() {
     ] {
         assert_eq!(refusal(proxy.set_password(wrong, PASSWORD).await).0, 403);
     }
-    // These don't use it up. What counts is characters, not bytes.
-    for short in ["", "1234567", "äöüäöüä"] {
-        assert_eq!(refusal(proxy.set_password(&code, short).await).0, 422);
+    for too_few_characters in ["", "1234567", "äöüäöüä"] {
+        let attempt = proxy.set_password(&code, too_few_characters).await;
+        assert_eq!(refusal(attempt).0, 422, "{too_few_characters}");
     }
     assert_eq!(state(&proxy).await, "first_visit");
 
@@ -139,13 +135,12 @@ async fn only_the_password_opens_it() {
 async fn guessing_is_slowed_down() {
     let proxy = start().await;
     let me = proxy.signed_in().await;
-    // The minute starts with the first wrong one, not with the backend.
-    proxy.wait(100);
-    // Signing in with the right one doesn't count.
+    let since_the_backend_started = 100;
+    proxy.wait(since_the_backend_started);
     for _ in 0..6 {
-        proxy.sign_in(PASSWORD).await.unwrap();
+        let right = proxy.sign_in(PASSWORD).await;
+        assert!(right.is_ok(), "the right one counted as a guess");
     }
-    // At once, so none can slip through while another is still being checked.
     let guesses = (0..20).map(|_| proxy.sign_in("wrong"));
     let mut refused: Vec<_> = futures_util::future::join_all(guesses)
         .await
@@ -153,16 +148,46 @@ async fn guessing_is_slowed_down() {
         .map(|guess| refusal(guess).0)
         .collect();
     refused.sort_unstable();
-    assert_eq!(refused, [vec![403; 5], vec![429; 15]].concat());
+    assert_eq!(
+        refused,
+        [vec![403; 5], vec![429; 15]].concat(),
+        "guesses slipped through while another was checked"
+    );
 
     assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 429);
     assert!(me.works().await);
     proxy.wait(50);
-    assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 429);
+    let too_early = refusal(proxy.sign_in(PASSWORD).await).0;
+    assert_eq!(too_early, 429, "the minute starts with the first wrong one");
     proxy.wait(10);
     assert!(proxy.sign_in(PASSWORD).await.is_ok());
+}
 
-    // A computer's clock can be wrong when it starts, and set back later. Nobody has to wait for the wrong time.
+#[tokio::test]
+async fn a_guess_counts_even_if_it_hangs_up() {
+    let proxy = start().await;
+    proxy.signed_in().await;
+    let checking_takes = |from: &str, to: &str| {
+        proxy.sql(&format!(
+            "update dashboard set password = replace(password, ',t={from},', ',t={to},')"
+        ));
+        assert!(proxy.stored().contains(&format!(",t={to},")));
+    };
+    checking_takes("2", "300");
+    for _ in 0..8 {
+        let guess = timeout(Duration::from_millis(400), proxy.sign_in("wrong")).await;
+        if let Ok(answered) = guess {
+            assert_eq!(refusal(answered).0, 429, "it was checked before it hung up");
+        }
+    }
+    checking_takes("300", "2");
+    assert_eq!(refusal(proxy.sign_in(PASSWORD).await).0, 429);
+}
+
+#[tokio::test]
+async fn nobody_waits_longer_because_the_clock_was_set_back() {
+    let proxy = start().await;
+    proxy.signed_in().await;
     for _ in 0..5 {
         assert_eq!(refusal(proxy.sign_in("wrong").await).0, 403);
     }
@@ -208,10 +233,9 @@ async fn a_session_ends() {
     proxy.wait(30 * DAY);
     assert!(!me.works().await);
 
-    // It's also gone from the database, once the daily cleaning has run.
     let new = proxy.sign_in(PASSWORD).await.unwrap();
     proxy.restart().await;
-    wait_for("The cleaning", async || {
+    wait_for("The cleaning after a start", async || {
         let stored = proxy.stored();
         let sessions = stored.split_once("COPY public.sessions ").unwrap().1;
         let rows = sessions.split_once("\\.").unwrap().0.lines().count() - 1;
@@ -250,8 +274,8 @@ async fn every_other_request_needs_it() {
             assert_eq!(refused.status, 401, "{request} with an empty secret");
             let refused = me.api_with_cookie(&method, path, &Value::Null).await;
             assert_eq!(refused.status, 401, "{request} with a cookie");
-            // Signing out is the one that would end this.
-            if request != "DELETE /api/session" {
+            let signs_me_out = request == "DELETE /api/session";
+            if !signs_me_out {
                 let reply = me.api(&method, path, &Value::Null).await;
                 assert_ne!(reply.status, 401, "{request}: {reply:?}");
             }
@@ -264,7 +288,6 @@ async fn every_other_request_needs_it() {
     assert!(me.works().await);
 }
 
-/// Browsers send some things to every port of `localhost`, such as cookies. A program there can use what it gets.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_program_on_localhost_gets_nothing_that_opens_it() {
     let proxy = Proxy::start_empty().await;
@@ -326,11 +349,16 @@ async fn a_forgotten_password_can_be_set_again() {
     assert_eq!(proxy.tools().await, Vec::<String>::new());
 }
 
-/// Signs in with the right password and resets it before the session is stored. Nothing here depends on how long
-/// anything takes: a trigger stops the sign-in, and it goes on when the reset is done or waits for it.
-///
-/// A trigger for each `statement` stops it before it looks at the password again. One for each `row` stops it after that.
-async fn sign_in_during_a_reset(each: &str) -> Result<Session, Reply> {
+enum StopSignIn {
+    BeforeItLooksAgain,
+    AfterItLookedAgain,
+}
+
+async fn reset_during_a_sign_in(stop: StopSignIn) -> Result<Session, Reply> {
+    let trigger_level = match stop {
+        StopSignIn::BeforeItLooksAgain => "statement",
+        StopSignIn::AfterItLookedAgain => "row",
+    };
     let proxy = start().await;
     proxy.signed_in().await;
     proxy.sql(&format!(
@@ -339,7 +367,7 @@ async fn sign_in_during_a_reset(each: &str) -> Result<Session, Reply> {
            while not exists (select from go_on) loop perform pg_sleep(0.01); end loop;
            return new;
          end $$;
-         create trigger stop before insert on sessions for each {each} execute function stop()"
+         create trigger stop before insert on sessions for each {trigger_level} execute function stop()"
     ));
     let reset = async {
         let stopped = "exists (select from pg_stat_activity
@@ -363,12 +391,14 @@ async fn sign_in_during_a_reset(each: &str) -> Result<Session, Reply> {
 
 #[tokio::test]
 async fn nobody_signs_in_past_a_reset() {
-    assert_eq!(refusal(sign_in_during_a_reset("statement").await).0, 403);
+    let session = reset_during_a_sign_in(StopSignIn::BeforeItLooksAgain).await;
+    assert_eq!(refusal(session).0, 403);
 }
 
 #[tokio::test]
 async fn a_reset_also_ends_a_session_that_just_starts() {
-    assert!(sign_in_during_a_reset("row").await.is_ok());
+    let session = reset_during_a_sign_in(StopSignIn::AfterItLookedAgain).await;
+    assert!(session.is_ok());
 }
 
 #[tokio::test]

@@ -1,5 +1,3 @@
-//! Which addresses the backend answers on, and which settings it refuses to start with.
-
 mod common;
 
 use backend::settings::Addresses;
@@ -24,21 +22,46 @@ async fn only_the_public_name_is_answered() {
     }
     assert_eq!(server.record().await, before);
 
-    // The check is in front of everything, also of what doesn't exist.
     let origin = proxy.url().replace(&format!("/p/{PROFILE}/mcp"), "");
-    for (path, usual, here) in [("/health", 200, 200), ("/anything", 404, 403)] {
-        for (header, value, expected) in [
-            ("host", "localhost", usual),
-            ("host", "LOCALHOST:443", usual),
-            // The container's own check knows only this one.
-            ("host", "127.0.0.1", here),
-            ("host", "other.example", 403),
-            ("origin", "https://other.example", 403),
-            ("origin", &origin, 403),
+    for (path, usual, for_the_containers_own_check) in
+        [("/health", 200, 200), ("/doesnt-exist", 404, 403)]
+    {
+        for (name, expected) in [
+            ("localhost", usual),
+            ("LOCALHOST:443", usual),
+            ("127.0.0.1", for_the_containers_own_check),
+            ("other.example", 403),
         ] {
             let request = reqwest::Client::new().get(origin.clone() + path);
-            let reply = request.header(header, value).send().await.unwrap();
-            assert_eq!(reply.status(), expected, "{path} with {header}: {value}");
+            let reply = request.header("host", name).send().await.unwrap();
+            assert_eq!(reply.status(), expected, "{path} on {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_web_page_cant_reach_it_even_under_a_name_of_its_own() {
+    let proxy = Proxy::start_with(&json!({ "logins": [], "profiles": [] })).await;
+    let own = proxy.url().replace(&format!("/p/{PROFILE}/mcp"), "");
+    let ask = async |path: &str, headers: &[(&str, &str)]| {
+        let mut request = reqwest::Client::new().get(own.clone() + path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.send().await.unwrap().status()
+    };
+    let sign_in = "/.well-known/oauth-authorization-server";
+    for (path, without_a_page) in [("/health", 200), (sign_in, 200), ("/doesnt-exist", 404)] {
+        assert_eq!(ask(path, &[]).await, without_a_page, "{path}");
+        for from_a_page in [
+            &[("origin", "https://page.example")][..],
+            &[("origin", "null")],
+            &[("origin", &own)],
+            &[("host", "page.example")],
+            &[("host", "page.example"), ("origin", "http://page.example")],
+        ] {
+            let status = ask(path, from_a_page).await;
+            assert_eq!(status, 403, "{path} with {from_a_page:?}");
         }
     }
 }
@@ -57,14 +80,14 @@ fn a_wrong_address_stops_the_start() {
         assert!(!done.status.success());
         String::from_utf8(done.stderr).unwrap()
     };
-    for address in [
+    for fine in [
         "https://machine.example",
         "https://machine.example:8000",
         "http://localhost:8000",
     ] {
-        // The next setting is missing, so this one is fine.
-        let error = start(address, "8443");
-        assert!(error.contains("KEY_FILE isn't set"), "{address}: {error}");
+        let only_the_next_setting = "KEY_FILE isn't set";
+        let error = start(fine, "8443");
+        assert!(error.contains(only_the_next_setting), "{fine}: {error}");
     }
     for address in [
         "",
