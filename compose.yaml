@@ -1,4 +1,4 @@
-# The real app. To only try it out, see README.md.
+# The real app. To only try it out, see docs/running.md.
 name: mcp-proxy
 
 services:

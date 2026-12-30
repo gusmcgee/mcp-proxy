@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="233" viewBox="0 0 476 198" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15">
+  <g fill="#0d161b" font-weight="600" text-anchor="middle">
+    <text x="50" y="20">Your app</text>
+    <text x="238" y="20">mcp-proxy</text>
+    <text x="426" y="20">MCP server</text>
+  </g>
+  <path d="M50 32v160M426 32v160" stroke="#7d8d96" stroke-width="2"/>
+  <rect x="230" y="32" width="16" height="160" rx="6" fill="#00745d"/>
+  <g fill="none" stroke="#7d8d96" stroke-width="2" stroke-linejoin="round">
+    <path d="M56 66H224m-7-5l7 5-7 5M252 66H420m-7-5l7 5-7 5"/>
+    <path d="M224 102H56m7-5l-7 5 7 5M420 102H252m7-5l-7 5 7 5"/>
+    <path d="M56 138H224m-7-5l7 5-7 5M252 138H420m-7-5l7 5-7 5"/>
+    <path d="M224 174H56m7-5l-7 5 7 5M420 174H252m7-5l-7 5 7 5"/>
+  </g>
+  <g fill="#0d161b" text-anchor="middle">
+    <text x="140" y="58">Call a tool</text>
+    <text x="336" y="58">Same call</text>
+    <text x="140" y="94">Approve this?</text>
+    <text x="336" y="94">Needs approval</text>
+    <text x="140" y="130">You approve</text>
+    <text x="336" y="130">Approved</text>
+    <text x="140" y="166">Result</text>
+    <text x="336" y="166">Result</text>
+  </g>
+</svg>

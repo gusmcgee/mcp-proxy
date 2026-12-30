@@ -4,7 +4,7 @@
 Usage: try.py start    Start everything from nothing.
        try.py check    Say which part isn't running, and what to do.
        try.py stop     Stop everything and delete its data. The images stay, so the next start is quick.
-                       README.md has the command that frees their space.
+                       docs/running.md has the command that frees their space.
 """
 import json
 import os
@@ -105,7 +105,7 @@ Which account each of them really used: http://127.0.0.1:8812/record
 
 If something doesn't work:      uv run test-servers/try.py check
 To stop it and delete its data: uv run test-servers/try.py stop
-README.md says how to free the disk space that the images keep after that.""")
+docs/running.md says how to free the disk space that the images keep after that.""")
     return 0
 
 

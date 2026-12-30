@@ -139,7 +139,7 @@ def start():
     if gone := missing():
         return f"""{' and '.join(gone)} can't be found, but the database with your logins is still there.
 Nothing else opens it, and a new one would make every saved login useless, so nothing was started.
-Put the file back, for example from a backup, and start again. If it's lost for good, README.md says how to begin from nothing."""
+Put the file back, for example from a backup, and start again. If it's lost for good, docs/running.md says how to begin from nothing."""
     # First, so that a build that fails leaves what runs alone.
     if not (build("backend") and build("dashboard")):
         return "\nThis version can't be built, for the reason above. If the app was running, it's still running as before."
@@ -212,7 +212,7 @@ def main():
     if DATABASE_AT.exists() and VOLUME not in volumes("docker"):
         return f"""The database with your logins isn't in the Docker or Podman that runs now, so nothing was done.
 It was made in the one at {DATABASE_AT.read_text().strip()}. Start that one, and then the app: {START}
-If the database is lost for good, README.md says how to begin from nothing."""
+If the database is lost for good, docs/running.md says how to begin from nothing."""
     return commands[sys.argv[1]]()
 
 
