@@ -14,7 +14,7 @@ Work happens on short-lived branches, one for each pull request, and merges into
 Review's jobs, in order:
 
 1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It also points the code reviewer to deleted test files and to changed files that tests compare against.
-2. **Claude's review** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
+2. **Claude reviews the change** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
 3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status "Claude's review". It also runs after a crash, so a pull request never waits without a word.
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 

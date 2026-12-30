@@ -60,7 +60,7 @@ jobs:
         run: uv run .github/pipeline/start.py
 
   review:
-    name: Claude's review
+    name: Claude reviews the change
     needs: rules
     if: needs.rules.outputs.gate && needs.rules.outputs.reviewers != '[]'
     strategy:
