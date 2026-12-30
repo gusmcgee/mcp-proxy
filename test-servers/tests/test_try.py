@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 TRY = Path(__file__).resolve().parent.parent / "try.py"
-START = "python3 test-servers/try.py start"
+START = "uv run test-servers/try.py start"
 # What the real app's database is stored in.
 REAL_VOLUME = "mcp-proxy_postgres"
 

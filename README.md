@@ -8,10 +8,10 @@ It's a personal project by [Gus](https://github.com/gusmcgee), for one user for 
 
 ## Run it on your own computer
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io), and the first time takes a few minutes:
+On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), which gets the right Python by itself, and a running [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io), and the first time takes a few minutes:
 
 ```
-python3 app.py start
+uv run app.py start
 ```
 
 It prints the dashboard's address, `http://localhost:8800`, and the one-time code to set its password with. Only your own computer can reach it. It comes back by itself when Docker starts, so let Docker start when you sign in to your computer.
@@ -20,9 +20,9 @@ It prints the dashboard's address, `http://localhost:8800`, and the one-time cod
 
 | To | Do |
 |---|---|
-| see which part isn't running, and what to do | `python3 app.py check` |
-| stop it | `python3 app.py stop` |
-| update it | `git pull`, then `python3 app.py start` again. It builds the new version first, so the app is only gone for some seconds |
+| see which part isn't running, and what to do | `uv run app.py check` |
+| stop it | `uv run app.py stop` |
+| update it | `git pull`, then `uv run app.py start` again. It builds the new version first, so the app is only gone for some seconds |
 | use other ports | Change them in `~/.mcp-proxy/settings.json`, then `start`. Apps then need the new address |
 
 **None of these deletes your data.** The database is in the Docker volume `mcp-proxy_postgres`, and the key that opens its logins is in the folder `~/.mcp-proxy`. Keep that folder: without it the logins can't be opened, and `start` refuses to make a new key for them.
@@ -46,10 +46,10 @@ rm -r ~/.mcp-proxy
 This starts a second copy of the app with test servers and two made-up accounts, `work` and `home`. It can run beside the real one:
 
 ```
-python3 test-servers/try.py start
+uv run test-servers/try.py start
 ```
 
-It prints the dashboard's address, the one-time code for its password, and the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
+It prints the dashboard's address, the one-time code for its password, and the command that adds the app to Claude Code. If something doesn't work, `uv run test-servers/try.py check` says which part isn't running and what to do. `uv run test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
 
 `stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
 
