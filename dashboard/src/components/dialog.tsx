@@ -36,10 +36,7 @@ export function Dialog({ open, onClose, ...question }: Question & { open: boolea
 function Form({ id, title, action, change, children }: Question & { id: string }) {
   const form = useRef<HTMLFormElement>(null);
   const close = () => form.current?.closest("dialog")?.close();
-  const { send, isPending, error } = useSend(async () => {
-    await change();
-    close();
-  });
+  const { send, isPending, error } = useSend(change, close);
 
   function submit(event: FormEvent) {
     event.preventDefault();

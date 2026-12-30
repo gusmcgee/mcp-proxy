@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
@@ -7,7 +8,7 @@ import { App } from "./app";
 
 const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4 mx-px border-b border-border px-3";
 
-export function Profile({ name, url, apps, servers }: Api.Profile) {
+export function Profile({ id, name, url, apps, servers }: Api.Profile) {
   return (
     <section aria-label={name}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 py-2 pl-[13px]">
@@ -42,7 +43,10 @@ export function Profile({ name, url, apps, servers }: Api.Profile) {
         </>
       ) : (
         <p className="border-t border-border px-3 mx-px py-1.5">
-          No servers yet
+          No servers yet.{" "}
+          <Link to="/profiles/$profile/add-server" params={{ profile: id }} className="underline">
+            Add one
+          </Link>
         </p>
       )}
     </section>

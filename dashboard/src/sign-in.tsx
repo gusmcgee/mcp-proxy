@@ -27,7 +27,7 @@ export function SignIn({ firstVisit }: { firstVisit: boolean }) {
   }
 
   return (
-    <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-5">
+    <form ref={form} onSubmit={submit} className="panel mx-auto mt-[12vh] grid max-w-sm gap-4 p-4">
       {firstVisit && (
         <>
           <p>The code is in the terminal where you started the app. If you can't find it, start the app again to get a new one.</p>

@@ -36,7 +36,7 @@ function Approve() {
   const invalid = problem instanceof Refused && problem.status === 422;
   if (!asked.data && !problem) return null;
   return (
-    <section className="mx-auto max-w-md space-y-4 panel p-5 wrap-anywhere">
+    <section className="mx-auto max-w-md sm:mt-[12vh] space-y-4 panel p-4 wrap-anywhere">
       {asked.data && !invalid && <Asked {...asked.data} />}
       {asked.data && !invalid && approved === undefined && (
         <Answer suggestion={asked.data.name} isPending={isPending} problem={problem} onApprove={(name) => send({ approve: true, name })} onDecline={() => send({ approve: false })} />
@@ -95,12 +95,12 @@ function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { sugg
     <form onSubmit={submit} className="grid gap-4">
       <Field label="Name" hint="Shown in the dashboard. Add which computer it's on if you use it on several." value={name} onValue={setName} readOnly={isPending} autoComplete="off" required />
       <Problem error={problem} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={isPending || !ready}>
-          Approve
-        </Button>
+      <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={isPending} onClick={onDecline}>
           Decline
+        </Button>
+        <Button type="submit" disabled={isPending || !ready}>
+          Approve
         </Button>
       </div>
     </form>

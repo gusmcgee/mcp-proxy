@@ -27,6 +27,20 @@ test.afterEach(async ({ page }) => {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
+test("with nothing added yet, it shows the three first steps, and the first one can be done there", async ({ page }) => {
+  await fake(page, {});
+  await page.goto("/");
+  await expect(page.getByRole("listitem")).toHaveText([/Make profile/, /Add server/, /Connect app/]);
+  await expect(button(page, "New profile")).toHaveCount(0);
+
+  await expect(field(page, "Profile name")).toBeFocused();
+  await expect(field(page, "Profile name")).toHaveValue("general");
+  await field(page, "Profile name").fill("trip");
+  await button(page, "Make profile").click();
+  await expect(profile(page, "trip")).toContainText("https://machine.example/p/trip/mcp");
+  await expect(page.getByText("Set up mcp-proxy")).toHaveCount(0);
+});
+
 test("one profile shows at a time, and its tab has an address of its own", async ({ page }) => {
   const [home, work] = [made("home"), made("work")];
   await fake(page, { profiles: [{ ...home, apps: [connected("Codex")] }, { ...work, apps: [connected("Claude Code")] }] });
@@ -53,6 +67,44 @@ test("the address of a profile that isn't there says so", async ({ page }) => {
   await expect(profile(page, "home")).toHaveCount(0);
 });
 
+test("a new profile opens as soon as it's made", async ({ page }) => {
+  await fake(page, { profiles: [made("general")] });
+  await page.goto("/");
+  await button(page, "New profile").click();
+  await expect(field(page, "Profile name")).toBeFocused();
+  await page.keyboard.type("trap");
+  await page.keyboard.press("Escape");
+  await button(page, "New profile").click();
+  await expect(field(page, "Profile name")).toHaveValue("");
+  await page.keyboard.type("trip");
+  await page.keyboard.press("Enter");
+  await expect(profile(page, "trip")).toContainText("https://machine.example/p/trip/mcp");
+  await expect(tabs(page).getByRole("link")).toHaveText(["general", "trip"]);
+});
+
+for (const { where, profiles } of [
+  { where: "the first steps", profiles: [] },
+  { where: "the dialog", profiles: [made("general")] },
+]) {
+  test(`in ${where}, a profile that was refused keeps its name and says why`, async ({ page }) => {
+    const sentence = "There's already a profile with that name.";
+    const backend = await fake(page, { profiles, refuse: { "POST /api/profiles": [409, sentence] } });
+    await page.goto("/");
+    if (profiles.length > 0) await button(page, "New profile").click();
+    await field(page, "Profile name").fill("trip");
+    await button(page, "Make profile").click();
+    await expect(page.getByRole("alert")).toHaveText(sentence);
+    await expect(field(page, "Profile name")).toHaveValue("trip");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    backend.refuse = {};
+    await button(page, "Make profile").dblclick();
+    await expect(profile(page, "trip")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(backend.requests.filter(({ request }) => request === "POST /api/profiles")).toHaveLength(2);
+  });
+}
+
 test("a profile's servers show with their addresses, each column in one line", async ({ page }) => {
   const servers = [
     { name: "maps", url: "https://maps.example" },
@@ -67,11 +119,13 @@ test("a profile's servers show with their addresses, each column in one line", a
   expect(new Set(await Promise.all(["Server", "maps.example", "http://notes.example:8080"].map(left))).size).toBe(1);
 });
 
-test("a profile without servers or apps says so", async ({ page }) => {
+test("a profile without servers or apps says what to do", async ({ page }) => {
   await fake(page, { profiles: [made("general")] });
   await page.goto("/");
   await expect(profile(page, "general")).toContainText("No apps yet. Give one this URL, and it signs in through your browser.");
-  await expect(profile(page, "general")).toContainText("No servers yet");
+  await expect(profile(page, "general")).toContainText("No servers yet.");
+  await profile(page, "general").getByRole("link", { name: "Add one" }).click();
+  await expect(page.getByRole("heading", { name: "Add server" })).toBeVisible();
 });
 
 test("an app shows when it was last used: the time if that's today, and the year if it isn't this one", async ({ page }) => {
@@ -161,7 +215,7 @@ test("profiles that can't be loaded say so, and can be asked for again", async (
   const backend = await fake(page, { profiles: [made("general")], refuse: { "GET /api/profiles": [500, "Something went wrong."] } });
   await page.goto("/");
   await expect(page.getByRole("alert")).toHaveText("The profiles couldn't be loaded. Something went wrong.");
-  await expect(button(page, "Make profile")).toHaveCount(0);
+  await expect(button(page, "New profile")).toHaveCount(0);
   backend.refuse = {};
   await button(page, "Try again").click();
   await expect(profile(page, "general")).toBeVisible();

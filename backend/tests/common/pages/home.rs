@@ -3,6 +3,10 @@ use serde_json::json;
 
 impl Browser {
     pub fn make_profile(&mut self, name: &str) -> String {
+        self.see("profile");
+        if self.text().contains("New profile") {
+            self.press("New profile");
+        }
         self.fill("Profile name", name);
         self.press("Make profile");
         self.tell(json!({ "do": "see", "section": name, "value": "/p/" }));
@@ -16,9 +20,10 @@ impl Browser {
     }
 
     pub fn add_server(&mut self, url: &str, name: &str, profile: &str) {
+        self.open_profile(profile);
+        self.tell(json!({ "do": "follow", "name": "Add server" }));
         self.fill("Server URL", url);
         self.fill("Name", name);
-        self.tell(json!({ "do": "choose", "name": "Profile", "value": profile }));
         self.press("Add server");
     }
 
