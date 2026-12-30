@@ -38,7 +38,7 @@ At the end of a milestone, when CI passed on the newest commit of `development`:
 
 ## How a reviewer runs
 
-`.github/actions/ask` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. It uses only that action's lower part, `base-action`, which has no access to GitHub. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
+`.github/actions/run-reviewer` starts each one through Anthropic's own [claude-code-action](https://github.com/anthropics/claude-code-action), pinned to one version. It uses only that action's lower part, `base-action`, which has no access to GitHub. `review.py` writes what it's told, from the instructions in `reviewers/`, the design and `CLAUDE.md` on `development`, and checks afterwards that the answer is whole.
 
 A reviewer can read the folder with the change and the source of its Rust libraries, and nothing else. It can't run anything, write anything or reach GitHub. The change's own `CLAUDE.md` and Claude settings are only material to it. The source of the libraries is only downloaded, by a Cargo that starts outside the change, because Cargo follows the settings of the folder it starts in.
 

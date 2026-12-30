@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   started:
-    name: Take back the earlier result
+    name: Take back the last review's pass until the new review
     if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
