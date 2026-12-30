@@ -1,5 +1,3 @@
-//! Profiles and their servers, as the dashboard shows and changes them.
-
 use super::{
     App, Body, Problem, Refusal, Shared,
     apps::{self, ConnectedApp},
@@ -18,7 +16,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 pub struct Profile {
     id: String,
     name: String,
-    /// What an app needs to use it.
     url: String,
     servers: Vec<Server>,
     apps: Vec<ConnectedApp>,
@@ -27,7 +24,6 @@ pub struct Profile {
 #[derive(Serialize, ToSchema)]
 pub struct Server {
     name: String,
-    /// Only up to the port. The rest can hold a key.
     url: String,
 }
 
@@ -40,7 +36,6 @@ pub struct NewProfile {
 pub struct NewServer {
     url: String,
     name: String,
-    /// The profile's ID.
     profile: String,
 }
 
@@ -50,7 +45,6 @@ pub fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(add_server))
 }
 
-/// All profiles. It doesn't contact any server.
 #[utoipa::path(get, path = "/api/profiles", responses((status = OK, body = Vec<Profile>), (status = "default", body = Refusal)))]
 async fn profiles(State(app): Shared) -> Result<Json<Vec<Profile>>, Problem> {
     let mut shown = Vec::new();
@@ -75,7 +69,6 @@ async fn make_profile(
     Ok((StatusCode::CREATED, Json(show(&app, profile).await?)))
 }
 
-/// Add a server to a profile, if it can be used.
 #[utoipa::path(post, path = "/api/servers", request_body = NewServer, responses((status = CREATED), (status = "default", body = Refusal)))]
 async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<StatusCode, Problem> {
     if !Store::is_label(&new.name) {
@@ -91,9 +84,11 @@ async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<St
     let Some(login) = added.await? else {
         return Err(refused("There's already a server with this name."));
     };
-    // The server is added even if this fails, and then the first call reads its tools.
-    if let Err(error) = app.store.save_tools(login, &tools).await {
-        tracing::warn!("The tools of {:?} can't be saved: {error:#}", new.name);
+    if let Err(error) = app.store.replace_tools(login, &tools).await {
+        tracing::warn!(
+            "Added {:?}, but its tools can't be saved, so the first call reads them: {error:#}",
+            new.name
+        );
     }
     Ok(StatusCode::CREATED)
 }

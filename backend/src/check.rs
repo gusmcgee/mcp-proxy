@@ -1,14 +1,16 @@
 //! Whether a server can be added, and if not, why.
 
-use crate::upstream::{self, Failure};
+use crate::{
+    store::SavedTool,
+    upstream::{self, Failure},
+};
 use std::net::IpAddr;
 use url::{Host, Url};
 
 /// A server that answered.
 pub struct Usable {
     pub url: Url,
-    /// Its tools, as `save_tools` takes them.
-    pub tools: Vec<(String, bool)>,
+    pub tools: Vec<SavedTool>,
 }
 
 /// Asks the server at this address for its tools, without any sign-in. The error is the sentence for the person.
