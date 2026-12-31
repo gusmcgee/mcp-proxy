@@ -19,7 +19,7 @@
   ],
   "manifests": ["Cargo.toml", "package.json"],
   "plans": ["/docs/superpowers/plans/"],
-  "docs": ["*.md", "LICENSE*", ".gitignore", "/docs/images/"],
+  "docs": ["*.md", "LICENSE*", "/docs/images/"],
   "parts": ["/backend/", "/dashboard/", "/test-servers/"],
   "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
   "migrations": ["migrations/"],

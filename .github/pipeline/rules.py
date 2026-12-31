@@ -130,7 +130,7 @@ def coverage(change, config):
     if left:
         yield (
             "blocked",
-            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, in this pull request.",
+            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, with the job it belongs to, in this pull request.",
         )
 
 

@@ -71,7 +71,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   passed:
-    name: ${{ (github.event_name != 'workflow_dispatch' || startsWith(github.ref_name, 'superpowers/')) && 'Tests passed' || 'Tests passed without main' }}
+    name: Tests passed
     needs: [choose, check]
     # GitHub counts a skipped job as passed.
     if: always()

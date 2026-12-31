@@ -20,11 +20,11 @@ class Needed(unittest.TestCase):
         return [check["name"] for check in needed_checks.needed(CHECKS, CONFIG, paths)]
 
     def test_documents_are_only_searched_for_keys(self):
-        for path in ("README.md", "docs/design.md", "docs/images/home.png", "docs/superpowers/plans/next.md"):
+        for path in ("README.md", "docs/running.md", "docs/images/home.png", "docs/superpowers/plans/next.md"):
             self.assertEqual(self.needed(path), ["forgotten keys"], path)
 
     def test_documents_that_the_pipelines_tests_read_run_those_too(self):
-        for path in ("CLAUDE.md", ".github/pipeline/reviewers/code.md"):
+        for path in ("CLAUDE.md", "docs/design.md", ".github/pipeline/reviewers/code.md"):
             self.assertEqual(self.needed(path), ["pipeline", "forgotten keys"], path)
 
     def test_a_file_that_belongs_to_no_part_runs_everything_also_beside_a_document(self):
@@ -37,6 +37,7 @@ class Needed(unittest.TestCase):
             ".claude/cloud-setup.sh",
             "compose.yaml",
             "rust-toolchain.toml",
+            ".gitignore",
             "something/new.txt",
             "docs/script.py",
         ):
