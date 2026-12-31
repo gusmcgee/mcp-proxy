@@ -38,14 +38,28 @@ Review's jobs, in order:
 
 Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
-`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then starts CI by hand on `main`, because that runs every check, while the run after a merge only runs what that merge needed. Once it passed, they publish the commit it tested:
+`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then:
 
-```
-gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/dispatches -f ref=main
+1. raises `version` in `backend/Cargo.toml`, and with it in `Cargo.lock`, in a pull request, unless `main` already has the new number. The app tells servers and apps that number.
+2. starts CI by hand on `main`, because that runs every check, while a run after a merge only runs what that merge needed:
 
-gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name=v0.1.0 -f target_commitish=COMMIT \
-  -f name='v0.1.0: Add servers on a dashboard' -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
-```
+   ```
+   gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/dispatches -f ref=main
+   ```
+
+3. publishes the commit that this run tested, once it passed:
+
+   ```
+   git fetch origin main
+   commit=$(gh api 'repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=1' \
+     --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha')
+   version=$(git show "$commit:backend/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+   gh api -X POST repos/gusmcgee/mcp-proxy/releases -f target_commitish="${commit:?CI started by hand has not passed}" \
+     -f tag_name="v$version" -f name="v$version: Add servers on a dashboard" \
+     -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
+   ```
+
+The tag comes from the app's own number, so the two can't differ. If nobody raised it, GitHub refuses the release, because that tag already has one.
 
 GitHub puts the list of merged pull requests under that text.
 
