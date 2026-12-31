@@ -121,7 +121,9 @@ class BetweenMilestones(unittest.TestCase):
         self.assertIn("sort #9", issues.between_milestones([waiting(9, 3), closed(10, 3)], [milestone(3)]))
 
     def test_what_is_left_of_a_closed_milestone_comes_before_the_next_plan(self):
-        self.assertIsNone(issues.between_milestones([issue(1, milestone_state="closed")], [unplanned(2)]))
+        for description in ("Built as in docs/superpowers/plans/a-plan.md.", None):
+            left = {**issue(1), "milestone": milestone(1, "closed", description=description)}
+            self.assertIsNone(issues.between_milestones([left], [unplanned(2)]))
 
     def test_an_unsorted_issue_of_a_closed_milestone_is_not_forgotten(self):
         left = waiting(9, 1, milestone_state="closed")

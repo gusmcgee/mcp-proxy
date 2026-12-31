@@ -51,9 +51,9 @@ class Write(unittest.TestCase):
                 {**issue(2, "open"), "title": "a pull request", "pull_request": {}},
             ],
             "milestones?state=open": [
-                {"number": 1, "description": "docs/superpowers/plans/first.md"},
-                {"number": 2, "description": "docs/superpowers/plans/second.md"},
-                {"number": 3, "description": "Not planned yet"},
+                {"number": 1, "state": "open", "description": "docs/superpowers/plans/first.md"},
+                {"number": 2, "state": "open", "description": "docs/superpowers/plans/second.md"},
+                {"number": 3, "state": "open", "description": "Not planned yet"},
             ],
         }
         with (

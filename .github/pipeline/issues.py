@@ -60,7 +60,7 @@ def ready_issues(issues, is_blocked, taken):
 
 
 def is_planned(milestone):
-    return PLANS in (milestone["description"] or "")
+    return milestone["state"] == "closed" or PLANS in (milestone["description"] or "")
 
 
 def finished(open_milestones, issues):
