@@ -18,6 +18,10 @@ def names(suite):
             yield test.id()
 
 
+def builds_every_image(name):
+    return name.startswith("test_try.")
+
+
 def main():
     folder = Path(__file__).parent
     free_copies = SimpleQueue()
@@ -43,8 +47,9 @@ def main():
             print(done.stdout, flush=True)
         return passed
 
+    in_order = sorted(names(unittest.defaultTestLoader.discover(str(folder))), key=builds_every_image, reverse=True)
     with ThreadPoolExecutor(COPIES_AT_ONCE) as pool:
-        results = list(pool.map(passes, names(unittest.defaultTestLoader.discover(str(folder)))))
+        results = list(pool.map(passes, in_order))
     if not results:
         return "no tests ran"
     if failed := results.count(False):

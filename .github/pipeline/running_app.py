@@ -124,8 +124,7 @@ def get_image(name, service):
     command = [
         "build",
         "--quiet",
-        "--tag",
-        service["image"],
+        f"--output=type=image,name={service['image']},compression=uncompressed",
         *(f"--build-arg={arg}={value}" for arg, value in args.items() if value is not None),
     ]
     if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
