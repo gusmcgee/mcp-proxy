@@ -27,7 +27,9 @@ export function Switch({
       >
         <span
           className={`flex h-3.5 w-6.5 origin-left items-center rounded-full pointer-coarse:scale-140 before:size-2 before:rounded-full motion-safe:before:transition-transform ${thumb} ${
-            on ? `bg-live before:bg-card ${withoutEffect ? "opacity-42" : ""}` : "bg-border inset-ring inset-ring-control before:bg-muted-foreground"
+            on
+              ? `bg-live before:bg-card ${withoutEffect ? "opacity-42" : ""}`
+              : "bg-border inset-ring inset-ring-control before:bg-muted-foreground"
           }`}
         />
       </button>

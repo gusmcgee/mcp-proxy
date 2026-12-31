@@ -18,9 +18,18 @@ for (const { address, heading } of [
 
     await page.goto(address);
     await expect(page.getByRole("heading", { name: heading })).toBeVisible();
-    await expect(page.locator("body")).toHaveCSS("background-color", project.name === "dark" ? "rgb(8, 11, 13)" : "rgb(227, 233, 235)");
-    for (const font of ['400 1em "Barlow Semi Condensed"', '600 1em "Barlow Semi Condensed"', '400 1em "JetBrains Mono"']) {
-      expect(await page.evaluate(async (font) => (await document.fonts.load(font)).length, font), font).toBeGreaterThan(0);
+    await expect(page.locator("body")).toHaveCSS(
+      "background-color",
+      project.name === "dark" ? "rgb(8, 11, 13)" : "rgb(227, 233, 235)",
+    );
+    for (const font of [
+      '400 1em "Barlow Semi Condensed"',
+      '600 1em "Barlow Semi Condensed"',
+      '400 1em "JetBrains Mono"',
+    ]) {
+      expect(await page.evaluate(async (font) => (await document.fonts.load(font)).length, font), font).toBeGreaterThan(
+        0,
+      );
     }
     await expect(page.locator("body")).toHaveCSS("font-family", /^"Barlow Semi Condensed"/);
     expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);

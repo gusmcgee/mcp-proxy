@@ -34,7 +34,8 @@ export async function fake(page: Page, start: Partial<Backend>) {
     }
     if (!signedIn) return [401, { error: "Sign in first." }];
     if (id) {
-      for (const profile of backend.profiles) profile.apps = profile.apps.filter((app) => app.id !== decodeURIComponent(id));
+      for (const profile of backend.profiles)
+        profile.apps = profile.apps.filter((app) => app.id !== decodeURIComponent(id));
       return [204];
     }
     switch (request) {
@@ -45,7 +46,13 @@ export async function fake(page: Page, start: Partial<Backend>) {
         return [200, backend.profiles];
       case "POST /api/profiles": {
         const { name } = body as Api.NewProfile;
-        const made: Api.Profile = { id: name, name, url: `https://machine.example/p/${encodeURIComponent(name)}/mcp`, servers: [], apps: [] };
+        const made: Api.Profile = {
+          id: name,
+          name,
+          url: `https://machine.example/p/${encodeURIComponent(name)}/mcp`,
+          servers: [],
+          apps: [],
+        };
         backend.profiles.push(made);
         return [201, made];
       }
@@ -55,7 +62,9 @@ export async function fake(page: Page, start: Partial<Backend>) {
         return [201];
       }
       case "GET /api/approval":
-        return backend.approval ? [200, backend.approval] : [422, { error: "This isn't a request that an app can make." }];
+        return backend.approval
+          ? [200, backend.approval]
+          : [422, { error: "This isn't a request that an app can make." }];
       case "POST /api/approval":
         return [200, { go: backend.go } satisfies Api.Next];
     }

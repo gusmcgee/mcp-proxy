@@ -7,11 +7,12 @@ const codex = spawn("node_modules/.bin/codex", ["app-server"], { stdio: ["pipe",
 const send = (message: object) => codex.stdin.write(JSON.stringify(message) + "\n");
 
 const waiting = new Map<number, (message: any) => void>();
-const ask = (method: string, params: object) => new Promise<any>((resolve) => {
-  const id = waiting.size + 1;
-  waiting.set(id, resolve);
-  send({ id, method, params });
-});
+const ask = (method: string, params: object) =>
+  new Promise<any>((resolve) => {
+    const id = waiting.size + 1;
+    waiting.set(id, resolve);
+    send({ id, method, params });
+  });
 
 createInterface(codex.stdout).on("line", async (line) => {
   const message = JSON.parse(line);
@@ -26,5 +27,9 @@ await ask("initialize", { clientInfo: { name: "test", version: "1.0.0" }, capabi
 send({ method: "initialized" });
 const { result } = await ask("thread/start", {});
 const closeTheConversation = () => ask("thread/archive", { threadId: result.thread.id });
-console.log(JSON.stringify(await ask("mcpServer/tool/call", { threadId: result.thread.id, server: "proxy", tool, arguments: { text } })));
+console.log(
+  JSON.stringify(
+    await ask("mcpServer/tool/call", { threadId: result.thread.id, server: "proxy", tool, arguments: { text } }),
+  ),
+);
 if (!stay) codex.kill();

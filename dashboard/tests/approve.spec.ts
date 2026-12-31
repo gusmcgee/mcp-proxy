@@ -18,7 +18,10 @@ async function openAsAnApp(page: Page, start: Parameters<typeof fake>[1] = {}) {
   const backend = await fake(page, { approval, go: APP, ...start });
   await page.route(APP, (route) => route.fulfill({ contentType: "text/html", body: "Back at the app" }));
   await page.goto(`/approve?${QUERY}`);
-  return { backend, answers: () => backend.requests.filter(({ request }) => request === "POST /api/approval").map(({ body }) => body) };
+  return {
+    backend,
+    answers: () => backend.requests.filter(({ request }) => request === "POST /api/approval").map(({ body }) => body),
+  };
 }
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -38,11 +41,17 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
   await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
   for (const text of ["Garden", "notes", "maps", "on this computer"]) await expect(main).toContainText(text);
-  await expect(main.getByRole("paragraph"), "nothing more than the design lists").toHaveText([/^The app chose this name itself/, /^Shown in the dashboard/]);
+  await expect(main.getByRole("paragraph"), "nothing more than the design lists").toHaveText([
+    /^The app chose this name itself/,
+    /^Shown in the dashboard/,
+  ]);
   await expect(buttons(page)).toHaveText(["Decline", "Approve"]);
   await expectAccessible(page);
 
-  expect(backend.requests.filter(({ request }) => request === "GET /api/approval"), "letter by letter, as apps compare `state`").toMatchObject([{ query: `?${QUERY}` }]);
+  expect(
+    backend.requests.filter(({ request }) => request === "GET /api/approval"),
+    "letter by letter, as apps compare `state`",
+  ).toMatchObject([{ query: `?${QUERY}` }]);
   expect(complaints).toEqual([]);
 });
 
@@ -51,11 +60,21 @@ for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 800 });
     const says = "<b>Dashboard</b>".padEnd(200, "x");
     const host = `${"long-".repeat(12)}a.`.repeat(3) + "example";
-    await openAsAnApp(page, { approval: { says, name: "N".repeat(60), profile: "P".repeat(60), logins: [{ name: "s".repeat(16) }], returns_to: `https://${host}/` } });
+    await openAsAnApp(page, {
+      approval: {
+        says,
+        name: "N".repeat(60),
+        profile: "P".repeat(60),
+        logins: [{ name: "s".repeat(16) }],
+        returns_to: `https://${host}/`,
+      },
+    });
 
     await expect(page.getByRole("heading", { name: says })).toBeVisible();
     await expect(page.getByRole("main")).toContainText(host);
-    const edges = await page.getByRole("main").evaluate((main) => [...main.querySelectorAll("*")].map((element) => element.getBoundingClientRect().right));
+    const edges = await page
+      .getByRole("main")
+      .evaluate((main) => [...main.querySelectorAll("*")].map((element) => element.getBoundingClientRect().right));
     expect(Math.max(...edges)).toBeLessThanOrEqual(width);
     for (const name of ["Approve", "Decline"]) await expect(button(page, name)).toBeInViewport({ ratio: 1 });
     await expectAccessible(page);
@@ -111,7 +130,10 @@ test("a profile without servers says so", async ({ page }) => {
   await expect(button(page, "Approve")).toBeEnabled();
 });
 
-for (const [name, approve] of [["Approve", true], ["Decline", false]] as const) {
+for (const [name, approve] of [
+  ["Approve", true],
+  ["Decline", false],
+] as const) {
   test(`${name} is sent once, and the browser goes back to the app`, async ({ page }) => {
     const { answers } = await openAsAnApp(page);
     await button(page, name).dblclick();
@@ -172,7 +194,9 @@ test("a name that's taken can be changed", async ({ page }) => {
   expect(answers()).toMatchObject([{ name: "Codex" }, { name: "Codex (desk)" }]);
 });
 
-test("the second click of a double click on another page can't approve, because Approve waits for a moment", async ({ page }) => {
+test("the second click of a double click on another page can't approve, because Approve waits for a moment", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const seen = ((window as any).seen = {} as Record<string, number>);
     const look = () => {
