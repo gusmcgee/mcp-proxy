@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import github
 import rules
-from decide import BOT
+from decide import BOT, STATUS_NAME
 
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
@@ -51,15 +51,23 @@ def finished(open_milestones, issues):
     return [milestone for milestone in open_milestones if is_planned(milestone, issues) and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))]
 
 
-def between_milestones(all_issues, open_milestones):
+def unreleased(closed_milestones, releases):
+    newest = max(closed_milestones, key=lambda milestone: milestone["closed_at"], default=None)
+    last_release = max((release["published_at"] for release in releases if not release["draft"]), default="")
+    return newest if newest and newest["closed_at"] > last_release else None
+
+
+def between_milestones(all_issues, open_milestones, to_release=None):
     milestone = first([*open_milestones, *(issue["milestone"] for issue in startable(all_issues))])
     if milestone in finished(open_milestones, all_issues):
         return f'"{milestone["title"]}" is done. Start the workflow "Review the whole app".'
     early = [issue["number"] for each in open_milestones if not is_planned(each, all_issues) for issue in in_milestone(each, all_issues)]
     unsorted = sorted(issue["number"] for issue in all_issues if issue["state"] == "open" and is_in_triage(issue) and is_ours(issue) and issue["number"] not in early)
     under_way = milestone and {issue["state"] for issue in in_milestone(milestone, all_issues) if not is_in_triage(issue)} == {"open", "closed"}
-    if unsorted and not under_way:
+    if unsorted and (to_release or not under_way):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
+    if to_release and not startable(in_milestone(to_release, all_issues)):
+        return f'release "{to_release["title"]}". .github/pipeline/README.md says how.'
     if milestone and not is_planned(milestone, all_issues):
         return f'plan "{milestone["title"]}". Its issues aren\'t filed yet.'
     return None
@@ -69,8 +77,8 @@ def quiet(updated, now):
     return now - datetime.fromisoformat(updated) > ABANDONED_AFTER
 
 
-def stuck(pull, statuses):
-    decision = next((status["description"] for status in statuses if status["context"] == f"ready for {pull['base']['ref']}"), None)
+def stuck(statuses):
+    decision = next((status["description"] for status in statuses if status["context"] == STATUS_NAME), None)
     return {
         "Passed": "it passed but never merged, so it may have a conflict",
         "Waits for the maintainer": None,
@@ -93,7 +101,8 @@ def overview(repository):
         blockers = github.pages(f"repos/{repository}/issues/{number}/dependencies/blocked_by")
         return any(blocker["state"] == "open" for blocker in blockers)
 
-    due = between_milestones(found, github.pages(f"repos/{repository}/milestones?state=open"))
+    milestones = {state: github.pages(f"repos/{repository}/milestones?state={state}") for state in ("open", "closed")}
+    due = between_milestones(found, milestones["open"], unreleased(milestones["closed"], github.pages(f"repos/{repository}/releases")))
     return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
 
 
@@ -113,7 +122,7 @@ def main():
     for pull in pulls:
         if not quiet(pull["updated_at"], now):
             continue
-        if need := stuck(pull, github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
+        if need := stuck(github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
             print(f"First: pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours: {need}.")
 
     if due:

@@ -10,7 +10,6 @@ from unittest import mock
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
 import rules
-import start
 from rules import Change, File
 
 REAL = json.loads((ROOT / "config.json").read_text())
@@ -461,17 +460,6 @@ class LoadFromGit(unittest.TestCase):
         base = self.commit()
         loaded = rules.load(self.repo, base, head, CONFIG, "", {})
         self.assertEqual([file.path for file in loaded.files], ["mine.txt"])
-
-    def test_another_branch_only_takes_what_is_already_in_the_default_one(self):
-        self.git("switch", "-q", "-c", "work")
-        self.write("mine.txt", "x\n")
-        head = self.commit()
-        self.git("update-ref", "refs/pipeline/default", self.base)
-        self.assertIn("`main` only takes", start.checkpoint(self.repo, "main", "development", head)["blocked"][0])
-        self.git("update-ref", "refs/pipeline/default", head)
-        for merged in (head, self.base):
-            self.assertEqual(start.checkpoint(self.repo, "main", "development", merged), {"blocked": [], "ask": [], "tests": [], "reviewers": []})
-        self.assertTrue(start.checkpoint(self.repo, "main", "development", "0" * 40)["blocked"], "nobody knows that commit")
 
 
 if __name__ == "__main__":

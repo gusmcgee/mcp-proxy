@@ -8,7 +8,11 @@ import github
 
 BOT = "github-actions[bot]"
 FITS_IN_A_GITHUB_COMMENT = 60_000
-STATUS = {"running": "pending", "Passed": "success", "Blocked": "failure", "Waits for the maintainer": "pending", "Couldn't be judged": "error"}
+STATUS_NAME = "Claude's review"
+STATUS = {
+    "Waits for the tests": "pending", "Claude is reviewing": "pending",
+    "Passed": "success", "Blocked": "failure", "Waits for the maintainer": "pending", "Couldn't be judged": "error",
+}
 
 
 def read_whole_answer(text):
@@ -28,7 +32,7 @@ def decide(gate, reviewed):
         return "Blocked", verdict["blocked"], [], []
     answers = {name: read_whole_answer(reviewed["outputs"].get(name, "")) for name in verdict["reviewers"]}
     missing = [name for name, answer in answers.items() if answer is None]
-    if verdict["reviewers"] and (missing or reviewed["result"] != "success"):
+    if missing or reviewed["result"] != "success":
         return "Couldn't be judged", [f"Not every reviewer finished: {', '.join(missing or answers)}. That isn't a pass, and it isn't this change's fault."], [], []
 
     found = [finding for answer in answers.values() for finding in answer.get("findings", [])]
@@ -84,20 +88,20 @@ def comment(decision, reasons, blocking, remarks, commit, run):
     return text if len(text) < FITS_IN_A_GITHUB_COMMENT else f"{text[:FITS_IN_A_GITHUB_COMMENT]}\n\n_The rest is too long to show._"
 
 
-def tests_if_unchanged(repository, number, commit, base):
+def tests_if_unchanged(repository, number, commit):
     pull, tests = github.get(f"repos/{repository}/pulls/{number}"), github.newest_tests(repository, commit)
-    same = pull["state"] == "open" and pull["head"]["sha"] == commit and pull["base"]["ref"] == base
+    same = pull["state"] == "open" and pull["head"]["sha"] == commit and pull["base"]["ref"] == "main"
     return tests["conclusion"] if same and tests else None
 
 
-def set_status(repository, commit, base, decision, run):
-    data = {"context": f"ready for {base}", "state": STATUS[decision], "description": decision, "target_url": run}
+def set_status(repository, commit, decision, run):
+    data = {"context": STATUS_NAME, "state": STATUS[decision], "description": decision, "target_url": run}
     github.call("POST", f"repos/{repository}/statuses/{commit}", data, safe_to_repeat=True)
 
 
 def main(*mode):
-    repository, number, commit, base, run = (os.environ[name] for name in ("REPOSITORY", "PULL", "COMMIT", "BASE", "RUN"))
-    tests = tests_if_unchanged(repository, number, commit, base)
+    repository, number, commit, run = (os.environ[name] for name in ("REPOSITORY", "PULL", "COMMIT", "RUN"))
+    tests = tests_if_unchanged(repository, number, commit)
     if mode:
         found = ("Passed", [], [], [])
         text = f"**Approved by the maintainer** `{commit[:7]}`"
@@ -108,7 +112,7 @@ def main(*mode):
     if not tests or tests != "success" and found[0] in ("Passed", "Waits for the maintainer"):
         print("The pull request changed meanwhile, so this doesn't count any more.")
         return
-    set_status(repository, commit, base, found[0], run)
+    set_status(repository, commit, found[0], run)
     github.output("decision", found[0])
     github.comment(repository, number, text)
 

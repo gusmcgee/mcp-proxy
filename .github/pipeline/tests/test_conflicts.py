@@ -8,13 +8,13 @@ import conflicts
 
 
 def pull(mergeable, sha="abc"):
-    return {"number": 4, "state": "open", "mergeable": mergeable, "head": {"sha": sha}, "base": {"ref": "development"}}
+    return {"number": 4, "state": "open", "mergeable": mergeable, "head": {"sha": sha}, "base": {"ref": "main"}}
 
 
 class Conflicts(unittest.TestCase):
     def test_each_version_hears_about_its_conflict_once(self):
         text = conflicts.message(pull(False), [])
-        self.assertIn("merge `development`", text)
+        self.assertIn("merge `main`", text)
         said = [{"user": {"login": conflicts.BOT}, "body": text}]
         self.assertIsNone(conflicts.message(pull(False), said))
         self.assertIsNotNone(conflicts.message(pull(False, sha="def"), said))

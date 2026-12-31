@@ -58,6 +58,7 @@ class Find(unittest.TestCase):
             asked = []
             self.assertEqual(start.find(lambda path: asked.append(path) or pulls, "me/app", "work"), found)
             self.assertIn("head=me%3Awork", asked[0])
+            self.assertIn("base=main", asked[0], "one into another branch would count for `main` once its target changes")
 
     def test_an_issue_that_only_a_commit_closes_is_read_too(self):
         asked = []
@@ -88,7 +89,7 @@ class Find(unittest.TestCase):
 
 class TakeBack(unittest.TestCase):
     def test_a_pass_ends_when_the_tests_start(self):
-        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "development"}}, [mock.call("me/app", "abc", "development", "running", "run")]), (None, [])]:
+        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "main"}}, [mock.call("me/app", "abc", "Waits for the tests", "run")]), (None, [])]:
             with mock.patch.object(start, "find", return_value=pull), mock.patch.object(start.decide, "set_status") as status, \
                     mock.patch.dict("os.environ", REPOSITORY="me/app", BRANCH="work", RUN="run"):
                 start.take_back()
@@ -96,11 +97,11 @@ class TakeBack(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def judge(self, tests=RUN, base="development", blocked=(), body="Part of #7", lost=(), comments=()):
-        pull, self.done = {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": base}}, []
+    def judge(self, tests=RUN, blocked=(), body="Part of #7", lost=(), comments=()):
+        pull, self.done = {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": "main"}}, []
         change = mock.Mock(new_list=["examples::later"])
         verdict = {"blocked": list(blocked), "ask": [], "tests": [*lost], "reviewers": ["code"]}
-        environment = {"REPOSITORY": "me/app", "BRANCH": "work", "DEFAULT": "development", "RUN": "this run"}
+        environment = {"REPOSITORY": "me/app", "BRANCH": "work", "RUN": "this run"}
         def did(name, result=None):
             return lambda *arguments, **_: self.done.append((name, *arguments)) or result
         with mock.patch.object(start, "find", return_value=pull), mock.patch.object(github, "newest_tests", return_value=tests), \
@@ -109,16 +110,16 @@ class Main(unittest.TestCase):
                 mock.patch.object(start, "read_issues", return_value={}) as self.read, \
                 mock.patch.object(start.rules, "load", return_value=change) as self.load, \
                 mock.patch.object(start.rules, "judge", return_value=verdict), mock.patch.object(github, "pages", return_value=list(comments)), \
-                mock.patch.object(start, "checkpoint", return_value={**verdict, "reviewers": [], "checkpoint": True}), \
                 mock.patch.dict("os.environ", environment):
             start.main()
         return {name: value for what, name, value in (step for step in self.done if step[0] == "output")}
 
     def test_an_old_pass_ends_before_anything_else(self):
         found = self.judge()
-        self.assertEqual(self.done[0], ("status", "me/app", "abc", "development", "running", "this run"))
-        self.assertEqual(start.decide.STATUS["running"], "pending")
-        self.assertEqual((found["pull"], found["commit"], found["base"], found["reviewers"]), (4, "abc", "development", ["code"]))
+        self.assertEqual(self.done[0], ("status", "me/app", "abc", "Claude is reviewing", "this run"))
+        self.assertEqual(start.decide.STATUS["Claude is reviewing"], "pending")
+        self.assertEqual(start.decide.STATUS["Waits for the tests"], "pending")
+        self.assertEqual((found["pull"], found["commit"], found["reviewers"]), (4, "abc", ["code"]))
         self.assertEqual(found["gate"]["unbuilt"], ["examples::later"])
         json.dumps(found["gate"])
 
@@ -147,10 +148,6 @@ class Main(unittest.TestCase):
 
     def test_a_blocked_change_gets_no_reviewers(self):
         self.assertEqual(self.judge(blocked=["Too big."])["reviewers"], [])
-
-    def test_a_pull_request_into_another_branch_is_a_checkpoint(self):
-        self.assertTrue(self.judge(base="main")["gate"]["verdict"]["checkpoint"])
-        self.assertNotIn("checkpoint", self.judge()["gate"]["verdict"])
 
 
 if __name__ == "__main__":
