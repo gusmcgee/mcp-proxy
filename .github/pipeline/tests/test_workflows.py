@@ -47,9 +47,6 @@ class Workflows(unittest.TestCase):
             first_step,
         )
 
-    def test_that_fails_on_purpose_and_goes_with_the_next_commit(self):
-        self.fail("This shows who GitHub tells when the tests fail.")
-
 
 if __name__ == "__main__":
     unittest.main()
