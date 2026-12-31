@@ -1,12 +1,8 @@
 name: Update Superpowers
 
-# Opens a pull request when obra/superpowers tags a newer release.
-# Gus has to approve it, because skills are instructions Claude follows. Then GitHub merges it.
-# Closing the pull request without merging skips that version.
-
 on:
   schedule:
-    - cron: "17 14 * * 1" # Mondays, 14:17 UTC
+    - cron: "17 14 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +14,9 @@ concurrency: update-superpowers
 
 jobs:
   update:
+    name: Look for a newer release
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Open a pull request for a newer release
@@ -50,7 +48,6 @@ jobs:
           git clone -q --depth 1 --branch "$current" "$UPSTREAM.git" "$tmp/old"
           git clone -q --depth 1 --branch "$latest" "$UPSTREAM.git" "$tmp/new"
 
-          # Remove only what the old release shipped, so this repo's own skills stay.
           for path in "$tmp"/old/skills/*; do
             rm -rf "$skills/$(basename "$path")"
           done
@@ -78,11 +75,9 @@ jobs:
             --title "Update Superpowers to $latest" \
             --body "Updates the copied skills from $current to $latest. [Upstream changes]($UPSTREAM/compare/$current...$latest).
 
-          These files are instructions Claude follows, so Gus has to approve them. GitHub then merges this. Close it without merging to skip this version."
+          These files are instructions Claude follows, so the maintainer has to approve them. GitHub then merges this. Close it without merging to skip this version."
           gh pr merge "$branch" --auto --squash
-          # GitHub starts neither tests nor a review for a pull request that a workflow opened. This does.
-          gh workflow run ci.yml --ref "$branch"
-          sleep 10
-          run=$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
-          gh run watch "$run" --interval 30 > /dev/null
+          # GitHub starts neither tests nor a review for a pull request that a workflow opened.
+          run=$(gh workflow run ci.yml --ref "$branch")
+          gh run watch "${run##*/}" --interval 30 > /dev/null
           gh workflow run review.yml --ref "$GITHUB_REF_NAME" -f branch="$branch"

@@ -1,4 +1,3 @@
-//! Fills an empty database for tests, before any page exists to do it. It isn't part of the app.
 #![cfg_attr(
     not(test),
     warn(
@@ -31,10 +30,10 @@ struct Login {
 #[derive(Deserialize)]
 struct Profile {
     id: String,
-    /// The labels of its logins.
-    logins: Vec<String>,
-    /// The key that its app uses.
-    key: SecretString,
+    #[serde(rename = "logins")]
+    login_labels: Vec<String>,
+    #[serde(rename = "key")]
+    app_key: SecretString,
 }
 
 #[tokio::main]
@@ -42,6 +41,10 @@ async fn main() -> anyhow::Result<()> {
     let settings = Settings::read()?;
     let setup: Setup = serde_json::from_reader(io::stdin()).context("the setup can't be read")?;
     let store = Store::open(&settings).await?;
+    let already_filled = !store.profiles().await?.is_empty();
+    if already_filled {
+        return Ok(());
+    }
     for login in setup.logins {
         store
             .add_login(&login.label, &login.url, &login.key)
@@ -50,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
     }
     for profile in setup.profiles {
         store
-            .add_profile(&profile.id, &profile.logins, &profile.key)
+            .add_profile(&profile.id, &profile.login_labels, &profile.app_key)
             .await
             .with_context(|| format!("the profile {:?} can't be added", profile.id))?;
     }

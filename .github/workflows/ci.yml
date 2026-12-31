@@ -1,11 +1,7 @@
 name: CI
 
-# Runs the pull request's own code, so it holds no secrets and can only read.
-# review.yml judges the result. It trusts GitHub's record of this run, nothing this run writes.
-
 on:
   pull_request:
-    # Also when the description or the target changes, because the rules read both.
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main, development]
@@ -20,44 +16,45 @@ concurrency:
 
 jobs:
   check:
-    # Side by side, because one after another they took 14 minutes. Every check in checks.json is in exactly one of these.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: tests, checks: '"tests"' }
-          - { name: planted bugs, checks: '"planted bugs" "planted bug script"' }
-          - { name: pipeline, checks: '"pipeline" "trying it out"' }
-          - { name: dashboard, checks: '"dashboard" "test servers"' }
-          - { name: everything else, checks: '"format" "lint" "workflows" "known security holes" "forgotten keys"' }
+          - { name: Backend tests, checks: '"tests"' }
+          - { name: Backend tests catch planted bugs, checks: '"planted bugs"' }
+          - { name: Backend formatting and linting, checks: '"format" "lint"' }
+          - { name: Dashboard build and tests, checks: '"dashboard"' }
+          - { name: Start commands and test servers, checks: '"trying it out" "test servers"' }
+          - { name: Review and merge automation, checks: '"pipeline" "workflows"' }
+          - { name: Vulnerable packages and leaked keys, checks: '"known security holes" "forgotten keys"' }
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - name: Get every commit, to look for leaked keys in all of them
+        uses: actions/checkout@v7
         with:
-          # For a pull request that's GitHub's trial merge: the change together with everything merged so far.
           persist-credentials: false
-          # All commits, because a forgotten key stays public after a later commit removes it.
           fetch-depth: 0
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
       - uses: actions/cache/restore@v6
         id: cache
         with:
           path: &built |
             ~/.cargo/registry
-            ~/go/pkg/mod
-            ~/.cache/go-build
             */target
-          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', 'pipeline/checks.json') }}
+          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
           restore-keys: ${{ matrix.name }}-
-      - run: python3 pipeline/check_all.py ${{ matrix.checks }}
-        # Shorter than the job's limit, which would count as cancelled, and then nobody would hear about it.
+      - run: uv run .github/pipeline/check_all.py ${{ matrix.checks }}
+        # GitHub reports a job that reaches its own limit as cancelled, not as failed.
         timeout-minutes: 20
         env:
-          # Random tests repeat themselves on a pull request, and try something new after each merge.
           TEST_SEED: ${{ github.event_name == 'push' && github.run_id || '1' }}
-      # Only the default branch fills the shared cache, so a pull request can't plant something in it.
-      - if: github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
+      - name: Fill the cache that all branches share, from the default branch only
+        if: github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: *built

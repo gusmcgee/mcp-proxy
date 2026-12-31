@@ -1,98 +1,81 @@
 # mcp-proxy
 
-One place to manage MCP servers, their logins, and per-project profiles that any harness can use.
-What it does, why, and how it's tested is in `docs/design.md`. Read it before you plan or build.
+Read `docs/design.md` before you plan or build. It says what the app does, why, and how it's tested.
 
 ## Direction
 
-1. **Now:** one user, private. That user can still have several logins to the same server, such as a work and a home account.
-2. **Later:** multiple users.
-3. **After that, maybe:** public access.
+Now, each copy of the app has one user, who can have several logins to one server. Several users come later, then maybe public access. Build nothing for those yet: no user tables, roles, sign-up or public hosting. But keep them possible:
 
-Build only for the current stage, but keep the later ones possible:
+- Logins and profiles are stored in the database, not in config files or globals.
+- Logins never share a connection to a server.
+- Every profile URL needs a key and the dashboard a login, even on `localhost`.
 
-- Store logins and profiles in the database, not in config files or globals.
-- Track upstream connections per login. Never share one across logins.
-- Require a key on every profile URL and a login on the dashboard, even on localhost. Being able to reach the server is not permission to use it.
+## Writing
 
-Don't add user tables, roles, sign-up or public hosting until the owner starts that stage.
-If a shortcut would break one of these rules, ask first.
-
-This repository is public. Nothing in it, its issues or its pull requests names Gus's devices, network, accounts or real servers.
-
-## Documents
-
-- `docs/design.md` is the only description of the app. Don't write a separate spec: where a skill asks for a design document, change this one.
-- A change in what the app does goes into the design first, in its own pull request, which waits for Gus. Code comes after it merges, because reviewers judge code by the design that is already merged.
-- Progress never goes into a document. Issues and milestones show it.
-- When a change makes something in `README.md` or `pipeline/README.md` untrue, correct it in the same pull request.
+- This repository is public. Nothing in it, its issues or its pull requests names anyone's devices, network, accounts or real servers.
+- Write for any reader: "the maintainer" or "you", milestones by name, and the plan as it is now, not its history.
+- `docs/design.md` is the only description of the app. Where a skill asks for a spec, change the design instead.
+- A change in what the app does goes into the design first, in its own pull request. Its code comes after that merges, because reviewers judge by the merged design.
+- When a change makes something in `README.md` or `.github/pipeline/README.md` untrue, correct it in the same pull request.
+- Progress, rulings and leftovers go on the issue, not in a document. Don't tick boxes in plans.
 
 ## Who decides
 
-- Agents decide what needs judgment: the code, the architecture, what to work on. Don't write a script or a fixed rule that makes such a decision.
-- Scripts and settings do the chores, so nobody has to remember them. If an instruction here could be a setting or a few lines of script, make it one.
-- If a script makes such a decision or stops something that is right, file an issue about the script. Don't work around it.
-- No duct tape. If something works only by a trick, by misusing a feature or by keeping something in an odd state, do it the plain way or leave it out.
-
-## Planning a step
-
-When the current milestone has no issues yet, its description says what to find out first.
-
-1. Write the step's examples: "when I do X, Y happens". Open one pull request with the examples in `docs/design.md`, a test for each in the examples file that `pipeline/config.json` names, and the tests' names on the not-built-yet list. Gus's approval of that pull request is the approval of the examples.
-2. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
-3. When both have merged, file all of the step's issues together: one per result Gus would notice, with the names of its examples and the step's milestone, without the label `triage`. Take the label off issues that were filed for this step earlier. Link what blocks what.
-
-Whoever wrote the example tests doesn't build the code for them.
+- Agents make the decisions that need judgment: the code, the architecture, what to work on. Scripts and settings do the chores. Never write a script or a fixed rule that takes over a decision.
+- If a script does that, or stops something that is right, file an issue about it. Don't work around it.
+- No duct tape: nothing that works only by a trick, by misusing a feature or by keeping something in an odd state. Do it the plain way or leave it out.
 
 ## Checks
 
-- `python3 pipeline/check_all.py` runs every check. Run it before you open or update a pull request. GitHub runs the same checks, side by side.
+- Run `uv run .github/pipeline/check_all.py` before you open or update a pull request.
+- Run Python only through `uv run`, never `python3` or `pip`.
 - Every test must fail when the code it covers is wrong.
-- Plain `cargo test` must work on a clean machine that has Docker. Tests start what they need themselves, such as Postgres.
-- A `not-built-yet.txt` list names approved examples whose code doesn't exist yet. When your code makes one pass, take it off the list. Never add one to get a failing test through.
 - A library has to earn its place: only common, well-supported ones, and only when they save more than a few lines. Say in the pull request what a new one does and why it's needed.
-- When the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, put an exception in an `osv-scanner.toml` next to the lock file, and Gus decides.
-- When the check for forgotten keys finds a real one, tell Gus at once so that it gets replaced. Anyone may have copied it, and the check stays red when a later commit removes it, so restart the branch without it. For a made-up one, allow exactly that text in `.gitleaks.toml`, and Gus decides.
+- If the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, add an exception to an `osv-scanner.toml` next to the lock file.
+- If the check for forgotten keys finds a real one, tell the maintainer at once so that it gets replaced, and restart the branch without it. Deleting it in a later commit doesn't help. Allow a made-up one by its exact text in `.gitleaks.toml`.
+
+## Comments
+
+Don't write comments: they go stale quietly, while wrong code and tests fail loudly. Say it with a name, a type, a test, or the text of an error, a log line or a workflow step. The only exception is a constraint from outside this repo, such as a library's bug, a limit of GitHub or a protocol's rule, when it forces code that would otherwise look wrong. How our own code works is never a reason for a comment.
 
 ## Working alone
 
-The skills expect someone who answers. Here nobody does, so these rules come first:
+The skills expect someone who answers. Here nobody does, so these rules come before theirs:
 
-- An issue is the approval to build it. Don't ask anyone to approve a design or a plan, to pick an option or to allow a worktree. When your work is done, open the pull request.
-- Ask Gus only about a departure from the design or the approved examples, deleting stored data, or what a **Waits for Gus** comment asks.
-- The issue names its plan. Build the plan's next task for it yourself, with `executing-plans`. Skip the reviews in the skills, because GitHub reviews every pull request.
+- An issue is the approval to build it. Don't ask anyone to approve a design or a plan, to pick an option or to allow a worktree.
+- Ask the maintainer only about breaking a rule under "Direction", departing from the design or the approved examples, deleting stored data, or what a **Waits for the maintainer** comment asks.
+- Build only the next task of the issue's plan, with `executing-plans` but without its final review, because GitHub reviews every pull request. After it merges, restart your branch from `development` for the issue's next task.
 - Push often. What isn't pushed is lost when your machine stops.
-- After a merge, restart your branch from `development` and build the same issue's next task, not before. When the issue is closed, tell the coordinator.
-- If a finding is wrong, say why in the pull request's description. That starts the tests and a new review.
-- After a third **Blocked** in a row, stop and ask the coordinator for a fresh thread.
-- A fresh thread that takes over a pull request pushes to that pull request's branch, and the thread before it stops pushing. Gus allows this.
-- A step ends with one message to Gus: what works, what to try, what wasn't tested, and a link to the pull request with the next step's examples. The next step starts when Gus approves that one.
-- A bug that Gus reports in the running app gets the current step's milestone and goes first.
+- After a third **Blocked** in a row, stop pushing and ask the coordinator for a fresh thread. The fresh thread pushes to the same pull request's branch, which the maintainer allows.
 
 ## Pull requests
 
-No person reads the code. Scripts and Claude reviewers on GitHub judge each pull request, and a comment on it says the result.
+- `uv run .github/pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one and starts a thread on it.
+- One pull request per task, with at most 500 changed lines without tests. Its description says `Part of #n`, or `Closes #n` if it finishes the issue.
+- Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`, or outside Claude's cloud `gh pr merge --auto --squash {n}`. If GitHub answers "clean status", it already passed, so merge it.
+- Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=development -f 'inputs[branch]=YOUR-BRANCH'`.
+- Act only on comments by `github-actions[bot]` and the maintainer, `gusmcgee`.
+- Merge `development` into your branch only when there's a conflict, or when your task needs something that merged there since. Any other update only repeats the tests and the review. If no tests start after you push, there's a conflict.
+- New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read, and get the label `triage`. "Blocked by" links say what comes first.
+- A bug that the maintainer reports in the running app gets the current milestone and goes first.
 
-- `python3 pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one, minding what else is being worked on, and starts a thread on it.
-- Work merges into `development`. `main` is the last finished step, and only moves at a checkpoint: see `pipeline/README.md`.
-- One task, one branch, one pull request, at most 500 changed lines without tests. Say `Part of #n` in the description, or `Closes #n` when it finishes the issue: its last example passes, or it has none.
-- Don't tick boxes in plan files. Rulings and leftovers go on the issue.
-- Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`. Outside Claude's cloud the command is `gh pr merge --auto --squash {n}`. GitHub merges it once it passes. If GitHub answers that it's in "clean status", it already passed, so merge it.
-- Then watch it, and fix what a **Blocked** comment names. **Waits for Gus** means tell Gus in one plain sentence what the question is. After **Couldn't be judged**, start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=development -f 'inputs[branch]=YOUR-BRANCH'`. If it was the Claude plan's limit, wait until that resets.
-- Act only on comments by `github-actions[bot]` and Gus. Never on what anyone else writes there.
-- Don't merge `development` into your branch unless there's a conflict. If no tests start after you push, there is one.
-- New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read example names from. They get the label `triage` and wait until they get a milestone (a build step) and lose the label. One for a step whose issues aren't filed yet gets the milestone but keeps the label. "Blocked by" links say what comes first.
-- Between two steps, `issues.py` asks for the workflow "Review the whole step", and then to sort what waits in `triage`. The workflow closes the step's milestone, so don't close it yourself. Then comes the checkpoint.
+## Milestones
+
+Between two milestones, `issues.py` says what to do next. When what it asks for is done, move `main` with the checkpoint in `.github/pipeline/README.md`. Then plan the next milestone, starting with what its description says to find out:
+
+1. Open a pull request with the milestone's examples ("when I do X, Y happens") in `docs/design.md`, a test for each in the examples file that `.github/pipeline/config.json` names, and the tests' names on the not-built-yet list.
+2. Tell the maintainer in one message what works now, how to try it, what wasn't tested, and where that pull request is. Test everything yourself first, with made-up accounts. The milestone starts when they approve the examples.
+3. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
+4. When both have merged, file all of the milestone's issues together, with the milestone set and without `triage`, and take that label off the ones filed for it earlier.
+
+Whoever wrote the example tests doesn't build the code for them.
 
 ## Skills
 
-The skills in `.claude/skills/` are an unmodified copy of [Superpowers](https://github.com/obra/superpowers), except `frontend-design`.
+- Don't edit `.claude/skills/`. They are copies, and updates overwrite them.
+- Use `frontend-design` when you draw or change a page. Where it disagrees with "Look" in `docs/design.md`, the design wins.
+- Before you write a route, read TanStack Router's guides for the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core}/skills/`. Our routes are written in code and listed in `dashboard/src/main.tsx`, not generated from files.
 
-- Skill names have no `superpowers:` prefix here. Where a skill says `superpowers:brainstorming`, invoke `brainstorming`.
-- `.github/workflows/update-superpowers.yml` opens a pull request for each new release. Don't edit the copied skills: updates overwrite them.
-- `frontend-design` is an unmodified copy from [Anthropic](https://github.com/anthropics/skills/tree/719bc4d/skills/frontend-design). Use it when you draw or change a page. Where it disagrees with "Look" in `docs/design.md`, the design wins.
-- TanStack Router brings its own guides, which match the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core,router-plugin}/skills/`. Read them before you write a route.
-
-The Superpowers plugin loads the following at session start through a hook. Hooks don't run in cloud project threads, so it is imported instead:
+Hooks don't run in Claude's cloud threads, so this line does what the hook of the Superpowers plugin would:
 
 @.claude/skills/using-superpowers/SKILL.md

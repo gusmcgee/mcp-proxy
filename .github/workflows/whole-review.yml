@@ -1,0 +1,68 @@
+name: Review the whole app
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: whole-review
+
+env:
+  REPOSITORY: ${{ github.repository }}
+
+jobs:
+  review:
+    name: Claude's review
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: reviewers
+      deployment: false
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      milestones: ${{ steps.start.outputs.milestones }}
+      findings: ${{ steps.review.outputs.findings }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/checkout@v7
+        with:
+          path: look/code
+          persist-credentials: false
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run .github/pipeline/whole_review.py start
+      - id: review
+        if: steps.start.outputs.milestones != '[]'
+        uses: ./.github/actions/run-reviewer
+        with:
+          task: whole
+          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          known: ${{ steps.start.outputs.known }}
+
+  file:
+    name: File issues and close the milestone
+    needs: review
+    if: needs.review.outputs.milestones != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MILESTONES: ${{ needs.review.outputs.milestones }}
+          FINDINGS: ${{ needs.review.outputs.findings }}
+        run: uv run .github/pipeline/whole_review.py file

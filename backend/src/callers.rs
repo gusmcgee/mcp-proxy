@@ -1,6 +1,4 @@
-//! The check of an app's key in front of each profile.
-
-use crate::{api::App, http::unavailable, store::hash};
+use crate::{access, api::App, http::unavailable, store::hash};
 use axum::{
     body::Bytes,
     extract::{Path, Request, State},
@@ -13,15 +11,12 @@ use axum::{
 };
 use std::sync::Arc;
 
-/// The profile that the request's key opens. The check in front puts it on each request.
 #[derive(Clone)]
 pub struct Profile(pub String);
 
-/// Who a request is from: `key-`, and the hash of the app's key.
 #[derive(Clone, PartialEq)]
 pub struct Caller(pub String);
 
-/// Lets a request through if it has the key of an app that may use the profile in its URL.
 pub async fn check(
     State(app): State<Arc<App>>,
     Path(profile): Path<String>,
@@ -31,23 +26,30 @@ pub async fn check(
     let key = request
         .headers()
         .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "));
-    let Some(key) = key else {
-        return refused();
+        .and_then(|value| value.to_str().ok()?.split_once(' '))
+        .and_then(|(kind, key)| kind.eq_ignore_ascii_case("bearer").then_some(key));
+    let caller = match key {
+        Some(key) => caller(&app, &profile, key).await,
+        None => Ok(None),
     };
-    let caller = Caller(format!("key-{:x}", Bytes::from(hash(key))));
-    match app.store.opens(&profile, key).await {
-        Ok(true) => {
+    match caller {
+        Ok(Some(caller)) => {
             request.extensions_mut().insert(Profile(profile));
             request.extensions_mut().insert(caller);
             next.run(request).await
         }
-        Ok(false) => refused(),
-        // An app would take a 401 as "sign in again".
+        Ok(None) => {
+            let header = (WWW_AUTHENTICATE, access::www_authenticate(&app, &profile));
+            (StatusCode::UNAUTHORIZED, [header]).into_response()
+        }
         Err(error) => unavailable(&error),
     }
 }
 
-fn refused() -> Response {
-    (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, "Bearer")]).into_response()
+async fn caller(app: &App, profile: &str, key: &str) -> anyhow::Result<Option<Caller>> {
+    if let Some(id) = app.store.verify(profile, key).await? {
+        return Ok(Some(Caller(id)));
+    }
+    let opens = app.store.opens(profile, key).await?;
+    Ok(opens.then(|| Caller(format!("key-{:x}", Bytes::from(hash(key))))))
 }

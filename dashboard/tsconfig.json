@@ -9,6 +9,8 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
+    "erasableSyntaxOnly": true,
     "skipLibCheck": true
-  }
+  },
+  "exclude": ["src"]
 }

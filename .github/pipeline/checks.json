@@ -1,0 +1,13 @@
+[
+  { "name": "pipeline", "run": ["uv", "run", "python", "-I", "-m", "unittest", "discover", "-s", ".github/pipeline/tests"] },
+  { "name": "workflows", "run": ["docker", "run", "--rm", "--network=none", "--volume=.:/repo:ro", "--workdir=/repo", "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667", "-shellcheck=", "-pyflakes="] },
+  { "name": "known security holes", "run": ["sh", "-c", "docker run --rm --volume=.:/repo:ro --workdir=/repo ${SSL_CERT_FILE:+--volume=\"$SSL_CERT_FILE:/certificates.pem:ro\" --env=SSL_CERT_FILE=/certificates.pem} ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 scan source --recursive --allow-no-lockfiles ."] },
+  { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "backend" },
+  { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "backend" },
+  { "name": "test servers", "run": ["npm", "run", "check"], "in": "test-servers" },
+  { "name": "trying it out", "run": ["uv", "run", "python", "-m", "unittest", "discover", "-s", "test-servers/tests"] },
+  { "name": "tests", "run": ["uv", "run", ".github/pipeline/run_tests.py", "backend", "backend/not-built-yet.txt"] },
+  { "name": "planted bugs", "run": ["uv", "run", ".github/pipeline/planted_bugs.py"] },
+  { "name": "forgotten keys", "run": ["sh", "-c", "history=$(git rev-parse --path-format=absolute --git-common-dir) && docker run --rm --network=none --volume=\"$PWD:$PWD:ro\" --volume=\"$history:$history:ro\" --workdir=\"$PWD\" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git --no-banner --redact --verbose --ignore-gitleaks-allow '--log-opts=--diff-merges=first-parent HEAD' ."] },
+  { "name": "dashboard", "run": ["npm", "run", "check"], "in": "dashboard" }
+]

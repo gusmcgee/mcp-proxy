@@ -2,5 +2,6 @@
   "plugins": ["react", "jsx-a11y", "typescript"],
   "categories": { "correctness": "error" },
   "options": { "typeAware": true },
-  "ignorePatterns": ["src/*.gen.ts"]
+  "rules": { "react/rules-of-hooks": "error" },
+  "ignorePatterns": ["src/api.gen.ts"]
 }

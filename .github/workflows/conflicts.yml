@@ -1,7 +1,5 @@
 name: Conflicts
 
-# After each merge, tells the pull requests that now have a conflict: see pipeline/conflicts.py.
-
 on:
   push:
     branches: [main, development]
@@ -12,6 +10,7 @@ concurrency: conflicts
 
 jobs:
   tell:
+    name: Tell pull requests that now have a conflict
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -21,7 +20,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/uv
       - env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-        run: python3 pipeline/conflicts.py
+        run: uv run .github/pipeline/conflicts.py

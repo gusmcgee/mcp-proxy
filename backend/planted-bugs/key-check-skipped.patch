@@ -1,14 +1,13 @@
 Must fail: a_wrong_key_is_refused
 diff --git a/backend/src/callers.rs b/backend/src/callers.rs
-index 6886dd8..0a6f08e 100644
+index 7914687..2a999be 100644
 --- a/backend/src/callers.rs
 +++ b/backend/src/callers.rs
-@@ -36,7 +36,7 @@ pub async fn check(
-         return refused();
-     };
-     let caller = Caller(format!("key-{:x}", Bytes::from(hash(key))));
--    match app.store.opens(&profile, key).await {
-+    match app.store.opens(&profile, key).await.map(|_| true) {
-         Ok(true) => {
-             request.extensions_mut().insert(Profile(profile));
-             request.extensions_mut().insert(caller);
+@@ -56,6 +56,6 @@ async fn caller(app: &App, profile: &str, key: &str) -> anyhow::Result<Option<Ca
+     if let Some(id) = app.store.verify(profile, key).await? {
+         return Ok(Some(Caller(id)));
+     }
+-    let opens = app.store.opens(profile, key).await?;
++    let opens = app.store.opens(profile, key).await.is_ok();
+     Ok(opens.then(|| Caller(format!("key-{:x}", Bytes::from(hash(key))))))
+ }

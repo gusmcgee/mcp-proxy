@@ -2,9 +2,9 @@
 
 What the app does, why, and how it is tested. Code is judged against this file.
 
-- The app is built in steps. The last step with [examples](#examples) is the one being built, and later steps aren't built yet. Something described here that isn't built yet is not a problem. Something built that isn't described here is.
-- To change what the app does, change this file first, in its own pull request. Gus, the owner, approves it.
-- Progress isn't recorded here. It's in the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones), one per step of the [build order](#build-order).
+- The app is built one milestone at a time. The last one with [examples](#examples) is the one being built, and later ones aren't built yet. Something described here that isn't built yet is not a problem. Something built that isn't described here is.
+- To change what the app does, change this file first, in its own pull request. The maintainer approves it.
+- Progress isn't recorded here. It's in the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones), in the order of the [roadmap](#roadmap).
 
 ## Purpose
 
@@ -25,14 +25,14 @@ One private place to manage MCP servers and their logins. You sign in to each se
 
 ## Decisions
 
-These are settled. Changing one needs Gus.
+These are settled. Changing one needs the maintainer.
 
 | Decision | Why |
 |---|---|
 | It works with any MCP server that has a URL. No code, screen or build step is for a particular service. | MCP is a protocol. Something unusual, such as an extra sign-in parameter, is an optional setting any login can use. |
 | Servers by URL only | Running commands for users is the hardest part to make safe with several users later. |
 | One user now, several later, public after that, maybe | The rules that keep this possible are under Direction in `CLAUDE.md`. |
-| It runs on your own computer first, and later all day on a small ARM64 computer, such as a Raspberry Pi | It's useful sooner, and problems show before anything has to be deployed. Idle use stays low, and no JavaScript runs in the backend. |
+| It runs the same way on any host with Docker, from a laptop to a server, on x86 and ARM | There is one app to build and test. It runs all day, so idle use stays low, and no JavaScript runs in the backend. |
 | A container per part, under Docker Compose | Clear separation, and closest to a version for several users. One container with SQLite would have been less to run. |
 | Rust backend, React dashboard, plain Postgres | Low idle use, and a database that can grow with more users. |
 | Apps sign in through the browser, like with any remote MCP server | One sign-in gives an app a whole profile, and it still works when the app goes public. |
@@ -228,11 +228,31 @@ At most one filled button per problem or form.
 
 ## Running it
 
-Three containers under Compose. They run on your own computer first, and from step 4 on on a machine that is always on.
+Three containers under Compose, the same on every host:
+
+```mermaid
+flowchart LR
+  subgraph host["Any host with Docker"]
+    D["dashboard: serves the pages, forwards the rest"]
+    B["backend: profiles, sign-ins, tool calls"]
+    DB[("postgres: only the backend reaches it")]
+    D --> B --> DB
+  end
+  Br["Your browser"] --> D
+  Ap["Apps"] --> B
+  B --> R["MCP servers"]
+```
+
+Postgres is on its own isolated network. The backend runs as an unused user number, and no other user of the host can read its key.
+
+Two more containers do one job at every start and then end:
+
+- **The first makes the key and the database's passwords,** as files that never appear in a log or a setting. It never replaces one. If the database is there and one of them is missing, it makes nothing, says so in its log, and nothing else starts, because a new key can't open the saved logins.
+- **The second gives the backend a database user of its own,** which owns the app's tables and can't run programs or change other users.
 
 ### On your own computer
 
-`python3 app.py start` builds and starts everything, prints the dashboard's address and, on the first day, the one-time code. `check` says which part isn't running and how to fix it, and `stop` stops it.
+`docker compose up -d` builds and starts everything. It needs Docker and nothing else, neither a script nor a setting. Whichever engine `docker` points to is used. The one-time code for the first visit is in the backend's log.
 
 | Address | What it serves |
 |---|---|
@@ -240,43 +260,29 @@ Three containers under Compose. They run on your own computer first, and from st
 | `http://localhost:8801` | Profile URLs, and the parts of sign-in that apps call |
 
 - Only this computer can reach the two addresses.
-- The key and the settings are in `~/.mcp-proxy`, and the database in a Docker volume. Nothing in `app.py` deletes either. If the key is missing but the database isn't, it refuses to start, because a new key can't open the saved logins.
-- To update, get the newer version and run `start` again. It says so if the new version doesn't come up.
+- An optional `.env` file next to `compose.yaml` changes the ports.
+- The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
+- To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up.
+- A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 
-### On an always-on machine
+### On any other host
 
-Only your own devices can reach it:
-
-```mermaid
-flowchart LR
-  subgraph machine["Your always-on machine, behind private HTTPS"]
-    D["dashboard: serves the pages, forwards the rest"]
-    B["backend: profiles, sign-ins, tool calls"]
-    DB[("postgres: only the backend reaches it")]
-    D --> B --> DB
-  end
-  Br["Your browser"] -->|"port 8443"| D
-  Ap["Apps"] -->|"port 443"| B
-  B --> R["Remote MCP servers"]
-  B --> L["Servers on your own computer, behind a key check"]
-```
+It's the same app and the same three containers. What it adds is an address that your other devices can reach, and only those: keep it inside a private network, because this version isn't made for the public internet. The address needs HTTPS, from whatever you already use for it, such as a reverse proxy in that network.
 
 | Address | What it serves |
 |---|---|
-| The machine's HTTPS name | Profile URLs, and the parts of sign-in that apps call |
+| The host's HTTPS name | Profile URLs, and the parts of sign-in that apps call |
 | Same name, port `8443` | Dashboard, app approval page, and the callback from servers |
 
-- The supported setup gets its HTTPS name from [Tailscale](https://tailscale.com/kb/1153/enabling-https), so there is no certificate authority to run and no domain to buy.
-- One setting holds the public address, and everything else is derived from it.
-- Behind it, the two ports are `127.0.0.1:881` for apps and `127.0.0.1:880` for the dashboard. An ordinary user of the machine can't take ports that low while the proxy is stopped.
-- Postgres is on its own isolated network. The backend runs as an unused user number, so no other account can read its key.
-- **Servers on your own computer** get their own private address. A server without a key needs a small gate in front that checks one. The setup guide has a ready file for that; the gate isn't part of the app. `localhost` addresses are refused, with this explanation.
-- **Updates:** merging never deploys. You run one command on your own computer and type a confirmation. The machine's address and settings are in a file that is never committed. It accepts only a version that GitHub built and fully retested from `main`, and shows any change to the checks since your last deploy. It backs up, copies the images over, and rolls back if the new version isn't healthy.
+- `.env` holds the public address, the dashboard's public port and the two ports that HTTPS forwards to.
+- Only the host itself can reach those two. Choose them below 1024, such as `881` for apps and `880` for the dashboard: an ordinary user of the host can't take ports that low while the proxy is stopped.
+- `localhost` means the machine that the proxy runs on, so a server on another machine needs an address of its own. Anyone who reaches a server without a key can use it, so keep such a server private.
+
+### Updates and backups
+
+- Merging never changes a running app. You update it yourself. If the new version isn't healthy, the one before starts again with the same data.
 - Database changes only add, so the previous version still starts.
-- **After each deploy,** the same command checks the running app: the page loads over HTTPS, the version is right, a call without a token is refused, and every login's state is what it was before.
-- **If the app stops,** you get an email. The backend pings an outside service, such as Healthchecks.io, every few minutes, and the email goes out when the pings stop. The ping says only that the app is alive.
-- **A status page** shows the version, uptime, error counts and login states, with no credentials or call contents. It has its own read-only key.
-- **Backups:** one command makes an encrypted copy of the database and key, and another machine collects it. Only you hold what opens it, and it isn't kept on the machine that makes the backup. A restore is tested before you rely on it.
+- **Backups:** one command makes an encrypted copy of the database, the key and the passwords, and another restores it, also on a different host. Only you hold what opens it, and it isn't kept on the machine that makes the backup. A restore is tested before you rely on it.
 
 ## Safety
 
@@ -306,7 +312,7 @@ The main risk is a call that goes through the wrong login while everything looks
 - **Database checks run against a live database,** because the copies `sqlx` saves for building offline still pass after a column is gone.
 - **Every bug found becomes a permanent test before its fix merges.**
 - **Tests with a real model report and don't block.** The exception is a call from the wrong login, which stops everything.
-- **The whole app is tested too:** with real Claude Code and Codex, a real browser, the [official MCP tests](https://github.com/modelcontextprotocol/conformance) on old and new versions, and an ARM build before a release. Each joins `pipeline/checks.json` in the step that first needs it.
+- **The whole app is tested too:** with real Claude Code and Codex, a real browser, the [official MCP tests](https://github.com/modelcontextprotocol/conformance) on old and new versions, and an ARM build before a release. Each joins `.github/pipeline/checks.json` with the milestone that first needs it.
 
 ## Uses
 
@@ -330,27 +336,26 @@ The main risk is a call that goes through the wrong login while everything looks
 
 Also needed before v1 is done: a restore into an empty copy, an update and rollback with data in place, and refusal of a wrong password, a removed app and another profile's token.
 
-## Build order
+## Roadmap
 
-Each step ends with something Gus can try. The app runs on your own computer until step 4.
+Each milestone ends with something you can try. They are built in this order.
 
-| Step | What gets built | Uses it proves |
+| Milestone | What gets built | Uses it proves |
 |---|---|---|
-| 1. First real call | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. No dashboard, no sign-in pages. Tests put the logins in the database. One command starts everything with a test server and made-up logins, and one says which part isn't running and how to fix it. Neither is part of the app | The core of 3 and 15 |
-| 2. Thin version | App sign-in through the browser and one plain dashboard page: set the password, add a server by URL, put it in a profile, see and remove apps. Claude Code and Codex both sign in, call a tool and answer an approval prompt from a server on the new version | 5, and 7 for that version |
-| 3. Real logins on your own computer | One command that starts the app and keeps its data. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15 |
-| 4. On the real machine | The app deployed, with a practiced update and rollback, the check after each deploy, the alert and the status page | 5 and 12 there |
-| 5. Tools and failures | Flagged tool changes, prompts of servers on old MCP versions, servers on your other computers, and cut-off or cancelled calls | 7 on every version, 8, 9 and 14 |
-| 6. Full dashboard | Every screen above | 1 to 4 and 6, start to finish |
-| 7. Backup and a real week | Encrypted backup, a tested restore, then a week of normal use | All 15 |
+| Every call uses the right account | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. Tests put the logins in the database. One command starts everything with a test server and made-up logins. It isn't part of the app | The core of 3 and 15 |
+| Add servers on a dashboard | One plain page: set the password, make a profile and add a server by its URL | 1, for open servers |
+| Sign in to any server, with several accounts | The first version for real accounts. One command that starts the app and keeps its data. App sign-in through the browser, and approval prompts from servers on the new version. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15, and 7 for that version |
+| Keep working when servers change or fail | Flagged tool changes, prompts of servers on old MCP versions, and cut-off or cancelled calls | 7 on every version, 9 and 14 |
+| A complete dashboard | Every screen above | 1 to 4 and 6, start to finish |
+| Run it on any host, with backups | A public address over HTTPS, a practiced update and rollback, an encrypted backup and a tested restore | All 15 |
 
 Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come with them, so a real account never exposes every tool.
 
 ## Examples
 
-Gus approves each step's examples before it's built. Each one becomes a test with the name shown, written before the code by a different agent than the one that builds it. Tests still on the not-built-yet list have no code yet.
+The maintainer approves each milestone's examples before it's built. Each one becomes a test with the name shown, written before the code by a different agent than the one that builds it. Tests still on the not-built-yet list have no code yet.
 
-### Step 1
+### Every call uses the right account
 
 `work` and `home` are two made-up accounts on a test server.
 
@@ -364,9 +369,9 @@ Gus approves each step's examples before it's built. Each one becomes a test wit
 | `a_login_outside_the_profile_is_refused` | An app calls a login that isn't in its profile | it's refused, and nothing reaches the test server |
 | `login_keys_stay_secret` | I make a call that uses a login's key, then search the database and the logs for that key | the call worked, and I find nothing |
 
-### Step 2
+### Add servers on a dashboard
 
-All of them use made-up test servers. Servers that need a sign-in and ones on your own computer come in step 3, so the fourth example is only for now.
+All of them use made-up test servers. Servers that need a sign-in and ones on `localhost` come with the next milestone, so the fourth example is only for now. The examples about apps and approval prompts wait for app sign-in, which comes with it too.
 
 **The dashboard**
 
@@ -393,22 +398,22 @@ All of them use made-up test servers. Servers that need a sign-in and ones on yo
 | `a_prompt_waits_for_my_answer` | Only the app that made the call asks me. It says which login, and it runs only after I approve. |
 | `a_declined_prompt_does_nothing` | If I decline or never answer, nothing happens on the server. |
 
-### Step 3
+### Sign in to any server, with several accounts
 
-It's built in parts, and Gus approves each part's examples before that part is built. The first part brings the start command and makes the examples of step 2 pass that wait for app sign-in.
+It's built in parts, and the maintainer approves each part's examples before that part is built. The first part connects apps, which makes the examples above pass that wait for app sign-in.
 
 ## Stack
 
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
 - **App sign-in is our own code,** only the part of OAuth that MCP apps need. The one library for it is new and hardly used, and a separate sign-in server would add a container and its own accounts. It's easy to get wrong, so it's tested against wrong use of every kind and attacked in the security review.
 - Apps register themselves there. MCP calls that way outdated but keeps it for now. Before the proxy goes public, it also needs client ID documents and rate limits.
-- **Dashboard:** React, Vite and TypeScript with TanStack Query and Router, Tailwind and shadcn/ui. API types are generated from the backend.
+- **Dashboard:** React, Vite and TypeScript with TanStack Query and Router and Tailwind. API types are generated from the backend.
 
 Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
 
 ### Known traps
 
-Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check them again when upgrading.
+Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check them again when upgrading.
 
 - `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
 - `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.
@@ -421,6 +426,5 @@ Found by testing or by reading source in December 2026, with rmcp 3.17.0. Check 
 - Safari is reported to drop a `Secure` cookie from plain `http://localhost`.
 - Some apps only sign in if every sign-in address starts like the profile's. So the approval page has one there too, which leads on to the dashboard.
 - Advertise `iss` support, or Codex refuses an approval page on another port.
-- The deploy command must check that the images came from the release workflow on `main`, and fetch them by digest. A tag can be overwritten from another branch.
 - `cargo test` reports success when it finds no tests. `cargo nextest` fails.
 - Claude Code cancels approval prompts when nobody is there. A test-only `Elicitation` hook can answer them.

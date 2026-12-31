@@ -4,11 +4,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api";
 import "./index.css";
-import { routeTree } from "./routeTree.gen";
+import { approveRoute } from "./routes/approve";
+import { homeRoute, profileRoute } from "./routes/home";
+import { addServerRoute } from "./routes/add-server";
+import { rootRoute } from "./routes/root";
 
 const router = createRouter({
-  routeTree,
-  // An app's request to `/approve` has to stay as it came. The router would write `1e3` back as `1000`.
+  routeTree: rootRoute.addChildren([homeRoute, profileRoute, addServerRoute, approveRoute]),
+  // TanStack Router would write `1e3` in an address back as `1000`.
   parseSearch: (text) => ({ text }),
   stringifySearch: ({ text }) => text ?? "",
 });

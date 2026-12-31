@@ -1,0 +1,24 @@
+{
+  "projects": [{ "folder": "backend", "tests": "backend/tests" }],
+  "script_tests": ".github/pipeline/tests",
+  "app": ["compose.yaml", "test-servers/compose.yaml"],
+  "browser": "mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3",
+  "design": ["docs/design.md"],
+  "examples": ["backend/tests/examples.rs"],
+  "not_built_yet": "backend/not-built-yet.txt",
+  "checks": ".github/pipeline/checks.json",
+  "tests": ["/test-servers/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
+  "generated": ["/backend/Cargo.lock", "/dashboard/src/api.gen.ts", "/dashboard/package-lock.json", "/test-servers/package-lock.json", "/.claude/skills/"],
+  "protected": [
+    "/.github/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
+    "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
+    "osv-scanner.toml", ".gitleaks.toml", ".gitleaksignore", "/docs/design.md",
+    ".python-version*", ".node-version", "uv.toml", "pyproject.toml", ".venv/"
+  ],
+  "manifests": ["Cargo.toml", "package.json"],
+  "plans": ["/docs/superpowers/plans/"],
+  "docs": ["*.md", "LICENSE*", ".gitignore"],
+  "screens": ["*.html", "*.css", "*.js", "*.jsx", "*.ts", "*.tsx"],
+  "migrations": ["migrations/"],
+  "max_lines": 500
+}

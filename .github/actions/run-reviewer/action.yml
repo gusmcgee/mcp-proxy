@@ -1,0 +1,56 @@
+name: Run one Claude reviewer
+description: Starts one Claude reviewer on the code in the folder look/code and returns the problems it finds. Fails if the answer isn't complete.
+
+inputs:
+  task:
+    description: "Which reviewer to start: code, app, confirm or whole. Its instructions are in .github/pipeline/reviewers."
+    required: true
+  token:
+    description: The token that lets Claude Code use the maintainer's Claude plan
+    required: true
+  findings:
+    description: "Only for confirm: the problems another reviewer found, as a JSON list. It decides which of them are real."
+    default: "[]"
+  known:
+    description: "Only for whole: the problems that already have an issue, so that they aren't reported again"
+outputs:
+  answer:
+    description: "The result as JSON: {findings: […]}, or {failed, log} if the review couldn't start because of the change, such as an app that doesn't build"
+    value: ${{ steps.accept.outputs.answer || steps.prepare.outputs.answer }}
+  findings:
+    description: "Only the problems found, as a JSON list. Empty if there are none."
+    value: ${{ steps.accept.outputs.findings || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Write down what the reviewer has to do
+      id: prepare
+      shell: bash
+      env:
+        TASK: ${{ inputs.task }}
+        FINDINGS: ${{ inputs.findings }}
+        KNOWN: ${{ inputs.known }}
+      run: uv run .github/pipeline/review.py prepare "$TASK"
+    - name: Let Claude review, without access to GitHub
+      if: ${{ !steps.prepare.outputs.answer }}
+      id: claude
+      uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+      env:
+        # Claude Code runs commands that the settings in its folder name, and Claude's token is in reach of them.
+        CLAUDE_WORKING_DIR: ${{ steps.prepare.outputs.folder }}
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      with:
+        claude_code_oauth_token: ${{ inputs.token }}
+        prompt_file: ${{ steps.prepare.outputs.prompt }}
+        claude_args: ${{ steps.prepare.outputs.args }}
+    - name: Check that the reviewer's answer is complete
+      if: ${{ !steps.prepare.outputs.answer }}
+      id: accept
+      shell: bash
+      env:
+        ANSWER: ${{ steps.claude.outputs.structured_output }}
+        WORD: ${{ steps.prepare.outputs.word }}
+        FINDINGS: ${{ inputs.findings }}
+      run: uv run .github/pipeline/review.py accept

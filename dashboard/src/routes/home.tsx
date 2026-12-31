@@ -1,0 +1,53 @@
+import { createRoute, Link } from "@tanstack/react-router";
+import type * as Api from "../api.gen";
+import { LOOKS_LIKE_A_BUTTON } from "../components/button";
+import { FirstSteps, NewProfile } from "../home/new-profile";
+import { Profile } from "../home/profile";
+import { WithProfiles } from "../home/profiles";
+import { NotFound, rootRoute } from "./root";
+
+export const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
+export const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/profiles/$profile", component: OneProfile });
+
+function Home() {
+  return <WithProfiles>{(profiles) => (profiles[0] ? <Tabs profiles={profiles} shown={profiles[0]} /> : <FirstSteps />)}</WithProfiles>;
+}
+
+function OneProfile() {
+  const { profile } = profileRoute.useParams();
+  return (
+    <WithProfiles>
+      {(profiles) => {
+        const shown = profiles.find(({ id }) => id === profile);
+        return shown ? <Tabs profiles={profiles} shown={shown} /> : <NotFound />;
+      }}
+    </WithProfiles>
+  );
+}
+
+function Tabs({ profiles, shown }: { profiles: Api.Profile[]; shown: Api.Profile }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1 max-sm:gap-y-2">
+        <nav aria-label="Profiles" className="contents">
+          {profiles.map(({ id, name }) => (
+            <Link
+              key={id}
+              to="/profiles/$profile"
+              params={{ profile: id }}
+              aria-current={id === shown.id ? "page" : undefined}
+              className="flex min-h-7 min-w-0 items-center rounded-control px-[13px] py-1 font-medium wrap-anywhere text-muted-foreground hover:bg-card aria-[current]:bg-muted aria-[current]:font-semibold aria-[current]:text-foreground pointer-coarse:min-h-10"
+            >
+              {name}
+            </Link>
+          ))}
+        </nav>
+        <NewProfile />
+        <Link to="/profiles/$profile/add-server" params={{ profile: shown.id }} className={`${LOOKS_LIKE_A_BUTTON} ml-auto`}>
+          Add server
+        </Link>
+      </div>
+      <Profile key={shown.id} {...shown} />
+    </>
+  );
+}

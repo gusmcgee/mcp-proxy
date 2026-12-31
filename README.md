@@ -1,71 +1,91 @@
-# mcp-proxy
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="mcp-proxy" height="44">
+  </picture>
+</h1>
 
-One private place for all your MCP servers and their logins. Sign in to each server once, group logins into profiles, and connect Claude Code, Codex or any other MCP app to a profile with one browser sign-in. A server can have several logins, such as a work and a home account, and every call says which one it uses.
+<p align="center">One place for all your MCP servers and their logins.</p>
 
-It's a personal project by [Gus](https://github.com/gusmcgee), for one user for now. The code is public, the running app isn't meant to be.
+<p align="center">
+  <a href="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml"><img src="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00745d" alt="MIT license"></a>
+</p>
 
-**How far is it?** See the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones). Each is one step that ends with something you can try.
+Claude Code, Codex and other AI apps each keep their own list of MCP servers. With mcp-proxy you set the servers up once, group them into profiles, and give each app the profile it should have. It runs on your own machine.
 
-## Try it
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+    <img src="docs/images/how-it-works-light.svg" width="560" alt="Claude Code and Codex connect to the profile general, which has calendar, notes and mail. Any other MCP app connects to the profile work, which has mail and tickets.">
+  </picture>
+</p>
 
-On the dashboard you can make profiles and add servers that need no sign-in, but no logins of your own yet. One command starts the app with test servers and two made-up accounts, `work` and `home`. It needs Python 3 and a running [Docker](https://docs.docker.com/get-started/get-docker/), and the first time takes a few minutes:
+> [!NOTE]
+> This is an early version for one user. For now it works with servers that have a URL and need no login. See [what works](#what-works).
 
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer.
+
+```sh
+git clone https://github.com/gusmcgee/mcp-proxy.git
+cd mcp-proxy
+docker compose up -d
 ```
-python3 test-servers/try.py start
-```
 
-It prints the dashboard's address, the one-time code for its password, and the command that adds the app to Claude Code. If something doesn't work, `python3 test-servers/try.py check` says which part isn't running and what to do. `python3 test-servers/try.py stop` stops everything and deletes its data. None of this touches the real app or its data.
+The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
-`stop` keeps the built images and Docker's build cache, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
+1. Open `http://localhost:8800` and set a password with that code.
+2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-test-servers).
+3. Copy the profile's URL and add it to your app.
 
-```
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server && docker builder prune --all
-```
+   Claude Code, where you then run `/mcp` to sign in:
 
-**Forgot the dashboard's password?** This prints a new one-time code to set another with, and signs every browser out. Your apps stay connected. The real app's container is `mcp-proxy-backend-1`:
+   ```sh
+   claude mcp add --scope user --transport http my-servers PROFILE_URL
+   ```
 
-```
-docker exec mcp-proxy-try-backend-1 backend reset-password
-```
+   Codex, which signs in right away:
 
-## Where things are
+   ```sh
+   codex mcp add my-servers --url PROFILE_URL
+   ```
 
-| Read | For |
-|---|---|
-| [docs/design.md](docs/design.md) | What the app does, why, how it's tested, and the order it's built in |
-| [CLAUDE.md](CLAUDE.md) | The rules for whoever writes the code, person or agent |
-| [Issues](https://github.com/gusmcgee/mcp-proxy/issues) | What is being worked on and what comes next |
-| `docs/superpowers/plans/` | How one step was planned. A plan isn't updated afterwards |
-| [pipeline/README.md](pipeline/README.md) | What checks and merges a pull request, and the GitHub settings behind it |
+4. Approve the app in the browser window that opens. It can now use the servers in that profile.
 
-## How work flows
+[Running it](docs/running.md) covers updates, other ports and a forgotten password.
 
-AI agents write and review the code here. No person reads it, so the tests and reviews have to be able to stop a mistake.
+## How it works
 
-1. **Each step starts with examples,** such as "an app calls a login that isn't in its profile, and it's refused". One agent writes them as tests before the code exists, and Gus approves them.
-2. **They sit on a "not built yet" list** until the code makes them pass.
-3. **The step is planned and split into issues,** one per result Gus would notice.
-4. **An agent picks which ready issue to start,** and a builder opens small pull requests for it. Another agent builds than the one that wrote the tests.
-5. **GitHub runs all tests, then Claude reviewers try to break the change.** They report and can't change anything. A second reviewer throws out what is wrong.
-6. **A script counts up the results.** What passes merges into `development` by itself. What doesn't goes back to the builder.
-7. **When the step's issues are closed, the whole app is reviewed.** What it finds is sorted into fix now, fix in a later step, or close, before the next step starts.
-8. **Then `main` moves up to `development`.** So `main` is always the last step that was finished and works.
+Your app talks only to mcp-proxy, which checks every call against the app's profile and passes it on. If a server asks for your approval, the question goes to the app that made the call.
 
-Gus is asked only about changed examples, a changed design, deleted data and changes to the pipeline or the copied skills. The pull request then says "Waits for Gus", and Gus answers with a button there.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/a-call-dark.svg">
+    <img src="docs/images/a-call-light.svg" width="560" alt="Your app calls a tool, and mcp-proxy passes the call to the server. The server needs approval, so mcp-proxy asks you in your app. You approve, the server gets the approval, and the result comes back to your app.">
+  </picture>
+</p>
 
-## Taking part
+The backend is written in Rust, the dashboard in React, and the data is in Postgres. The [design](docs/design.md) explains the rest, including [what keeps it safe](docs/design.md#safety) and what it can't stop.
 
-Pull requests are limited to collaborators, so ask Gus for access first.
+## What works
 
-- **To ask for something,** open an issue that says what you want to do and can't. It gets sorted before the next step.
-- **To build,** ask what's next and follow `CLAUDE.md`, which Claude Code reads by itself. With the [GitHub command line tool](https://cli.github.com) signed in, this lists what is ready:
+- [x] Profiles, and servers that need no login
+- [x] Browser sign-in for apps, and removing one app without touching the others
+- [x] Approval prompts from servers on the newest MCP version, also in older apps
+- [ ] Logins to servers, with several accounts on one server
+- [ ] A switch for every tool
+- [ ] Servers on `localhost`
+- [ ] Approval prompts from servers on older MCP versions
+- [ ] Access from your other devices, and backups
 
-  ```
-  GH_TOKEN=$(gh auth token) python3 pipeline/issues.py
-  ```
+The [milestones](https://github.com/gusmcgee/mcp-proxy/milestones) show what is being built now.
 
-  An issue counts as yours once your pull request is open and says `Part of #n`.
+## Contributing
 
-- **To run every check,** run `python3 pipeline/check_all.py`. It needs Python 3, [Rust](https://rustup.rs), [Go](https://go.dev/dl), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Never put anything about real accounts, devices, networks or servers in this repository, its issues or its pull requests. Everyone can read them.
+## License
+
+[MIT](LICENSE)
