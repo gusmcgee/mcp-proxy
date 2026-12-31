@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,7 +35,7 @@ class Formatting(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-q", "-m", "Start")
         self.hook = self.hooks / "pre-commit"
-        self.hook.write_text(f"#!/bin/sh\nexec uv run {SCRIPT} --staged\n")
+        self.hook.write_text(f"#!/bin/sh\nexec {sys.executable} {SCRIPT} --staged\n")
         self.hook.chmod(0o755)
         self.git("config", "core.hooksPath", str(self.hooks))
 
