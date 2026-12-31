@@ -22,9 +22,30 @@ class Workflows(unittest.TestCase):
 
     def test_no_job_has_the_name_that_lets_github_merge(self):
         for file in (ROOT / ".github/workflows").glob("*.yml"):
-            self.assertNotIn(
-                decide.STATUS_NAME, file.read_text(), f"GitHub would take a skipped job in {file.name} for a pass"
+            self.assertNotRegex(
+                file.read_text(),
+                rf"(?m)^\s+name:.*{decide.STATUS_NAME}",
+                f"GitHub would take a skipped job in {file.name} for a pass",
             )
+
+    def test_a_workflow_that_waits_for_another_names_one_that_exists(self):
+        texts = [file.read_text() for file in (ROOT / ".github/workflows").glob("*.yml")]
+        names = {re.findall(r"^name: (.+)$", text, re.MULTILINE)[0] for text in texts}
+        waited_for = {name for text in texts for name in re.findall(r"^    workflows: \[(.+)\]$", text, re.MULTILINE)}
+        self.assertTrue(waited_for)
+        self.assertLessEqual(waited_for, names)
+
+    def test_the_check_that_github_requires_has_the_name_its_rule_knows(self):
+        self.assertIn("\n    name: Tests passed\n", (ROOT / ".github/workflows/ci.yml").read_text())
+
+    def test_the_review_takes_an_earlier_pass_back_before_anything_that_can_fail(self):
+        review = (ROOT / ".github/workflows/review.yml").read_text()
+        first_step = re.split(r"\n      - ", review.split("\n    steps:\n", 1)[1])[0]
+        self.assertIn("PUSHED: ${{ github.event.workflow_run.head_sha }}", first_step)
+        self.assertIn(
+            f'gh api "repos/$REPOSITORY/statuses/$PUSHED" -f state=pending -f context="{decide.STATUS_NAME}"',
+            first_step,
+        )
 
 
 if __name__ == "__main__":

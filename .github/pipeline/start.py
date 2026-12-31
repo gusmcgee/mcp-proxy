@@ -1,11 +1,12 @@
 #!/usr/bin/env -S uv run --script
 import json
 import os
-import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 import decide
+import description
 import github
 import rules
 
@@ -33,28 +34,28 @@ def last_findings(comments):
     found = [
         comment["body"]
         for comment in comments
-        if comment["user"]["login"] == decide.BOT and comment["body"].startswith("**Blocked**")
+        if comment["user"]["login"] == decide.BOT and comment["body"].startswith(decide.heading("Blocked"))
     ]
     return found[-1][:20000] if found else ""
 
 
-def take_back():
-    repository = os.environ["REPOSITORY"]
-    if pull := find(github.get, repository, os.environ["BRANCH"]):
-        decide.set_status(repository, pull["head"]["sha"], "Waits for the tests", os.environ["RUN"])
+def find_with_its_newest_commit(repository, branch, pushed):
+    for wait in (5, 10, 20, 0):
+        pull = find(github.get, repository, branch)
+        if pull and pushed in ("", pull["head"]["sha"]):
+            break
+        time.sleep(wait)
+    return pull
 
 
 def main():
     repository, branch, run = (os.environ[name] for name in ("REPOSITORY", "BRANCH", "RUN"))
-    pull = find(github.get, repository, branch)
-    head = pull and pull["head"]["sha"]
-    tests = pull and github.newest_tests(repository, head)
-    if not tests or tests["status"] != "completed" or tests["conclusion"] == "cancelled":
-        print(f"Nothing to judge: {branch} doesn't have exactly one open pull request into main whose tests have run.")
+    pull = find_with_its_newest_commit(repository, branch, os.environ["PUSHED"])
+    if not pull:
+        print(f"Nothing to judge: {branch} doesn't have exactly one open pull request into main.")
         return
 
-    number = pull["number"]
-    # GitHub sends no `requested` event when someone starts tests again.
+    number, head = pull["number"], pull["head"]["sha"]
     decide.set_status(repository, head, "Claude is reviewing", run)
     for name, value in {"pull": number, "commit": head}.items():
         github.output(name, value)
@@ -63,18 +64,10 @@ def main():
     # GitHub's own `base.sha` of a pull request is as old as its last push.
     rules.git(ROOT, "fetch", "--no-tags", "origin", head, "+refs/heads/main:refs/pipeline/base")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)
-    said, unbuilt = f"{pull['title']}\n\n{pull['body'] or ''}", []
-    if tests["conclusion"] != "success":
-        verdict = {
-            "blocked": [f"The tests failed. [This run]({tests['html_url']}) says which check and why."],
-            "ask": [],
-            "tests": [],
-            "reviewers": [],
-        }
-    else:
-        issues = read_issues(github.get, repository, said, "refs/pipeline/base", head)
-        change = rules.load(ROOT, "refs/pipeline/base", head, config, said, issues)
-        unbuilt, verdict = change.new_list, rules.judge(change, config)
+    said = description.with_title(pull)
+    issues = read_issues(github.get, repository, said, "refs/pipeline/base", head)
+    change = rules.load(ROOT, "refs/pipeline/base", head, config, said, issues)
+    verdict = rules.judge(change, config)
     if verdict["blocked"]:
         verdict["reviewers"] = []
     verdict["tests"] = verdict["tests"][:100]
@@ -83,15 +76,16 @@ def main():
         "commit": head,
         "description": said[:20000],
         "verdict": verdict,
-        "unbuilt": unbuilt,
+        "unbuilt": change.new_list,
         "earlier": last_findings(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
     if len(json.dumps(gate)) > FITS_IN_ONE_LINUX_SETTING:
         gate["description"] = gate["earlier"] = "Too long to show."
     print(json.dumps(gate, indent=2))
+    github.output("said", description.fingerprint_without_spacing(said))
     github.output("reviewers", verdict["reviewers"])
     github.output("gate", gate)
 
 
 if __name__ == "__main__":
-    take_back() if sys.argv[1:] == ["take-back"] else main()
+    main()

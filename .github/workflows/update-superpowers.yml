@@ -9,6 +9,7 @@ permissions:
   actions: write
   contents: write
   pull-requests: write
+  statuses: write
 
 concurrency: update-superpowers
 
@@ -78,6 +79,9 @@ jobs:
           These files are instructions Claude follows, so the maintainer has to approve them. GitHub then merges this. Close it without merging to skip this version."
           gh pr merge "$branch" --auto --squash
           # GitHub starts neither tests nor a review for a pull request that a workflow opened.
-          run=$(gh workflow run ci.yml --ref "$branch")
-          gh run watch "${run##*/}" --interval 30 > /dev/null
           gh workflow run review.yml --ref "$GITHUB_REF_NAME" -f branch="$branch"
+          run=$(gh workflow run ci.yml --ref "$branch")
+          gh run watch "${run##*/}" --interval 30 --exit-status > /dev/null
+          # GitHub's rule on `main` doesn't count a check from a run that was started by hand.
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" \
+            -f state=success -f context="Tests passed" -f target_url="$run" > /dev/null

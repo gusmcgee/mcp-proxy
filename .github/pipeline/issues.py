@@ -110,7 +110,7 @@ def quiet(updated, now):
 def stuck(statuses):
     decision = next((status["description"] for status in statuses if status["context"] == STATUS_NAME), None)
     return {
-        "Passed": "it passed but never merged, so it may have a conflict",
+        "Passed": "its review passed but it never merged, so its tests may have failed or it has a conflict",
         "Waits for the maintainer": None,
     }.get(decision, "it isn't finished")
 

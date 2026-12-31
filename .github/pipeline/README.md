@@ -8,23 +8,32 @@ Work happens on short-lived branches, one for each pull request, and merges into
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Chooses with `needed_checks.py` which checks in `checks.json` the change needs, and runs them with `check_all.py`, in up to eight jobs side by side. Its last job, "Tests passed", fails unless all of them passed. It runs the pull request's own code, so it holds no secrets and can only read. |
-| **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. The pull request's own code never runs in a job that can write. |
+| **CI** (`ci.yml`) | A pull request into `main` is opened or pushed to. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Chooses with `needed_checks.py` which checks in `checks.json` the change needs, and runs them with `check_all.py`, in up to eight jobs side by side. It runs the pull request's own code, so it holds no secrets and can only read. |
+| **Claude's review** (`review.yml`) | At the same time, and also when the title, the description or the target is edited. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. The pull request's own code never runs in a job that can write. |
 
-Review's jobs, in order:
+The review's jobs, in order:
 
-1. **Check the rules** runs `start.py`. It takes back an earlier pass and applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. If the tests failed, it says so and nobody reviews. It only reads the change, as text, and how the tests ended comes from GitHub's own record, never from anything the run wrote. It also points the code reviewer to deleted test files and to changed files that tests compare against.
+1. **Check the rules** first takes back an earlier pass, before anything that can fail. Then `start.py` applies the rules in `rules.py`: what is wrong, what the maintainer has to be asked, and which reviewers are needed. It only reads the change, as text. It knows nothing about the tests. It also points the code reviewer to deleted test files and to changed files that tests compare against.
 2. **Claude reviews the change** runs one Claude session for each reviewer: `code` always, and `app` when it changes a page or builds an example. If one finds something, a second reviewer checks that and throws out what is wrong.
-3. **Decide and comment** runs `decide.py`. It turns all of that into one comment on the pull request and the status "Claude's review". It also runs after a crash, so a pull request never waits without a word.
+3. **Decide and comment** runs `decide.py`. It turns all of that into the status "Claude's review" and one comment on the pull request, which GitHub shows under the name github-actions. It also runs after a crash, so a pull request never waits without a word.
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
-**What makes the status "Claude's review" green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". It's only given to pull requests into `main`. It belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
+**What lets GitHub merge:** two things for the pull request's newest commit, and a rule on `main` requires both.
+
+- **"Tests passed"** is the last job of CI. It always runs, because GitHub counts a skipped job as passed, and fails unless every chosen check passed.
+- **"Claude's review"** is a status that only `decide.py` makes green, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A crash, a limit or half an answer says "Couldn't be judged", and so does a title or description that changed meanwhile. It's only given to pull requests into `main`.
+
+Neither waits for the other, so failed tests don't stop a review. With automatic merging switched on, GitHub merges by itself once both are there. An edit in the last seconds before that comes too late, as it would after the merge: GitHub needs a few seconds to start the review that takes the pass back.
+
+**The review starts through a workflow that does nothing.** `changed.yml` runs on every push and edit, and `review.yml` waits for it to start. GitHub takes a workflow that starts this way from `main`, so a pull request can't change its own review.
+
+**CI started by hand** doesn't let GitHub merge: it tests a branch without what was merged since, and GitHub doesn't count it. Update Superpowers has no other way to start CI, and its branch was just made from `main`. So it sets "Tests passed" itself, as a status, once that run succeeded. A pull request whose target changes to `main` has no tests yet: push to it, or close and reopen it.
 
 **Which checks run** depends on the files that changed. A check in `checks.json` runs if one of its `only_for` patterns fits a changed file, and always if it has no `only_for`. A file that is neither a document nor in one of the `parts` in `config.json` runs everything, and so does a run started by hand. All of `.github/` except its documents is such a file, so a change to these rules is tested with all checks. A change to documents alone needs no issue. It is searched for forgotten keys and reviewed, and the few documents that the pipeline's tests read run those tests too. Whoever makes a check look at another file or folder adds it to its `only_for`. Checks with the same `job` run on one machine, one after the other.
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for an issue about it.
 
-**Running an old review again does nothing,** because the description or the result may have changed since. Start a new one instead.
+**Running an old review again does nothing,** because the description may have changed since. Start a new one instead.
 
 **Only runs of CI on the default branch fill the shared cache,** so a pull request can't plant anything in it. The review may not write to it at all, because it runs the change's app in the default branch's name.
 
@@ -89,8 +98,8 @@ A reviewer can read the folder with the change and the source of its Rust librar
 
 - **Conflicts** (`conflicts.yml`) runs after every merge and tells pull requests that now have a conflict. GitHub starts no tests for those.
 - **Review the whole app** (`whole-review.yml`) reads everything at the end of a milestone, files issues and closes the milestone. An agent starts it when `issues.py` says so.
+- **Description** (`description.yml`) starts with the review. It takes a line out of descriptions that Claude's project threads always add. `main`'s copy of it runs, never the pull request's.
 - **Sort new issues** (`sort-issues.yml`) starts when someone opens an issue or removes the label `question`, and after "Review the whole app", because GitHub starts nothing for issues that a workflow files. Claude says for each issue that isn't sorted what kind it is, which milestone it belongs to, what blocks it and whether it can start before that milestone's plan. `sort_issues.py` checks the answer and applies it.
-- **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add. `main`'s copy of it runs, never the pull request's.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills. The maintainer has to approve it, because Claude follows skills as instructions. Closing it skips that release. Skills of our own stay.
 
 Nothing runs on a timer to look for stuck work. `issues.py` names pull requests that nobody touched for hours.
@@ -118,7 +127,7 @@ What the review runs is `main`'s copy of `running_app.py`. So a new kind of opti
 These aren't in the code. Whoever changes one updates this list.
 
 - **Default branch:** `main`. GitHub runs the review from it.
-- **Rule on `main`,** "Only passed pull requests": changes only through a pull request with the status "Claude's review" from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
+- **Rule on `main`,** "Only passed pull requests": changes only through a pull request with "Claude's review" and "Tests passed" from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
 - **Merging:** only squashing is allowed, automatic merging too, and merged branches are deleted.
 - **Environment `gus-approves`:** the button. Only the maintainer can press it, and administrators can't skip it.
 - **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers and "Sort new issues" use Claude with. It lasts one year. After that every review says "Couldn't be judged", nothing merges and no issue gets sorted, until the maintainer makes a new one with `claude setup-token` and saves it there.
@@ -127,4 +136,6 @@ These aren't in the code. Whoever changes one updates this list.
 - **Releases** can't be changed once they're published. A bad one is followed by a new PATCH.
 - **Pull requests and issues** are limited to collaborators.
 - **Security holes** can be reported privately, by anyone with a GitHub account.
+- **Secret scanning and push protection** are on, so GitHub refuses a push that holds a kind of key it knows.
+- **Code scanning** (CodeQL) is off, because it mostly reports made-up passwords in tests.
 - **Dependabot alerts** are on, and so is the dependency graph they need. Only the alerts: Dependabot opens no pull requests of its own.

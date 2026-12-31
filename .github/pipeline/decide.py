@@ -4,13 +4,13 @@ import os
 import re
 import sys
 
+import description
 import github
 
 BOT = "github-actions[bot]"
 FITS_IN_A_GITHUB_COMMENT = 60_000
 STATUS_NAME = "Claude's review"
 STATUS = {
-    "Waits for the tests": "pending",
     "Claude is reviewing": "pending",
     "Passed": "success",
     "Blocked": "failure",
@@ -89,13 +89,21 @@ def show_finding(finding):
     return "\n\n".join(parts)
 
 
+def heading(decision):
+    return f"## {STATUS_NAME}: {decision}"
+
+
+def signed(decision, commit, run):
+    return f'{heading(decision)}\n\n<sub>Commit {commit[:7]}, written by [this run]({run}) of the workflow "{STATUS_NAME}".</sub>'
+
+
 def comment(decision, reasons, blocking, remarks, commit, run):
-    lines = [f"**{decision}** `{commit[:7]}`"]
+    lines = [signed(decision, commit, run)]
     if reasons:
         lines.append("\n".join(f"- {reason}" for reason in reasons[:20]))
     if decision == "Waits for the maintainer":
         lines.append(
-            f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges, and nothing is deployed: that's only GitHub's name for the button."
+            f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges once the tests have passed, and nothing is deployed: that's only GitHub's name for the button."
         )
         lines.append("**No, or a question:** say so in the project chat.")
         lines.append(
@@ -103,7 +111,7 @@ def comment(decision, reasons, blocking, remarks, commit, run):
         )
     if decision == "Couldn't be judged":
         lines.append(
-            f"[The run]({run}) says why. If you wrote this, start the review again as CLAUDE.md says. The Claude plan's limit may have to reset first."
+            f"[The run]({run}) says why. If you wrote this, start the review again as CLAUDE.md says. If the Claude plan's limit was reached, it has to reset first."
         )
     lines += map(show_finding, blocking)
     if blocking:
@@ -123,10 +131,8 @@ def comment(decision, reasons, blocking, remarks, commit, run):
     )
 
 
-def tests_if_unchanged(repository, number, commit):
-    pull, tests = github.get(f"repos/{repository}/pulls/{number}"), github.newest_tests(repository, commit)
-    same = pull["state"] == "open" and pull["head"]["sha"] == commit and pull["base"]["ref"] == "main"
-    return tests["conclusion"] if same and tests else None
+def still_waits_with(pull, commit):
+    return pull["state"] == "open" and pull["head"]["sha"] == commit and pull["base"]["ref"] == "main"
 
 
 def set_status(repository, commit, decision, run):
@@ -136,15 +142,20 @@ def set_status(repository, commit, decision, run):
 
 def main(*mode):
     repository, number, commit, run = (os.environ[name] for name in ("REPOSITORY", "PULL", "COMMIT", "RUN"))
-    tests = tests_if_unchanged(repository, number, commit)
+    pull = github.get(f"repos/{repository}/pulls/{number}")
     if mode:
         found = ("Passed", [], [], [])
-        text = f"**Approved by the maintainer** `{commit[:7]}`"
     else:
         found = decide(json.loads(os.environ["GATE"] or "null"), json.loads(os.environ["REVIEWED"]))
-        text = comment(*found, commit, run)
+    judged = os.environ["SAID"]
+    if judged and judged != description.fingerprint_without_spacing(description.with_title(pull)):
+        found = ("Couldn't be judged", ["The title or the description changed after the review read it."], [], [])
+    approved = mode and found[0] == "Passed"
+    text = comment(*found, commit, run)
+    if approved:
+        text += "\n\nThe maintainer approved it."
     print(text)
-    if not tests or tests != "success" and found[0] in ("Passed", "Waits for the maintainer"):
+    if not still_waits_with(pull, commit):
         print("The pull request changed meanwhile, so this doesn't count any more.")
         return
     set_status(repository, commit, found[0], run)
