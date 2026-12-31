@@ -12,7 +12,9 @@ ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
 RENEWED_BEFORE_IT_ENDS = timedelta(days=30)
 PLANS = "docs/superpowers/plans/"
 KINDS = ["bug", "enhancement"]
-HOW_TO_SORT = 'The workflow "Sort new issues" does it. Start that if its last run failed. What has the label `question` or comes from a stranger waits for you: give it a milestone and the label `bug` or `enhancement`, and remove `triage` unless it has to wait for that milestone\'s plan. Or close it.'
+TRIAGE = "triage"
+WAITS_FOR_PLAN = "waits for plan"
+HOW_TO_SORT = 'The workflow "Sort new issues" does it. Start that if its last run failed. What has the label `question` or comes from a stranger waits for you: give it a milestone and the label `bug` or `enhancement`, add `waits for plan` if it has to wait for that milestone\'s plan, and then remove `triage`. Or close it.'
 
 
 def has_label(issue, name):
@@ -24,7 +26,11 @@ def is_ours(issue):
 
 
 def is_in_triage(issue):
-    return has_label(issue, "triage")
+    return has_label(issue, TRIAGE)
+
+
+def is_held_back(issue):
+    return is_in_triage(issue) or has_label(issue, WAITS_FOR_PLAN)
 
 
 def is_bug(issue):
@@ -39,7 +45,8 @@ def needs_sorting(issue):
     return issue["state"] == "open" and (
         not issue["milestone"]
         or not any(has_label(issue, kind) for kind in KINDS)
-        or (is_in_triage(issue) and is_planned(issue["milestone"]))
+        or is_in_triage(issue)
+        or (has_label(issue, WAITS_FOR_PLAN) and is_planned(issue["milestone"]))
     )
 
 
@@ -48,7 +55,7 @@ def in_milestone(milestone, issues):
 
 
 def startable(issues):
-    return [issue for issue in issues if issue["state"] == "open" and issue["milestone"] and not is_in_triage(issue)]
+    return [issue for issue in issues if issue["state"] == "open" and issue["milestone"] and not is_held_back(issue)]
 
 
 def first(milestones):
@@ -85,16 +92,9 @@ def between_milestones(all_issues, open_milestones, to_release=None):
     milestone = first([*open_milestones, *(issue["milestone"] for issue in startable(all_issues))])
     if milestone in finished(open_milestones, all_issues):
         return f'"{milestone["title"]}" is done. Start the workflow "Review the whole app".'
-    early = [
-        issue["number"] for each in open_milestones if not is_planned(each) for issue in in_milestone(each, all_issues)
-    ]
-    unsorted = sorted(
-        issue["number"]
-        for issue in all_issues
-        if issue["state"] == "open" and is_in_triage(issue) and is_ours(issue) and issue["number"] not in early
-    )
+    unsorted = sorted(issue["number"] for issue in all_issues if needs_sorting(issue) and is_ours(issue))
     under_way = milestone and {
-        issue["state"] for issue in in_milestone(milestone, all_issues) if not is_in_triage(issue)
+        issue["state"] for issue in in_milestone(milestone, all_issues) if not is_held_back(issue)
     } == {"open", "closed"}
     if unsorted and (to_release or not under_way):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. {HOW_TO_SORT}"

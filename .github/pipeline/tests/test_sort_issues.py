@@ -95,8 +95,10 @@ class Start(unittest.TestCase):
             issue(4, LATER, ["triage", "bug"]),
             issue(5, LATER, []),
             issue(6, state="closed"),
+            issue(7, LATER, ["waits for plan", "bug"]),
+            issue(8, PLANNED, ["waits for plan", "bug"]),
         )
-        self.assertEqual(numbers, [1, 3, 5])
+        self.assertEqual(numbers, [1, 3, 4, 5, 8])
         self.assertIn("Text of 1", material["Issues to sort"])
         self.assertNotIn("Text of 2", material["Issues to sort"])
         self.assertIn("Text of 2", material["Other open issues"])
@@ -146,7 +148,7 @@ class Apply(unittest.TestCase):
     def test_an_issue_in_an_unplanned_milestone_waits_for_its_plan_unless_claude_says_it_cannot(self):
         self.assertEqual(
             self.apply([issue(1, labels=[])], [answer(1, 5, waits=True)]),
-            [("POST", "1/labels", {"labels": ["bug", "triage"]}), ("PATCH", "1", {"milestone": 5})],
+            [("POST", "1/labels", {"labels": ["bug", "waits for plan"]}), ("PATCH", "1", {"milestone": 5})],
         )
         self.assertEqual(
             self.apply([issue(1)], [answer(1, 5)]),
@@ -158,14 +160,33 @@ class Apply(unittest.TestCase):
         )
 
     def test_nothing_waits_for_a_plan_that_exists(self):
-        self.assertNotIn("triage", str(self.apply([issue(1, labels=[])], [answer(1, waits=True)])))
+        self.assertNotIn("waits for plan", str(self.apply([issue(1, labels=[])], [answer(1, waits=True)])))
+        self.assertEqual(
+            self.apply([issue(1, PLANNED, ["waits for plan", "bug"])], [answer(1, waits=True)]),
+            [("DELETE", "1/labels/waits%20for%20plan", None)],
+        )
+
+    def test_an_issue_filed_with_a_milestone_waits_for_its_plan_only_if_claude_says_so(self):
+        filed = issue(1, LATER, ["triage", "bug"])
+        self.assertEqual(self.apply([filed], [answer(1, 5)]), [("DELETE", "1/labels/triage", None)])
+        self.assertEqual(
+            self.apply([filed], [answer(1, 5, waits=True)]),
+            [("POST", "1/labels", {"labels": ["waits for plan"]}), ("DELETE", "1/labels/triage", None)],
+        )
 
     def test_what_has_to_be_fixed_before_the_release_can_go_into_the_milestone_that_waits_for_it(self):
         self.assertIn(("PATCH", "1", {"milestone": 2}), self.apply([issue(1)], [answer(1, 2)]))
 
     def test_a_label_or_milestone_that_someone_chose_stays(self):
         chosen = issue(1, LATER, ["triage", "documentation"])
-        self.assertEqual(self.apply([chosen], [answer(1, 3)]), [("POST", "1/labels", {"labels": ["bug"]})])
+        self.assertEqual(
+            self.apply([chosen], [answer(1, 3)]),
+            [("POST", "1/labels", {"labels": ["bug"]}), ("DELETE", "1/labels/triage", None)],
+        )
+        self.assertEqual(
+            self.apply([issue(1, LATER, ["triage", "bug", "waits for plan"])], [answer(1, 5)]),
+            [("DELETE", "1/labels/triage", None)],
+        )
         self.assertEqual(
             self.apply([issue(1, labels=["enhancement"])], [answer(1)]), [("PATCH", "1", {"milestone": 3})]
         )

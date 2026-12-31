@@ -2,11 +2,23 @@
 import json
 import os
 import sys
+import urllib.parse
 from pathlib import Path
 
 import github
 from decide import plain
-from issues import KINDS, first, has_label, is_in_triage, is_ours, is_planned, needs_sorting, read_issues, unreleased
+from issues import (
+    KINDS,
+    TRIAGE,
+    WAITS_FOR_PLAN,
+    first,
+    has_label,
+    is_ours,
+    is_planned,
+    needs_sorting,
+    read_issues,
+    unreleased,
+)
 
 MATERIAL = "to-sort.json"
 QUESTION = "question"
@@ -98,19 +110,16 @@ def sort(address, issue, answer, milestones, already_linked, issues):
         if blocker not in already_linked:
             github.call("POST", f"{address}/dependencies/blocked_by", {"issue_id": issues[blocker]["id"]})
     milestone = issue["milestone"] or milestones[answer["milestone"]]
-    if is_planned(milestone):
-        waits = False
-    elif issue["milestone"]:
-        waits = is_in_triage(issue)
-    else:
-        waits = answer["waits_for_the_plan"]
+    held_back = has_label(issue, WAITS_FOR_PLAN)
+    waits = not is_planned(milestone) and (held_back or answer["waits_for_the_plan"])
     new = [] if any(has_label(issue, kind) for kind in KINDS) else [answer["kind"]]
-    if waits and not is_in_triage(issue):
-        new.append("triage")
+    if waits and not held_back:
+        new.append(WAITS_FOR_PLAN)
     if new:
         github.call("POST", f"{address}/labels", {"labels": new})
-    if is_in_triage(issue) and not waits:
-        github.call("DELETE", f"{address}/labels/triage")
+    for label, is_over in ((WAITS_FOR_PLAN, not waits), (TRIAGE, True)):
+        if is_over and has_label(issue, label):
+            github.call("DELETE", f"{address}/labels/{urllib.parse.quote(label)}")
     if not issue["milestone"]:
         github.call("PATCH", address, {"milestone": answer["milestone"]})
 
