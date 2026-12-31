@@ -8,6 +8,7 @@ from decide import BOT, STATUS_NAME
 
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
+PLANS = "docs/superpowers/plans/"
 HOW_TO_SORT = "Give each a milestone and the label `bug` or `enhancement`, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
 
 
@@ -21,6 +22,10 @@ def is_ours(issue):
 
 def is_in_triage(issue):
     return has_label(issue, "triage")
+
+
+def is_bug(issue):
+    return has_label(issue, "bug")
 
 
 def without_a_milestone(issues):
@@ -47,23 +52,22 @@ def ready_issues(issues, is_blocked, taken):
     milestone = first(issue["milestone"] for issue in found)
     return [
         issue
-        for issue in sorted(found, key=lambda issue: issue["number"])
+        for issue in sorted(found, key=lambda issue: (not is_bug(issue), issue["number"]))
         if issue["milestone"]["number"] == milestone["number"]
         and issue["number"] not in taken
         and not is_blocked(issue["number"])
     ]
 
 
-def is_planned(milestone, issues):
-    return not all(map(is_in_triage, in_milestone(milestone, issues)))
+def is_planned(milestone):
+    return milestone["state"] == "closed" or PLANS in (milestone["description"] or "")
 
 
 def finished(open_milestones, issues):
     return [
         milestone
         for milestone in open_milestones
-        if is_planned(milestone, issues)
-        and all(issue["state"] == "closed" for issue in in_milestone(milestone, issues))
+        if is_planned(milestone) and {issue["state"] for issue in in_milestone(milestone, issues)} == {"closed"}
     ]
 
 
@@ -78,10 +82,7 @@ def between_milestones(all_issues, open_milestones, to_release=None):
     if milestone in finished(open_milestones, all_issues):
         return f'"{milestone["title"]}" is done. Start the workflow "Review the whole app".'
     early = [
-        issue["number"]
-        for each in open_milestones
-        if not is_planned(each, all_issues)
-        for issue in in_milestone(each, all_issues)
+        issue["number"] for each in open_milestones if not is_planned(each) for issue in in_milestone(each, all_issues)
     ]
     unsorted = sorted(
         issue["number"]
@@ -95,8 +96,8 @@ def between_milestones(all_issues, open_milestones, to_release=None):
         return f"sort {', '.join(f'#{number}' for number in unsorted)}. {HOW_TO_SORT}"
     if to_release and not startable(in_milestone(to_release, all_issues)):
         return f'release "{to_release["title"]}". .github/pipeline/README.md says how.'
-    if milestone and not is_planned(milestone, all_issues):
-        return f'plan "{milestone["title"]}". Its issues aren\'t filed yet.'
+    if milestone and not (is_planned(milestone) and in_milestone(milestone, all_issues)):
+        return f'plan "{milestone["title"]}". CLAUDE.md says how, under "Milestones".'
     return None
 
 
@@ -133,7 +134,12 @@ def overview(repository):
     due = between_milestones(
         found, milestones["open"], unreleased(milestones["closed"], github.pages(f"repos/{repository}/releases"))
     )
-    return pulls, found, due, [] if due else ready_issues(found, is_blocked, taken)
+    ready = [
+        issue
+        for issue in ready_issues(found, is_blocked, taken)
+        if not due or is_bug(issue) or not is_planned(issue["milestone"])
+    ]
+    return pulls, found, due, ready
 
 
 def unreported_failures_after_merging(repository, issues):
@@ -163,9 +169,9 @@ def main():
 
     if due:
         print(f"First: {due}")
-    elif ready:
+    if ready:
         print("Ready:", *(f"#{issue['number']}, {issue['title']}" for issue in ready), sep="\n")
-    else:
+    elif not due:
         print("No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
 
     if unsorted := without_a_milestone(found):

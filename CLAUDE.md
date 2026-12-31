@@ -69,7 +69,7 @@ Between two milestones, `issues.py` says what to do next. When what it asks for 
 1. Open a pull request with the milestone's examples ("when I do X, Y happens") in `docs/design.md`, a test for each in the examples file that `.github/pipeline/config.json` names, and the tests' names on the not-built-yet list.
 2. Tell the maintainer in one message what works now, how to try it, what wasn't tested, and where that pull request is. Test everything yourself first, with made-up accounts. The milestone starts when they approve the examples.
 3. Write the plan in `docs/superpowers/plans/`, in a pull request with nothing else in it.
-4. When both have merged, file all of the milestone's issues together, with the milestone set and without `triage`, and take that label off the ones filed for it earlier.
+4. When both have merged, file all of the milestone's issues together, with the milestone set and without `triage`, and take that label off the ones filed for it earlier. Then link the plan in the milestone's description, which is how `issues.py` knows that it's planned. An issue filed before that keeps `triage` if it has to wait for the plan.
 
 Whoever wrote the example tests doesn't build the code for them.
 

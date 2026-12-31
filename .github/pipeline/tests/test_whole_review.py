@@ -50,7 +50,11 @@ class Write(unittest.TestCase):
                 issue(3, "closed", "triage"),
                 {**issue(2, "open"), "title": "a pull request", "pull_request": {}},
             ],
-            "milestones?state=open": [{"number": 1}, {"number": 2}, {"number": 3}],
+            "milestones?state=open": [
+                {"number": 1, "state": "open", "description": "docs/superpowers/plans/first.md"},
+                {"number": 2, "state": "open", "description": "docs/superpowers/plans/second.md"},
+                {"number": 3, "state": "open", "description": "Not planned yet"},
+            ],
         }
         with (
             mock.patch.object(whole_review.github, "pages", lambda path: lists[path.split("/")[-1]]),

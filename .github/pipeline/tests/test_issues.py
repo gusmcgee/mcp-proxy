@@ -10,8 +10,22 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import issues
 
 
-def milestone(number, state="open", closed_at=None):
-    return {"number": number, "title": f"Milestone {number}", "state": state, "closed_at": closed_at}
+def milestone(number, state="open", closed_at=None, description="Built as in docs/superpowers/plans/a-plan.md."):
+    return {
+        "number": number,
+        "title": f"Milestone {number}",
+        "state": state,
+        "closed_at": closed_at,
+        "description": description,
+    }
+
+
+def unplanned(number):
+    return milestone(number, description="What it will do.")
+
+
+def early(found):
+    return {**found, "milestone": unplanned(found["milestone"]["number"])}
 
 
 def release(published_at, draft=False):
@@ -46,6 +60,9 @@ class Ready(unittest.TestCase):
     def test_every_issue_of_the_first_open_milestone(self):
         self.assertEqual(self.ready(issue(9), issue(3, 2), issue(7)), [7, 9])
 
+    def test_bugs_come_first(self):
+        self.assertEqual(self.ready(issue(3), issue(7), issue(9, labels=["bug"])), [9, 3, 7])
+
     def test_skips_what_is_blocked_unsorted_or_being_worked_on(self):
         found = [issue(1), waiting(2, 1), issue(3, None), issue(4), issue(5)]
         self.assertEqual(self.ready(*found, blocked=[1], taken=[4]), [5])
@@ -78,32 +95,40 @@ class BetweenMilestones(unittest.TestCase):
                 "sort #5, #6.", issues.between_milestones([waiting(6), waiting(5), dropped, *found], [milestone(2)])
             )
 
-    def test_a_milestone_without_any_issue_still_needs_its_plan(self):
-        self.assertIn('"Milestone 2"', issues.between_milestones([], [milestone(3), milestone(2)]))
-        self.assertIsNone(issues.between_milestones([issue(1)], [milestone(1), milestone(2)]))
+    def test_a_milestone_needs_its_plan_until_its_description_links_it(self):
+        for description in (None, "What it will do."):
+            waits = milestone(2, description=description)
+            for found in ([], [issue(9, 2)], [closed(8, 2)], [closed(8, 2), issue(9, 2), waiting(10, 2)]):
+                found = [{**each, "milestone": waits} for each in found]
+                self.assertIn('plan "Milestone 2"', issues.between_milestones(found, [milestone(3), waits]))
+                self.assertEqual(issues.finished([waits], found), [])
+        self.assertIsNone(issues.between_milestones([issue(9, 2)], [milestone(2)]))
         self.assertIsNone(issues.between_milestones([], []))
+
+    def test_a_milestone_whose_issues_are_not_filed_yet_is_not_finished(self):
+        self.assertEqual(issues.finished([milestone(1)], [closed(9, 2)]), [])
+        self.assertIn('plan "Milestone 1"', issues.between_milestones([closed(9, 2)], [milestone(1)]))
 
     def test_it_does_not_hold_up_a_milestone_that_is_under_way(self):
         self.assertIsNone(issues.between_milestones([waiting(5), waiting(6, 1), issue(9), closed(1)], [milestone(1)]))
 
     def test_a_later_milestones_issue_does_not_hide_that_the_next_milestone_has_no_plan(self):
         for later in (issue(9, 3), waiting(9, 3), closed(9, 3)):
-            self.assertIn('plan "Milestone 2"', issues.between_milestones([later], [milestone(2), milestone(3)]))
-
-    def test_issues_filed_before_their_milestone_was_planned_are_not_its_plan(self):
-        for early in ([waiting(9, 3)], [closed(9, 3, ["triage"])], [waiting(8, 3), closed(9, 3, ["triage"])]):
-            self.assertIn('plan "Milestone 3"', issues.between_milestones(early, [milestone(3)]))
-            self.assertEqual(issues.finished([milestone(3)], early), [])
+            self.assertIn('plan "Milestone 2"', issues.between_milestones([later], [unplanned(2), unplanned(3)]))
 
     def test_once_a_milestone_is_planned_its_early_issues_have_to_be_sorted(self):
         self.assertIn("sort #9", issues.between_milestones([waiting(9, 3), issue(10, 3)], [milestone(3)]))
         self.assertIn("sort #9", issues.between_milestones([waiting(9, 3), closed(10, 3)], [milestone(3)]))
 
     def test_what_is_left_of_a_closed_milestone_comes_before_the_next_plan(self):
-        self.assertIsNone(issues.between_milestones([issue(1, milestone_state="closed")], [milestone(2)]))
+        for description in ("Built as in docs/superpowers/plans/a-plan.md.", None):
+            left = {**issue(1), "milestone": milestone(1, "closed", description=description)}
+            self.assertIsNone(issues.between_milestones([left], [unplanned(2)]))
 
     def test_an_unsorted_issue_of_a_closed_milestone_is_not_forgotten(self):
-        self.assertIn("sort #9", issues.between_milestones([waiting(9, 1, milestone_state="closed")], [milestone(2)]))
+        left = waiting(9, 1, milestone_state="closed")
+        left["milestone"]["description"] = "A milestone from before plans were linked."
+        self.assertIn("sort #9", issues.between_milestones([left], [unplanned(2)]))
 
 
 class Release(unittest.TestCase):
@@ -182,6 +207,17 @@ class Main(unittest.TestCase):
             self.say([], [closed(1, 2), issue(7, 3)], milestones, releases=[release("2026-02-02T00:00:00Z")]),
             "Ready:\n#7, Issue 7\n",
         )
+
+    def test_a_bug_is_offered_even_while_something_else_comes_first(self):
+        bug = issue(8, 3, ["bug"])
+        self.assertRegex(
+            self.say([], [closed(1, 2), issue(7, 3), bug], [Release.second, milestone(3)]),
+            r'^First: release "Milestone 2".*\nReady:\n#8, Issue 8\n$',
+        )
+
+    def test_what_does_not_wait_for_the_plan_is_offered_before_it(self):
+        found = [early(issue(7)), early(waiting(8, 1)), early(closed(6))]
+        self.assertRegex(self.say([], found, [unplanned(1)]), r'^First: plan "Milestone 1".*\nReady:\n#7, Issue 7\n$')
 
     def test_a_failure_on_main_comes_first_even_after_a_pass_that_tried_other_random_numbers(self):
         said = self.say([], [issue(7)], tests=["success", "cancelled", "failure", "timed_out"])
