@@ -23,6 +23,7 @@ jobs:
           - { name: Backend tests, checks: '"tests"' }
           - { name: Backend tests catch planted bugs, checks: '"planted bugs"' }
           - { name: Backend formatting and linting, checks: '"format" "lint"' }
+          - { name: Python and TypeScript style, checks: '"Python and TypeScript style" "Python types"' }
           - { name: Dashboard build and tests, checks: '"dashboard"' }
           - { name: Start commands and test servers, checks: '"trying it out" "test servers"' }
           - { name: Review and merge automation, checks: '"pipeline" "workflows"' }

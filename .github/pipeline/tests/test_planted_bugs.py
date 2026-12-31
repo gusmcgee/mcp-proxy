@@ -30,10 +30,13 @@ def patch(line, instead, must_fail="doubles", before=CODE, path="backend/src/lib
     lines = before.splitlines()
     at = lines.index(line)
     changed = [f" {text}" for text in lines]
-    changed[at:at + 1] = [f"-{line}", f"+{instead}"]
+    changed[at : at + 1] = [f"-{line}", f"+{instead}"]
     count = len(lines)
     header = [
-        f"Must fail: {must_fail}", f"diff --git a/{path} b/{path}", f"--- a/{path}", f"+++ b/{path}",
+        f"Must fail: {must_fail}",
+        f"diff --git a/{path} b/{path}",
+        f"--- a/{path}",
+        f"+++ b/{path}",
         f"@@ -1,{count} +1,{count} @@",
     ]
     return "\n".join([*header, *changed]) + "\n"
@@ -55,7 +58,9 @@ class PlantedInASmallRealProject(unittest.TestCase):
         self.write("backend/src/notes.rs", NOTES)
         self.write("backend/tests/small.rs", TESTS)
         self.write("test-servers/answer", "42")
-        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root / "backend", check=True, capture_output=True)
+        subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"], cwd=self.root / "backend", check=True, capture_output=True
+        )
 
     def write(self, path, text):
         file = self.root / path
@@ -65,7 +70,7 @@ class PlantedInASmallRealProject(unittest.TestCase):
     def run_with(self, **patches):
         for name, text in patches.items():
             self.write(f"backend/planted-bugs/{name}.patch", text)
-        done = subprocess.run([sys.executable, SCRIPT, self.root], capture_output=True, text=True)
+        done = subprocess.run([sys.executable, SCRIPT, self.root], capture_output=True, text=True, check=False)
         return done.returncode, done.stdout + done.stderr
 
     def test_a_noticed_bug_is_fine_and_never_touches_the_real_code(self):
@@ -92,13 +97,18 @@ class PlantedInASmallRealProject(unittest.TestCase):
 
     def test_a_test_that_fails_without_the_bug_proves_nothing(self):
         self.write("test-servers/answer", "41")
-        code, output = self.run_with(tripled=patch("    number * 2", "    number * 3", must_fail="reads_the_other_folder"))
+        code, output = self.run_with(
+            tripled=patch("    number * 2", "    number * 3", must_fail="reads_the_other_folder")
+        )
         self.assertEqual(code, 1, output)
         self.assertIn("reads_the_other_folder doesn't pass without a planted bug", output)
 
     def test_a_patch_has_to_name_a_test_that_exists(self):
         for text, problem in [
-            (patch("    number * 2", "    number * 3", must_fail="triples"), "triples doesn't pass without a planted bug"),
+            (
+                patch("    number * 2", "    number * 3", must_fail="triples"),
+                "triples doesn't pass without a planted bug",
+            ),
             (BUG.partition("\n")[2], "the first line has to be"),
         ]:
             with self.subTest(problem):

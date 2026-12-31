@@ -5,7 +5,8 @@ import re
 import github
 
 LINE_OF_CLAUDES_PROJECT_THREADS = re.compile(
-    r"^_Requested by \*\*[^*\r\n]+\*\* · \[project thread\]\(https://claude\.ai/[^)\s]+\)_[ \t]*(?:\r?\n|\Z)", re.MULTILINE
+    r"^_Requested by \*\*[^*\r\n]+\*\* · \[project thread\]\(https://claude\.ai/[^)\s]+\)_[ \t]*(?:\r?\n|\Z)",
+    re.MULTILINE,
 )
 
 

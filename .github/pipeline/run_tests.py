@@ -4,7 +4,6 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Literal
 
 
 class Unreadable(Exception):
@@ -15,10 +14,12 @@ PROGRAM = re.compile(r"^\s+(?:Running (?:unittests )?|Doc-tests )(\S+)")
 ANNOUNCED = re.compile(r"^running (\d+) tests?$")
 RESULT = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 FAILED_PROGRAMS = re.compile(r"^error: (\d+) targets? failed:")
-WRITTEN = re.compile(r"^\s*#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", re.M)
+WRITTEN = re.compile(
+    r"^\s*#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", re.MULTILINE
+)
 
 
-def parse(output, exit_code) -> dict[str, Literal["ok", "FAILED", "ignored"]]:
+def parse(output, exit_code) -> dict[str, str]:
     results = {}
     failed_programs = set()
     program = None
@@ -99,7 +100,11 @@ def read_list(text):
 def cargo_test(project):
     done = subprocess.run(
         ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"],
-        cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=project,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
     )
     return done.stdout, done.returncode
 

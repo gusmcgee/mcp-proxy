@@ -18,7 +18,9 @@ class CheckAll(unittest.TestCase):
             file.flush()
             return subprocess.run(
                 [sys.executable, SCRIPT, "--list", file.name, *args],
-                capture_output=True, text=True,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
     def test_passes_when_every_check_passes(self):
@@ -58,7 +60,9 @@ class CheckAll(unittest.TestCase):
         root = SCRIPT.parents[2]
         jobs = re.findall(r"checks: '(.+)'", (root / ".github/workflows/ci.yml").read_text())
         run = [name for job in jobs for name in re.findall(r'"(.+?)"', job)]
-        self.assertCountEqual(run, [check["name"] for check in json.loads((root / ".github/pipeline/checks.json").read_text())])
+        self.assertCountEqual(
+            run, [check["name"] for check in json.loads((root / ".github/pipeline/checks.json").read_text())]
+        )
 
 
 if __name__ == "__main__":

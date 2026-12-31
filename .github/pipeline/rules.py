@@ -6,7 +6,6 @@ from fnmatch import fnmatch
 
 from run_tests import WRITTEN, read_list
 
-
 CODE = ["*.rs", "*.py", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"]
 ADDED, COPIED, DELETED, MODIFIED, MOVED = "A", "C", "D", "M", "R"
 
@@ -43,16 +42,19 @@ class Change:
 def matches(path, patterns):
     *folders, name = path.split("/")
     return any(
-        (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/") if pattern.startswith("/")
-        else pattern[:-1] in folders if pattern.endswith("/")
-        else path == pattern if "/" in pattern
+        (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/")
+        if pattern.startswith("/")
+        else pattern[:-1] in folders
+        if pattern.endswith("/")
+        else path == pattern
+        if "/" in pattern
         else fnmatch(name, pattern)
         for pattern in patterns
     )
 
 
 NUMBER = r"(?:https://github\.com/[\w.-]+/[\w.-]+/issues/|(?:[\w.-]+/[\w.-]+)?#)(\d+)"
-MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.I)
+MENTION = re.compile(rf"\b(part of|close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+{NUMBER}", re.IGNORECASE)
 EXAMPLE = re.compile(r"`(\w+::[\w:]+)`")
 
 
@@ -67,7 +69,10 @@ def size(change, config):
     skip = config["tests"] + config["generated"]
     lines = sum(len(f.added) + len(f.removed) for f in change.files if not matches(f.path, skip))
     if lines > config["max_lines"]:
-        yield "blocked", f"It has {lines} changed lines without tests and generated files. The limit is {config['max_lines']}, so split it."
+        yield (
+            "blocked",
+            f"It has {lines} changed lines without tests and generated files. The limit is {config['max_lines']}, so split it.",
+        )
 
 
 def issue(change, config):
@@ -86,34 +91,65 @@ def closing(change, config):
         found = EXAMPLE.findall(change.issues.get(number) or "")
         unbuilt = [name for name in found if name in change.new_list]
         files = [path.rsplit("/", 1)[-1].removesuffix(".rs") for path in config["examples"]]
-        unknown = [name for name in found if name.split("::")[0] in files and name.split("::")[-1] not in change.test_names]
+        unknown = [
+            name for name in found if name.split("::")[0] in files and name.split("::")[-1] not in change.test_names
+        ]
         built_now = [name for name in found if name in change.old_list and name not in change.new_list]
         if closes and unbuilt:
-            yield "blocked", f"It would close #{number}, but {', '.join(unbuilt)} isn't built yet. Write `Part of #{number}`, also in its commits."
+            yield (
+                "blocked",
+                f"It would close #{number}, but {', '.join(unbuilt)} isn't built yet. Write `Part of #{number}`, also in its commits.",
+            )
         if closes and unknown:
-            yield "blocked", f"It would close #{number}, but {', '.join(unknown)} doesn't exist. Correct the name in the issue, or have the example written first."
+            yield (
+                "blocked",
+                f"It would close #{number}, but {', '.join(unknown)} doesn't exist. Correct the name in the issue, or have the example written first.",
+            )
         if not closes and built_now and not unbuilt:
             yield "blocked", f"It builds the last example of #{number}, so write `Closes #{number}`."
 
 
 def coverage(change, config):
-    named = {word.removeprefix("./").rstrip("/") for check in change.new_checks or [] for word in [*check["run"], check.get("in", "")]}
+    named = {
+        word.removeprefix("./").rstrip("/")
+        for check in change.new_checks or []
+        for word in [*check["run"], check.get("in", "")]
+    }
     needs_none = config["protected"] + config["generated"]
-    left = sorted({
-        f.path for f in change.files
-        if f.status != DELETED and matches(f.path, CODE + config["screens"] + config["manifests"])
-        and not matches(f.path, needs_none) and "." not in named and not any(f.path.startswith(f"{word}/") for word in named if word)
-    })
+    left = sorted(
+        {
+            f.path
+            for f in change.files
+            if f.status != DELETED
+            and matches(f.path, CODE + config["screens"] + config["manifests"])
+            and not matches(f.path, needs_none)
+            and "." not in named
+            and not any(f.path.startswith(f"{word}/") for word in named if word)
+        }
+    )
     if left:
-        yield "blocked", f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}` in this pull request."
+        yield (
+            "blocked",
+            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}` in this pull request.",
+        )
 
 
 def examples(change, config):
     touched = [f for f in change.files if any(matches(path, config["examples"]) for path in f.paths)]
-    not_app = config["tests"] + config["protected"] + config["generated"] + config["docs"] + config["manifests"] + [config["not_built_yet"]]
+    not_app = (
+        config["tests"]
+        + config["protected"]
+        + config["generated"]
+        + config["docs"]
+        + config["manifests"]
+        + [config["not_built_yet"]]
+    )
     app = [f for f in change.files if not matches(f.path, not_app)]
     if touched and app:
-        yield "blocked", "It changes the approved examples and app code together. Put the examples in their own pull request."
+        yield (
+            "blocked",
+            "It changes the approved examples and app code together. Put the examples in their own pull request.",
+        )
     elif touched:
         yield "ask", "It changes the approved examples."
 
@@ -129,10 +165,14 @@ def protected(change, config):
     kept = all(check in (change.new_checks or []) for check in change.old_checks or [])
     if not kept or change.new_checks is None:
         yield "ask", "It removes or changes an existing check."
-    paths = sorted({
-        path for f in change.files for path in f.paths
-        if matches(path, config["protected"]) and path != config["checks"]
-    })
+    paths = sorted(
+        {
+            path
+            for f in change.files
+            for path in f.paths
+            if matches(path, config["protected"]) and path != config["checks"]
+        }
+    )
     if paths:
         more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
         yield "ask", f"It changes files that decide how changes are judged: {', '.join(map(quote, paths[:5]))}{more}."
@@ -158,9 +198,12 @@ ALLOWED = re.compile(r"^\s*#!\[allow\(")
 SQL_COMMENT = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
 DELETES_DATA = re.compile(
     r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+\w+\s*=\s*null\b"
-    r"|\balter\s+table\b[^;]*\bdrop\s+(?!constraint|index|default|not|identity|expression)\w", re.I,
+    r"|\balter\s+table\b[^;]*\bdrop\s+(?!constraint|index|default|not|identity|expression)\w",
+    re.IGNORECASE,
 )
-DELETES_DATA_IN_CODE = re.compile(r"\b(?:drop|truncate)\s+(?:table|column|schema|database)\b|\bdrop_(?:table|column)\b", re.I)
+DELETES_DATA_IN_CODE = re.compile(
+    r"\b(?:drop|truncate)\s+(?:table|column|schema|database)\b|\bdrop_(?:table|column)\b", re.IGNORECASE
+)
 
 
 def stored_data(change, config):
@@ -182,7 +225,9 @@ def quote(text):
 
 
 def pick_reviewers(change, config):
-    shown = set(change.old_list) - set(change.new_list) or any(matches(f.path, config["screens"]) and f.status != DELETED for f in change.files)
+    shown = set(change.old_list) - set(change.new_list) or any(
+        matches(f.path, config["screens"]) and f.status != DELETED for f in change.files
+    )
     return ["code", "app"] if config["app"] and shown else ["code"]
 
 
@@ -196,7 +241,9 @@ def judge(change, config):
 
     for rule in (protected, coverage, examples, tests, stored_data, closing):
         apply(rule)
-    without_app_code = config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
+    without_app_code = (
+        config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
+    )
     without_issue_or_limit = config["plans"] + (without_app_code if verdict["ask"] else [])
     if not all(matches(path, without_issue_or_limit) for f in change.files for path in f.paths):
         apply(size)
@@ -205,7 +252,7 @@ def judge(change, config):
 
 
 def git(repo, *args):
-    done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True)
+    done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True, check=False)
     if done.returncode:
         raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace')}")
     return done.stdout.decode(errors="surrogateescape")
@@ -249,9 +296,14 @@ def load(repo, base, head, config, body, issues):
             return None
 
     return Change(
-        files, body, issues,
-        read_list(read(start, config["not_built_yet"])), read_list(read(head, config["not_built_yet"])),
-        checks(start), checks(head), test_names(repo, head, config),
+        files,
+        body,
+        issues,
+        read_list(read(start, config["not_built_yet"])),
+        read_list(read(head, config["not_built_yet"])),
+        checks(start),
+        checks(head),
+        test_names(repo, head, config),
         git(repo, "log", "--format=%B", f"{start}..{head}"),
     )
 
@@ -261,8 +313,14 @@ def test_names(repo, commit, config):
         found = git(repo, "ls-tree", "-r", "-z", "--name-only", commit, "--", *folders)
         return [git(repo, "show", f"{commit}:{path}") for path in found.split("\0") if path]
 
-    rust = [name for text in listed(*(project["tests"] for project in config["projects"])) for name in WRITTEN.findall(text)]
-    scripts = [name for text in listed(config["script_tests"]) for name in re.findall(r"^\s*def test_(\w+)", text, re.M)]
+    rust = [
+        name for text in listed(*(project["tests"] for project in config["projects"])) for name in WRITTEN.findall(text)
+    ]
+    scripts = [
+        name
+        for text in listed(config["script_tests"])
+        for name in re.findall(r"^\s*def test_(\w+)", text, re.MULTILINE)
+    ]
     return {*rust, *scripts}
 
 

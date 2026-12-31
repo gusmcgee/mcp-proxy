@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 ROOT = Path(__file__).parents[1]
@@ -13,9 +14,13 @@ import rules
 from rules import Change, File
 
 REAL = json.loads((ROOT / "config.json").read_text())
-CONFIG = {
-    **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": ["compose.yaml"],
-    "design": ["app/DESIGN.md"], "examples": ["app/tests/examples.rs"], "not_built_yet": "app/not-built-yet.txt",
+CONFIG: dict[str, Any] = {
+    **REAL,
+    "projects": [{"folder": "app", "tests": "app/tests"}],
+    "app": ["compose.yaml"],
+    "design": ["app/DESIGN.md"],
+    "examples": ["app/tests/examples.rs"],
+    "not_built_yet": "app/not-built-yet.txt",
     "protected": [*REAL["protected"], "/app/DESIGN.md"],
 }
 APP = "app/src/lib.rs"
@@ -26,7 +31,7 @@ CHECKS = [{"name": "tests", "run": ["x", "app"]}]
 
 
 def change(*files, **more):
-    options = {
+    options: dict[str, Any] = {
         "files": list(files) or [File(APP, added=["fn small() {}"])],
         "body": "Part of #7",
         "issues": {7: "open, no examples"},
@@ -89,8 +94,14 @@ class Size(Case):
         self.assert_blocked(verdict, "names no issue")
 
     def test_a_steps_examples_need_no_issue_because_the_maintainer_reads_them_all(self):
-        examples = [File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"), File(LIST, added=["examples::new"])]
-        self.assert_asks(self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="A milestone's examples"), "approved examples")
+        examples = [
+            File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"),
+            File(LIST, added=["examples::new"]),
+        ]
+        self.assert_asks(
+            self.judge(*examples, new_list=["examples::empty_box", "examples::new"], body="A milestone's examples"),
+            "approved examples",
+        )
         self.assert_blocked(self.judge(File(LIST, added=["x"]), body=""), "names no issue")
 
     def test_what_needs_no_issue_still_closes_none_that_is_not_built(self):
@@ -99,7 +110,9 @@ class Size(Case):
         plan = File("docs/superpowers/plans/first.md", status="A", added=["x"])
         for files in ([plan], [File("app/DESIGN.md", added=["x"])]):
             self.assert_blocked(self.judge(*files, body=body, issues=issues), "examples::empty_box isn't built yet")
-            self.assert_blocked(self.judge(*files, body="", commit_messages=body, issues=issues), "examples::empty_box isn't built yet")
+            self.assert_blocked(
+                self.judge(*files, body="", commit_messages=body, issues=issues), "examples::empty_box isn't built yet"
+            )
 
     def test_documents_that_come_with_what_the_maintainer_reads_need_no_issue_but_code_does(self):
         files = [File("app/DESIGN.md", added=["x"] * 900), File("README.md", added=["x"])]
@@ -108,7 +121,9 @@ class Size(Case):
         self.assert_blocked(self.judge(File("README.md", added=["x"]), body=""), "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
-        verdict = self.judge(File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("backend/Cargo.lock", added=["x"] * 900))
+        verdict = self.judge(
+            File(APP, added=["x"]), File(TESTS, added=["x"] * 600), File("backend/Cargo.lock", added=["x"] * 900)
+        )
         self.assertEqual(verdict["blocked"], [])
 
 
@@ -136,7 +151,9 @@ class Issue(Case):
         self.assert_blocked(verdict, "isn't built yet")
 
     def test_needed_when_nothing_is_asked(self):
-        verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[*CHECKS, {"name": "b", "run": ["y"]}], body="")
+        verdict = self.judge(
+            File(CONFIG["checks"], added=["x"]), new_checks=[*CHECKS, {"name": "b", "run": ["y"]}], body=""
+        )
         self.assert_blocked(verdict, "names no issue")
 
     def test_not_needed_when_the_maintainer_decides_anyway(self):
@@ -158,7 +175,6 @@ class Issue(Case):
         self.assert_blocked(self.judge(*files, issues=issues, new_list=[]), "write `Closes #7`")
         self.assert_clean(self.judge(*files, issues=issues, new_list=[], body="Closes #7"))
 
-
     def test_closing_with_an_example_nobody_wrote_is_blocked(self):
         verdict = self.judge(body="Closes #7", issues={7: "`examples::emty_box`"}, new_list=[])
         self.assert_blocked(verdict, "examples::emty_box doesn't exist")
@@ -174,7 +190,12 @@ class Coverage(Case):
                 self.assert_blocked(self.judge(File(path, added=["x"], status="A")), "No check covers")
 
     def test_a_check_added_with_the_code_covers_it(self):
-        for check in ({"run": ["run_tests.py", "server"]}, {"run": ["run_tests.py", "./server/"]}, {"run": ["run_tests.py", "."]}, {"run": ["npm", "test"], "in": "server"}):
+        for check in (
+            {"run": ["run_tests.py", "server"]},
+            {"run": ["run_tests.py", "./server/"]},
+            {"run": ["run_tests.py", "."]},
+            {"run": ["npm", "test"], "in": "server"},
+        ):
             verdict = self.judge(File("server/src/lib.rs", added=["x"]), new_checks=[*CHECKS, {"name": "new", **check}])
             self.assertEqual(verdict["blocked"], [])
 
@@ -182,8 +203,12 @@ class Coverage(Case):
         self.assert_blocked(self.judge(File("app2/a.rs", added=["x"])), "No check covers")
 
     def test_what_needs_no_test_is_left_alone(self):
-        for file in (File("notes.md", added=["x"]), File("compose.yaml", added=["x"]), File("server/a.rs", removed=["x"], status="D"),
-                     File(".claude/skills/a/b.js", added=["x"])):
+        for file in (
+            File("notes.md", added=["x"]),
+            File("compose.yaml", added=["x"]),
+            File("server/a.rs", removed=["x"], status="D"),
+            File(".claude/skills/a/b.js", added=["x"]),
+        ):
             with self.subTest(file):
                 self.assertEqual(self.judge(file)["blocked"], [])
 
@@ -202,18 +227,28 @@ class Examples(Case):
 
     def test_examples_can_bring_the_test_server_they_need(self):
         server = File("test-servers/mail/src/server.ts", status="A", added=["x"] * 600)
-        self.assert_asks(self.judge(File(EXAMPLES, added=["x"]), server, new_checks=[*CHECKS, {"name": "servers", "run": ["x", "test-servers"]}]), "approved examples")
+        self.assert_asks(
+            self.judge(
+                File(EXAMPLES, added=["x"]),
+                server,
+                new_checks=[*CHECKS, {"name": "servers", "run": ["x", "test-servers"]}],
+            ),
+            "approved examples",
+        )
 
     def test_moving_the_examples_away_counts_as_changing_them(self):
         verdict = self.judge(File(APP, added=["x"]), File("app/tests/other.rs", old_path=EXAMPLES, status="R"))
         self.assert_blocked(verdict, "approved examples and app code")
 
     def test_an_existing_test_may_not_go_back_on_the_list(self):
-        verdict = self.judge(File(LIST, added=["examples::one_word"]), new_list=["examples::empty_box", "examples::one_word"])
+        verdict = self.judge(
+            File(LIST, added=["examples::one_word"]), new_list=["examples::empty_box", "examples::one_word"]
+        )
         self.assert_blocked(verdict, "examples::one_word can't go back")
         verdict = self.judge(
             File(EXAMPLES, before="fn one_word() {}", after="fn one_word() { todo!() }"),
-            File(LIST, added=["examples::one_word"]), new_list=["examples::empty_box", "examples::one_word"],
+            File(LIST, added=["examples::one_word"]),
+            new_list=["examples::empty_box", "examples::one_word"],
         )
         self.assert_blocked(verdict, "examples::one_word can't go back")
 
@@ -229,16 +264,40 @@ class Examples(Case):
 
 class Protected(Case):
     def test_the_pipeline_and_the_design_ask(self):
-        for path in [".github/workflows/ci.yml", ".github/pipeline/rules.py", ".claude/skills/x/SKILL.md", "CLAUDE.md",
-                     "app/DESIGN.md", "app/.clippy.toml", ".rustfmt.toml", "rust-toolchain",
-                     ".gitattributes", "app/.claude/settings.json", ".gitleaks.toml", ".gitleaksignore",
-                     ".python-version", ".node-version", "uv.toml", "pyproject.toml", ".venv/bin/python",
-                     "ruff.toml", ".ruff.toml", "ty.toml", "app/.prettierrc.json", "prettier.config.js", ".prettierignore", ".editorconfig"]:
+        for path in [
+            ".github/workflows/ci.yml",
+            ".github/pipeline/rules.py",
+            ".claude/skills/x/SKILL.md",
+            "CLAUDE.md",
+            "app/DESIGN.md",
+            "app/.clippy.toml",
+            ".rustfmt.toml",
+            "rust-toolchain",
+            ".gitattributes",
+            "app/.claude/settings.json",
+            ".gitleaks.toml",
+            ".gitleaksignore",
+            ".python-version",
+            ".node-version",
+            "uv.toml",
+            "pyproject.toml",
+            ".venv/bin/python",
+            "ruff.toml",
+            ".ruff.toml",
+            "ty.toml",
+            "app/.prettierrc.json",
+            "prettier.config.js",
+            ".prettierignore",
+            ".editorconfig",
+        ]:
             with self.subTest(path):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
 
     def test_moving_a_protected_file_away_asks(self):
-        self.assert_asks(self.judge(File("app/old.py", old_path=".github/pipeline/rules.py", status="R")), ".github/pipeline/rules.py")
+        self.assert_asks(
+            self.judge(File("app/old.py", old_path=".github/pipeline/rules.py", status="R")),
+            ".github/pipeline/rules.py",
+        )
 
     def test_a_folder_of_the_app_with_the_same_name_is_free(self):
         self.assert_clean(self.judge(File("app/pipeline/mod.rs", added=["x"])))
@@ -278,7 +337,9 @@ class Tests(Case):
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
 
     def test_tests_are_known_by_their_name_too(self):
-        self.assert_only_the_reviewer_is_told(self.judge(File("app/web/a.test.ts", status="D")), "deletes the test file")
+        self.assert_only_the_reviewer_is_told(
+            self.judge(File("app/web/a.test.ts", status="D")), "deletes the test file"
+        )
 
     def test_switching_off_warnings_for_a_whole_file_asks(self):
         self.assert_asks(self.judge(File(APP, added=["#![allow(warnings)]"])), "switches off code warnings")
@@ -294,14 +355,25 @@ class StoredData(Case):
     PATH = "db/migrations/2.sql"
 
     def test_ordinary_migrations_are_fine(self):
-        for lines in [["ALTER TABLE a ADD COLUMN b text;"], ["-- never truncate this"], ["alter table a drop constraint b;"],
-                      ["ALTER TABLE a ALTER COLUMN b DROP NOT NULL;"]]:
+        for lines in [
+            ["ALTER TABLE a ADD COLUMN b text;"],
+            ["-- never truncate this"],
+            ["alter table a drop constraint b;"],
+            ["ALTER TABLE a ALTER COLUMN b DROP NOT NULL;"],
+        ]:
             with self.subTest(lines):
                 self.assert_clean(self.judge(File(self.PATH, status="A", added=lines)))
 
     def test_deleting_data_asks(self):
-        for lines in [["DROP TABLE a;"], ["alter table a drop column b;"], ["DELETE FROM a;"], ["truncate a;"],
-                      ["ALTER TABLE a DROP b;"], ["DROP", "TABLE a;"], ["UPDATE a SET token = NULL;"]]:
+        for lines in [
+            ["DROP TABLE a;"],
+            ["alter table a drop column b;"],
+            ["DELETE FROM a;"],
+            ["truncate a;"],
+            ["ALTER TABLE a DROP b;"],
+            ["DROP", "TABLE a;"],
+            ["UPDATE a SET token = NULL;"],
+        ]:
             with self.subTest(lines):
                 self.assert_asks(self.judge(File(self.PATH, status="A", added=lines)), "deletes stored data")
 
@@ -319,11 +391,21 @@ class StoredData(Case):
 class Listed(unittest.TestCase):
     def test_every_path_in_the_config_is_there(self):
         config = REAL
-        paths = [config["script_tests"], config["not_built_yet"], config["checks"], *config["design"], *config["examples"]]
+        paths = [
+            config["script_tests"],
+            config["not_built_yet"],
+            config["checks"],
+            *config["design"],
+            *config["examples"],
+        ]
         paths += config["app"] or []
         paths += [path for project in config["projects"] for path in project.values()]
         paths += [path.strip("/") for path in config["protected"] if path.startswith("/")]
-        self.assertEqual([path for path in paths if not Path(ROOT.parents[1], path).exists()], [], "the config protects or tests nothing there")
+        self.assertEqual(
+            [path for path in paths if not Path(ROOT.parents[1], path).exists()],
+            [],
+            "the config protects or tests nothing there",
+        )
 
     def test_only_what_a_tool_made_is_kept_from_the_reviewers(self):
         for path in ["backend/Cargo.lock", "dashboard/package-lock.json", ".claude/skills/a/SKILL.md"]:
@@ -371,7 +453,9 @@ class LoadFromGit(unittest.TestCase):
     def git(self, *args):
         done = subprocess.run(
             ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-            check=True, capture_output=True, text=True,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         return done.stdout.strip()
 
@@ -439,7 +523,10 @@ class LoadFromGit(unittest.TestCase):
         self.assertIn("caf", " ".join(rules.judge(loaded, CONFIG)["ask"]))
 
     def test_only_real_tests_have_names(self):
-        self.write("tests/a.rs", "// #[test] fn talk() {}\n#[test]\nfn real() {}\n#[tokio::test]\nasync fn later() {}\nfn helper() {}\n")
+        self.write(
+            "tests/a.rs",
+            "// #[test] fn talk() {}\n#[test]\nfn real() {}\n#[tokio::test]\nasync fn later() {}\nfn helper() {}\n",
+        )
         self.write("scripts/tests/test_a.py", "def test_a_script(self):\n    pass\ndef helper():\n    pass\n")
         config = {"projects": [{"tests": "tests"}], "script_tests": "scripts/tests"}
         self.assertEqual(rules.test_names(self.repo, self.commit(), config), {"real", "later", "a_script"})

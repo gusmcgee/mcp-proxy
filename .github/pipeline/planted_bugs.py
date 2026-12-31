@@ -22,7 +22,9 @@ def copy(root, trial):
         shutil.rmtree(trial / folder, ignore_errors=True)
         # Cargo only compares times, so with the files' old ones it would test the build before.
         shutil.copytree(
-            root / folder, trial / folder, copy_function=shutil.copyfile,
+            root / folder,
+            trial / folder,
+            copy_function=shutil.copyfile,
             ignore=shutil.ignore_patterns("target", "node_modules"),
         )
 
@@ -30,17 +32,33 @@ def copy(root, trial):
 def plant(patch, trial):
     # Inside another repository, `git apply` skips files without a word.
     alone = {**os.environ, "GIT_CEILING_DIRECTORIES": str(trial.parent)}
-    done = subprocess.run(["git", "apply", str(patch)], cwd=trial, env=alone, capture_output=True, text=True)
+    done = subprocess.run(
+        ["git", "apply", str(patch)], cwd=trial, env=alone, capture_output=True, text=True, check=False
+    )
     if done.returncode:
         raise ProvesNothing(f"the patch doesn't apply, so bring it up to date\n{done.stderr}")
 
 
 def test(names, trial):
     done = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--no-fail-fast", "--tests", "--", "--test-threads=1", "--exact", *names],
+        [
+            "cargo",
+            "test",
+            "--workspace",
+            "--locked",
+            "--no-fail-fast",
+            "--tests",
+            "--",
+            "--test-threads=1",
+            "--exact",
+            *names,
+        ],
         cwd=trial / "backend",
+        check=False,
         env={**os.environ, "CARGO_TARGET_DIR": str(trial / "target"), "CARGO_PROFILE_DEV_DEBUG": "0"},
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
     )
     try:
         results = run_tests.parse(done.stdout, done.returncode)

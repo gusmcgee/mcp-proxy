@@ -58,14 +58,17 @@ def comment(repository, number, text):
 
 def newest_tests(repository, commit):
     runs = [
-        run for run in get(f"repos/{repository}/actions/runs?head_sha={commit}&per_page=100")["workflow_runs"]
+        run
+        for run in get(f"repos/{repository}/actions/runs?head_sha={commit}&per_page=100")["workflow_runs"]
         if run["path"] == ".github/workflows/ci.yml"
         and run["event"] in ("pull_request", "workflow_dispatch")
         and (run["head_repository"] or {}).get("full_name") == repository
         # GitHub's word for a run that it doesn't start until someone allows it.
         and run["conclusion"] != "action_required"
     ]
-    return max(runs, key=lambda run: (run["event"] == "pull_request", run["run_started_at"], run["run_number"]), default=None)
+    return max(
+        runs, key=lambda run: (run["event"] == "pull_request", run["run_started_at"], run["run_number"]), default=None
+    )
 
 
 def output(name, value):

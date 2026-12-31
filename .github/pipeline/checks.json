@@ -2,6 +2,8 @@
   { "name": "pipeline", "run": ["uv", "run", "python", "-I", "-m", "unittest", "discover", "-s", ".github/pipeline/tests"] },
   { "name": "workflows", "run": ["docker", "run", "--rm", "--network=none", "--volume=.:/repo:ro", "--workdir=/repo", "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667", "-shellcheck=", "-pyflakes="] },
   { "name": "known security holes", "run": ["sh", "-c", "docker run --rm --volume=.:/repo:ro --workdir=/repo ${SSL_CERT_FILE:+--volume=\"$SSL_CERT_FILE:/certificates.pem:ro\" --env=SSL_CERT_FILE=/certificates.pem} ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 scan source --recursive --allow-no-lockfiles ."] },
+  { "name": "Python and TypeScript style", "run": ["uv", "run", ".github/pipeline/formatting.py", "--check"] },
+  { "name": "Python types", "run": ["uvx", "ty@1.5.0", "check"] },
   { "name": "format", "run": ["cargo", "fmt", "--all", "--check"], "in": "backend" },
   { "name": "lint", "run": ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"], "in": "backend" },
   { "name": "test servers", "run": ["npm", "run", "check"], "in": "test-servers" },
