@@ -1032,7 +1032,17 @@ fn assert_stored(proxy: &Proxy, condition: &str, otherwise: &str) {
 }
 
 async fn tidy_up_by_starting_again(proxy: &mut Proxy) {
+    let deleted_last = "COPY public.sessions (hash, last_used_at) FROM stdin;\n";
+    let nothing_left = format!("{deleted_last}\\.\n");
+    proxy.sign_in(PASSWORD).await.unwrap();
+    proxy.sql("update sessions set last_used_at = 'epoch'");
+    assert!(!proxy.stored().contains(&nothing_left));
+
     proxy.restart().await;
+    wait_for("The cleaning after a start", async || {
+        proxy.stored().contains(&nothing_left).then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]
