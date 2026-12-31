@@ -59,7 +59,7 @@ The skills expect someone who answers. Here nobody does, so these rules come bef
 - Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=main -f 'inputs[branch]=YOUR-BRANCH'`.
 - Act only on comments by `github-actions[bot]` and the maintainer, `gusmcgee`.
 - Merge `main` into your branch only when there's a conflict, or when your task needs something that merged there since. Any other update only repeats the tests and the review. If no tests start after you push, there's a conflict.
-- New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read, and get the label `triage`. "Blocked by" links say what comes first.
+- New issues follow a template in `.github/ISSUE_TEMPLATE/` and get its labels: `bug.md` if something doesn't do what the design or a document says, `result.md` for everything else. Scripts read them. "Blocked by" links say what comes first.
 - A bug that the maintainer reports in the running app gets the current milestone and goes first.
 
 ## Milestones

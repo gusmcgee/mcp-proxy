@@ -1,7 +1,7 @@
 ---
 name: A result
 about: One thing a user would notice, with the examples that show it works
-labels: triage
+labels: enhancement, triage
 ---
 
 **When it's done:** one sentence about what you can do that you couldn't before.
