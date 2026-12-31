@@ -97,7 +97,8 @@ class Comment(unittest.TestCase):
     def test_it_says_what_is_wrong(self):
         text = self.write("Blocked", ["Too big."], [finding(rule="Every call arrives.")])
         for part in [
-            "**Blocked** `abcdef1`",
+            "## Claude's review: Blocked\n",
+            "Commit abcdef1, written by [this run](https://example.com/run)",
             "- Too big.",
             "Calls get lost",
             "> Every call arrives.",
@@ -129,7 +130,7 @@ REVIEWED_WITHOUT_FINDINGS = reviewed(code=NOTHING)
 
 class Main(unittest.TestCase):
     def run_it(
-        self, *mode, pull=None, tests="success", gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None
+        self, *mode, pull=None, said=None, gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None
     ):
         self.said = []
 
@@ -138,7 +139,14 @@ class Main(unittest.TestCase):
             if comment_error:
                 raise comment_error
 
-        current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "main"}, **(pull or {})}
+        current = {
+            "title": "Send calls",
+            "body": "Part of #7",
+            "state": "open",
+            "head": {"sha": "abc"},
+            "base": {"ref": "main"},
+            **(pull or {}),
+        }
         environment = {
             "REPOSITORY": "me/app",
             "PULL": "4",
@@ -146,14 +154,12 @@ class Main(unittest.TestCase):
             "RUN": "run",
             "GATE": json.dumps(gate()) if gate_text is None else gate_text,
             "REVIEWED": json.dumps(answers),
+            "SAID": decide.description.fingerprint_without_spacing("Send calls\n\nPart of #7")
+            if said is None
+            else said,
         }
         with (
             mock.patch.object(decide.github, "get", return_value=current),
-            mock.patch.object(
-                decide.github,
-                "newest_tests",
-                return_value=tests and {"conclusion": tests if tests != "running" else None},
-            ),
             mock.patch.object(
                 decide.github, "call", autospec=True, side_effect=lambda *call, **_: self.said.append(call)
             ),
@@ -181,21 +187,21 @@ class Main(unittest.TestCase):
                 self.assertIsNone(self.run_it(*mode, pull=pull), pull)
             self.assertIsNone(self.run_it(pull=pull, gate_text=blocked), pull)
 
-    def test_an_edited_description_starts_the_tests_again_and_drops_a_pass(self):
-        for mode in ((), ("approved",)):
-            self.assertIsNone(self.run_it(*mode, tests="running"))
-            self.assertIsNone(self.run_it(*mode, tests="failure"))
-            self.assertIsNone(self.run_it(*mode, tests=None))
+    def test_a_description_that_changed_during_the_review_is_no_pass(self):
+        for pull in ({"body": "Part of #8"}, {"title": "Lose calls"}, {"body": None}):
+            for mode in ((), ("approved",)):
+                self.assertEqual(self.run_it(*mode, pull=pull), "error", pull)
+                self.assertIn("## Claude's review: Couldn't be judged\n", self.said[1][2])
 
     def test_the_button_passes_it(self):
         question = json.dumps(gate(ask=["Design."]))
         self.assertEqual(self.run_it(gate_text=question), "pending")
         self.assertEqual(self.run_it("approved", gate_text=question), "success")
+        self.assertTrue(self.said[1][2].startswith("## Claude's review: Passed\n"))
+        self.assertIn("The maintainer approved it.", self.said[1][2])
 
-    def test_failed_tests_are_said(self):
-        self.assertEqual(
-            self.run_it(tests="failure", gate_text=json.dumps(gate([], blocked=["The tests failed."]))), "failure"
-        )
+    def test_a_first_step_that_stopped_early_still_gets_a_word(self):
+        self.assertEqual(self.run_it(gate_text="", said=""), "error")
 
     def test_a_review_without_an_answer_is_never_green(self):
         self.assertEqual(self.run_it(answers=reviewed("failure")), "error")

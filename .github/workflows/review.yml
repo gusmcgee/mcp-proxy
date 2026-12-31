@@ -1,10 +1,10 @@
-name: Review
-run-name: Review ${{ inputs.branch || github.event.workflow_run.head_branch }}
+name: Claude's review
+run-name: Claude's review of ${{ inputs.branch || github.event.workflow_run.head_branch }}
 
 on:
   workflow_run:
-    workflows: [CI]
-    types: [completed]
+    workflows: [Pull request changed]
+    types: [requested]
   workflow_dispatch:
     inputs:
       branch:
@@ -16,10 +16,9 @@ cache-mode: none
 
 concurrency:
   group: >-
-    review-${{ inputs.branch || (github.event.workflow_run.conclusion != 'cancelled' &&
-    github.event.workflow_run.event != 'push' &&
-    github.event.workflow_run.head_repository.full_name == github.repository &&
-    github.event.workflow_run.head_branch) || github.run_id }}
+    review-${{ github.run_attempt == 1 && github.ref_name == github.event.repository.default_branch &&
+    (inputs.branch || (github.event.workflow_run.head_repository.full_name == github.repository &&
+    github.event.workflow_run.head_branch)) || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -30,14 +29,11 @@ jobs:
   rules:
     name: Check the rules
     if: >-
-      github.run_attempt == 1 && github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion != 'cancelled' &&
-      github.event.workflow_run.event != 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository))
+      github.run_attempt == 1 && github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
       issues: read
       pull-requests: read
@@ -47,6 +43,7 @@ jobs:
       commit: ${{ steps.start.outputs.commit }}
       reviewers: ${{ steps.start.outputs.reviewers }}
       gate: ${{ steps.start.outputs.gate }}
+      said: ${{ steps.start.outputs.said }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,6 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+          PUSHED: ${{ github.event.workflow_run.head_sha }}
         run: uv run .github/pipeline/start.py
 
   review:
@@ -113,7 +111,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
       pull-requests: write
       statuses: write
@@ -125,6 +122,7 @@ jobs:
       COMMIT: ${{ needs.rules.outputs.commit }}
       GATE: ${{ needs.rules.outputs.gate }}
       REVIEWED: ${{ toJSON(needs.review) }}
+      SAID: ${{ needs.rules.outputs.said }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -143,7 +141,6 @@ jobs:
       name: gus-approves
       deployment: false
     permissions:
-      actions: read
       contents: read
       pull-requests: write
       statuses: write
@@ -151,6 +148,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
+      SAID: ${{ needs.rules.outputs.said }}
     steps:
       - uses: actions/checkout@v7
         with:

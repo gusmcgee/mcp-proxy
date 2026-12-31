@@ -32,6 +32,18 @@ class Clean(unittest.TestCase):
             self.assertEqual(description.clean(text), text)
 
 
+class Fingerprint(unittest.TestCase):
+    def test_taking_the_line_out_and_line_ends_change_nothing_but_a_word_does(self):
+        def fingerprint(body):
+            return description.fingerprint_without_spacing(
+                description.with_title({"title": "Send calls", "body": body})
+            )
+
+        self.assertEqual(fingerprint(f"{MARK}\r\n{LINE}\r\n\r\nPart of #1.\r\n"), fingerprint(f"{MARK}\n\nPart of #1."))
+        self.assertNotEqual(fingerprint("Part of #1."), fingerprint("Part of #2."))
+        self.assertEqual(fingerprint(None), fingerprint(""))
+
+
 class Main(unittest.TestCase):
     def test_it_saves_only_descriptions_that_had_the_line(self):
         pulls = [{"number": 1, "body": f"{LINE}\n{REST}"}, {"number": 2, "body": REST}, {"number": 3, "body": None}]

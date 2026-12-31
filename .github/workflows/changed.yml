@@ -1,0 +1,17 @@
+name: Pull request changed
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  changed:
+    name: Tell the review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Do nothing, because the review only waits for this workflow to start
+        run: "true"

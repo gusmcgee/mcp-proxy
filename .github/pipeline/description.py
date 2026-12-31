@@ -1,4 +1,5 @@
 #!/usr/bin/env -S uv run --script
+import hashlib
 import os
 import re
 
@@ -12,6 +13,14 @@ LINE_OF_CLAUDES_PROJECT_THREADS = re.compile(
 
 def clean(text):
     return LINE_OF_CLAUDES_PROJECT_THREADS.sub("", text)
+
+
+def with_title(pull):
+    return f"{pull['title']}\n\n{clean(pull['body'] or '')}"
+
+
+def fingerprint_without_spacing(text):
+    return hashlib.sha256(" ".join(text.split()).encode(errors="replace")).hexdigest()
 
 
 def main():
