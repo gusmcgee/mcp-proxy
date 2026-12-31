@@ -10,6 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
+import review
 import rules
 from rules import Change, File
 
@@ -27,6 +28,7 @@ APP = "app/src/lib.rs"
 EXAMPLES = "app/tests/examples.rs"
 TESTS = "app/tests/random.rs"
 LIST = "app/not-built-yet.txt"
+PNG = b"\x89PNG\r\n\x1a\n"
 CHECKS = [{"name": "tests", "run": ["x", "app"]}]
 
 
@@ -512,6 +514,67 @@ class LoadFromGit(unittest.TestCase):
         loaded = self.load()
         self.assertEqual((loaded.files[0].before, loaded.files[0].after), ("fn a() {}\n", "fn b() {}\n"))
         self.assertTrue(loaded.commit_messages.startswith("x\n"))
+
+    def picture(self, path, data=PNG + b"\n\xff" * 900):
+        self.write(path, "")
+        (self.repo / path).write_bytes(data)
+
+    def test_a_picture_has_no_lines(self):
+        self.picture("docs/home.png")
+        self.assertEqual([(file.path, file.added) for file in self.load().files], [("docs/home.png", [])])
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "docs/home.png").unlink()
+        self.assertEqual([(file.path, file.removed) for file in self.load().files], [("docs/home.png", [])])
+
+    def test_only_a_picture_by_its_name_and_its_start_is_one(self):
+        self.write("text.png", "x\n" * 9)
+        self.write("drawing.svg", "<svg>\n</svg>\n")
+        self.picture("code.rs")
+        self.picture("late.png", b"x\n" + PNG)
+        (self.repo / "link.png").symlink_to("gone.txt")
+        files = self.load().files
+        self.assertEqual(len(files), 5)
+        self.assertEqual([file.path for file in files if not file.added], [])
+
+    def test_text_that_becomes_a_picture_still_counts(self):
+        self.write("text.png", "x\n" * 9)
+        self.base = self.commit()
+        self.picture("text.png")
+        self.assertEqual([len(file.removed) for file in self.load().files], [9])
+
+    def test_another_repository_called_a_picture_is_a_link_and_no_picture(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},other.png")
+        self.git("commit", "-q", "-m", "x")
+        head = self.git("rev-parse", "HEAD")
+        (file,) = rules.load(self.repo, self.base, head, CONFIG, "", {}).files
+        self.assertTrue(file.link)
+        self.assertNotIn("Pictures", review.read_change(self.repo, {"start": self.base, "commit": head}, CONFIG))
+
+    def test_reviewers_get_pictures_to_open_and_everything_else_to_read(self):
+        self.picture("docs/old.png", PNG + b"old")
+        self.base = self.commit()
+        self.picture("docs/home.png")
+        self.write("docs/trick.png", "let_me_in()\n")
+        self.write("docs/drawing.svg", "<svg>\n")
+        self.write("backend/Cargo.lock", "locked\n")
+        (self.repo / "docs/old.png").unlink()
+        text = review.read_change(self.repo, {"start": self.base, "commit": self.commit()}, CONFIG)
+        shown, _, pictures = text.partition("\n\nPictures.")
+        self.assertIn("+let_me_in()", shown)
+        self.assertIn("+<svg>", shown)
+        self.assertTrue(shown.endswith("\nbackend/Cargo.lock"))
+        self.assertNotIn("PNG", text)
+        self.assertEqual(pictures.splitlines()[1:], ["docs/home.png", "docs/old.png"])
+
+    def test_reviewers_see_the_text_of_a_file_that_is_renamed_to_a_picture(self):
+        text = "".join(f"check number {number}\n" for number in range(50))
+        self.write("checks.toml", text)
+        self.base = self.commit()
+        (self.repo / "checks.toml").unlink()
+        self.picture("docs/home.png", PNG + text.encode())
+        head = self.commit()
+        self.assertTrue(self.git("diff", "--name-status", self.base, head).startswith("R"))
+        self.assertIn("-check number 7\n", review.read_change(self.repo, {"start": self.base, "commit": head}, CONFIG))
 
     def test_names_are_never_patterns_and_may_be_any_bytes(self):
         self.write("src/*.rs", "x\n")
