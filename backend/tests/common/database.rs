@@ -6,6 +6,7 @@ use std::{
 };
 
 const LOSES_DATA_ONLY_IN_A_POWER_CUT: &str = "fsync=off";
+const DOESNT_WAIT_FOR_A_BUSY_DISK: &str = "--env=POSTGRES_INITDB_ARGS=--no-sync";
 const EACH_LOG_LINE_NAMES_ITS_DATABASE: &str = "log_line_prefix=%d ";
 const ENOUGH_FOR_ALL_TESTS: &str = "max_connections=500";
 const STOP_WHEN_THE_INPUT_ENDS: &str =
@@ -63,10 +64,11 @@ impl Postgres {
         ENOUGH_FOR_ALL_TESTS,
     ];
 
-    fn options(port: u16) -> [String; 2] {
+    fn options(port: u16) -> [String; 3] {
         [
             format!("--publish=127.0.0.1:{port}:5432"),
             "--env=POSTGRES_PASSWORD=postgres".into(),
+            DOESNT_WAIT_FOR_A_BUSY_DISK.into(),
         ]
     }
 
