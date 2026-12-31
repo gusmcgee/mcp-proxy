@@ -3,6 +3,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from pathlib import PurePosixPath
 
 from run_tests import WRITTEN, read_list
 
@@ -41,8 +42,9 @@ class Change:
 
 def matches(path, patterns):
     *folders, name = path.split("/")
+    path_and_folders = (PurePosixPath(path), *PurePosixPath(path).parents)
     return any(
-        (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/")
+        any(part.full_match(pattern.strip("/")) for part in path_and_folders)
         if pattern.startswith("/")
         else pattern[:-1] in folders
         if pattern.endswith("/")

@@ -20,7 +20,14 @@ class Needed(unittest.TestCase):
         return [check["name"] for check in needed_checks.needed(CHECKS, CONFIG, paths)]
 
     def test_documents_are_only_searched_for_keys(self):
-        for path in ("README.md", "docs/running.md", "docs/images/home.png", "docs/superpowers/plans/next.md"):
+        for path in (
+            "README.md",
+            "docs/running.md",
+            "docs/images/home.png",
+            "docs/images/logo.svg",
+            "LICENSE",
+            "docs/superpowers/plans/next.md",
+        ):
             self.assertEqual(self.needed(path), ["forgotten keys"], path)
 
     def test_documents_that_the_pipelines_tests_read_run_those_too(self):
@@ -40,6 +47,9 @@ class Needed(unittest.TestCase):
             ".gitignore",
             "something/new.txt",
             "docs/script.py",
+            "docs/images/draw.py",
+            "docs/images/package-lock.json",
+            "LICENSE.py",
         ):
             self.assertEqual(self.needed("README.md", path), ALL, path)
 

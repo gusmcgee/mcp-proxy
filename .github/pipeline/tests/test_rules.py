@@ -71,6 +71,7 @@ class Patterns(unittest.TestCase):
         for pattern, fitting, others in [
             ("/a/b", ["a/b", "a/b/c"], ["x/a/b", "a/bc"]),
             ("/a/", ["a/b"], ["x/a/b", "ab/c"]),
+            ("/a/*.png", ["a/b.png"], ["a/b.py", "a/b/c.png", "x/a/b.png", "b.png"]),
             ("tests/", ["tests/a.rs", "x/tests/y/a.rs"], ["tests", "x/tests", "mytests/a.rs"]),
             ("*.sql", ["a.sql", "x/a.sql"], ["a.sql/b", "a.sqlx"]),
         ]:
@@ -126,7 +127,8 @@ class Size(Case):
         verdict = self.judge(File("README.md", added=["x"] * 501), body="")
         self.assert_blocked(verdict, "501 changed lines")
         self.assertNotIn("names no issue", " / ".join(verdict["blocked"]))
-        self.assert_blocked(self.judge(File("README.md", added=["x"]), File(APP), body=""), "names no issue")
+        for path in (APP, "dashboard/src/logo.svg"):
+            self.assert_blocked(self.judge(File("README.md", added=["x"]), File(path), body=""), "names no issue")
         self.assert_blocked(self.judge(File("README.md", old_path=APP, status="R"), body=""), "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
