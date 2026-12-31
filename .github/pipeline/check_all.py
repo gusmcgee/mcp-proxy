@@ -13,7 +13,10 @@ def run(check) -> bool:
     print(f"\n--- {check['name']}", flush=True)
     try:
         done = subprocess.run(
-            check["run"], cwd=ROOT / check.get("in", "."), stderr=subprocess.STDOUT, check=False,
+            check["run"],
+            cwd=ROOT / check.get("in", "."),
+            stderr=subprocess.STDOUT,
+            check=False,
         )
         return done.returncode == 0
     except OSError as error:

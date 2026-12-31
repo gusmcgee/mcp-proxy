@@ -9,7 +9,14 @@ import decide
 
 
 def finding(**more):
-    return {"title": "Calls get lost", "why": "Two at once.", "file": "a.rs", "line_text": "let x = 1;", "rule": "", **more}
+    return {
+        "title": "Calls get lost",
+        "why": "Two at once.",
+        "file": "a.rs",
+        "line_text": "let x = 1;",
+        "rule": "",
+        **more,
+    }
 
 
 def gate(reviewers=("code",), blocked=(), ask=()):
@@ -17,7 +24,12 @@ def gate(reviewers=("code",), blocked=(), ask=()):
 
 
 def reviewed(result="success", **answers):
-    return {"result": result, "outputs": {name: answer if isinstance(answer, str) else json.dumps(answer) for name, answer in answers.items()}}
+    return {
+        "result": result,
+        "outputs": {
+            name: answer if isinstance(answer, str) else json.dumps(answer) for name, answer in answers.items()
+        },
+    }
 
 
 NOTHING = {"findings": []}
@@ -32,10 +44,16 @@ class Decide(unittest.TestCase):
 
     def test_only_whole_answers_from_every_reviewer_pass(self):
         for answers in [
-            reviewed(code=NOTHING), reviewed(code=NOTHING, app=""), reviewed(code=NOTHING, app='{"findings": ['),
-            reviewed(code=NOTHING, app={}), reviewed(code=NOTHING, app="[]"), reviewed(code=NOTHING, app="null"),
-            reviewed(code=NOTHING, app={"findings": None}), reviewed("failure", code=NOTHING, app=NOTHING),
-            reviewed("skipped"), reviewed("cancelled", code=NOTHING, app=NOTHING),
+            reviewed(code=NOTHING),
+            reviewed(code=NOTHING, app=""),
+            reviewed(code=NOTHING, app='{"findings": ['),
+            reviewed(code=NOTHING, app={}),
+            reviewed(code=NOTHING, app="[]"),
+            reviewed(code=NOTHING, app="null"),
+            reviewed(code=NOTHING, app={"findings": None}),
+            reviewed("failure", code=NOTHING, app=NOTHING),
+            reviewed("skipped"),
+            reviewed("cancelled", code=NOTHING, app=NOTHING),
         ]:
             with self.subTest(answers):
                 self.assertEqual(self.state(gate(["code", "app"]), answers), "Couldn't be judged")
@@ -50,7 +68,9 @@ class Decide(unittest.TestCase):
         self.assertEqual(decide.decide(gate(), reviewed(code={"findings": [out]})), ("Passed", [], [], [out]))
 
     def test_a_broken_rule_blocks_without_a_review(self):
-        self.assertEqual(decide.decide(gate([], blocked=["Too big."]), reviewed("skipped"))[:2], ("Blocked", ["Too big."]))
+        self.assertEqual(
+            decide.decide(gate([], blocked=["Too big."]), reviewed("skipped"))[:2], ("Blocked", ["Too big."])
+        )
 
     def test_a_question_comes_only_once_nothing_blocks(self):
         self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code=NOTHING)), "Waits for the maintainer")
@@ -61,18 +81,28 @@ class Decide(unittest.TestCase):
             self.assertEqual(self.state(gate([], ask=ask), reviewed("skipped")), "Couldn't be judged")
 
     def test_an_app_that_does_not_start_blocks_and_shows_its_log(self):
-        found = decide.decide(gate(["code", "app"]), reviewed(code=NOTHING, app={"failed": "The app doesn't start", "log": "no database"}))
+        found = decide.decide(
+            gate(["code", "app"]), reviewed(code=NOTHING, app={"failed": "The app doesn't start", "log": "no database"})
+        )
         self.assertEqual(found[0], "Blocked")
         self.assertIn("no database", decide.comment(*found, "abc", "run"))
 
 
 class Comment(unittest.TestCase):
     def write(self, decision, reasons=(), blocking=(), remarks=()):
-        return decide.comment(decision, list(reasons), list(blocking), list(remarks), "abcdef1234", "https://example.com/run")
+        return decide.comment(
+            decision, list(reasons), list(blocking), list(remarks), "abcdef1234", "https://example.com/run"
+        )
 
     def test_it_says_what_is_wrong(self):
         text = self.write("Blocked", ["Too big."], [finding(rule="Every call arrives.")])
-        for part in ["**Blocked** `abcdef1`", "- Too big.", "Calls get lost", "> Every call arrives.", "a.rs: let x = 1;"]:
+        for part in [
+            "**Blocked** `abcdef1`",
+            "- Too big.",
+            "Calls get lost",
+            "> Every call arrives.",
+            "a.rs: let x = 1;",
+        ]:
             self.assertIn(part, text)
 
     def test_a_question_says_what_yes_and_no_do(self):
@@ -98,21 +128,39 @@ REVIEWED_WITHOUT_FINDINGS = reviewed(code=NOTHING)
 
 
 class Main(unittest.TestCase):
-    def run_it(self, *mode, pull=None, tests="success", gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None):
+    def run_it(
+        self, *mode, pull=None, tests="success", gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None
+    ):
         self.said = []
 
         def comment(*call):
             self.said.append(call)
             if comment_error:
                 raise comment_error
+
         current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "main"}, **(pull or {})}
-        environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "RUN": "run",
-                       "GATE": json.dumps(gate()) if gate_text is None else gate_text, "REVIEWED": json.dumps(answers)}
-        with mock.patch.object(decide.github, "get", return_value=current), \
-                mock.patch.object(decide.github, "newest_tests", return_value=tests and {"conclusion": tests if tests != "running" else None}), \
-                mock.patch.object(decide.github, "call", autospec=True, side_effect=lambda *call, **_: self.said.append(call)), \
-                mock.patch.object(decide.github, "comment", comment), \
-                mock.patch.object(decide.github, "output") as self.output, mock.patch.dict("os.environ", environment):
+        environment = {
+            "REPOSITORY": "me/app",
+            "PULL": "4",
+            "COMMIT": "abc",
+            "RUN": "run",
+            "GATE": json.dumps(gate()) if gate_text is None else gate_text,
+            "REVIEWED": json.dumps(answers),
+        }
+        with (
+            mock.patch.object(decide.github, "get", return_value=current),
+            mock.patch.object(
+                decide.github,
+                "newest_tests",
+                return_value=tests and {"conclusion": tests if tests != "running" else None},
+            ),
+            mock.patch.object(
+                decide.github, "call", autospec=True, side_effect=lambda *call, **_: self.said.append(call)
+            ),
+            mock.patch.object(decide.github, "comment", comment),
+            mock.patch.object(decide.github, "output") as self.output,
+            mock.patch.dict("os.environ", environment),
+        ):
             decide.main(*mode)
         return self.said[0][2]["state"] if self.said else None
 
@@ -141,7 +189,9 @@ class Main(unittest.TestCase):
         self.assertEqual(self.run_it("approved"), "success")
 
     def test_failed_tests_are_said(self):
-        self.assertEqual(self.run_it(tests="failure", gate_text=json.dumps(gate([], blocked=["The tests failed."]))), "failure")
+        self.assertEqual(
+            self.run_it(tests="failure", gate_text=json.dumps(gate([], blocked=["The tests failed."]))), "failure"
+        )
 
     def test_a_review_without_an_answer_is_never_green(self):
         self.assertEqual(self.run_it(answers=reviewed("failure")), "error")

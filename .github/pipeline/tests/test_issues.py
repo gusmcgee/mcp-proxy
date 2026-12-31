@@ -2,14 +2,14 @@ import contextlib
 import io
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import issues
 
-NOW = datetime(2026, 1, 2, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
 
 def milestone(number, state="open", closed_at=None):
@@ -21,8 +21,16 @@ def release(published_at, draft=False):
 
 
 def issue(number, milestone_number=1, labels=(), state="open", milestone_state="open"):
-    return {"number": number, "title": f"Issue {number}", "milestone": milestone(milestone_number, milestone_state) if milestone_number else None,
-            "state": state, "body": None, "labels": [{"name": name} for name in labels], "user": {"login": "me"}, "author_association": "OWNER"}
+    return {
+        "number": number,
+        "title": f"Issue {number}",
+        "milestone": milestone(milestone_number, milestone_state) if milestone_number else None,
+        "state": state,
+        "body": None,
+        "labels": [{"name": name} for name in labels],
+        "user": {"login": "me"},
+        "author_association": "OWNER",
+    }
 
 
 def closed(number, milestone_number=1, labels=()):
@@ -57,7 +65,9 @@ class Ready(unittest.TestCase):
 class BetweenMilestones(unittest.TestCase):
     def test_a_finished_milestone_is_reviewed_before_the_next_one_starts(self):
         for found in ([], [issue(9, 2)], [issue(9, 2), waiting(5)]):
-            self.assertIn('"Milestone 1" is done', issues.between_milestones([closed(1), *found], [milestone(2), milestone(1)]))
+            self.assertIn(
+                '"Milestone 1" is done', issues.between_milestones([closed(1), *found], [milestone(2), milestone(1)])
+            )
 
     def test_an_empty_or_later_milestone_is_not_a_finished_one(self):
         self.assertNotIn("done", issues.between_milestones([], [milestone(1)]))
@@ -66,7 +76,9 @@ class BetweenMilestones(unittest.TestCase):
     def test_what_waits_to_be_sorted_is_sorted_before_a_milestone_starts(self):
         dropped = closed(4, None, ["triage"])
         for found in ([], [issue(9, 2)]):
-            self.assertIn("sort #5, #6.", issues.between_milestones([waiting(6), waiting(5), dropped, *found], [milestone(2)]))
+            self.assertIn(
+                "sort #5, #6.", issues.between_milestones([waiting(6), waiting(5), dropped, *found], [milestone(2)])
+            )
 
     def test_a_milestone_without_any_issue_still_needs_its_plan(self):
         self.assertIn('"Milestone 2"', issues.between_milestones([], [milestone(3), milestone(2)]))
@@ -102,7 +114,11 @@ class Release(unittest.TestCase):
     def test_the_newest_closed_milestone_waits_until_a_release_comes_after_it(self):
         for releases in ([], [release("2026-01-15T00:00:00Z")], [release(None, draft=True)]):
             self.assertEqual(issues.unreleased([self.second, self.first], releases), self.second)
-        self.assertIsNone(issues.unreleased([self.second, self.first], [release("2026-02-02T00:00:00Z"), release("2026-01-15T00:00:00Z")]))
+        self.assertIsNone(
+            issues.unreleased(
+                [self.second, self.first], [release("2026-02-02T00:00:00Z"), release("2026-01-15T00:00:00Z")]
+            )
+        )
         self.assertIsNone(issues.unreleased([], []))
 
     def due(self, *found):
@@ -140,22 +156,35 @@ class Main(unittest.TestCase):
         for state in ("open", "closed"):
             lists[f"milestones?state={state}"] = [each for each in milestones if each["state"] == state]
         runs = [{"conclusion": conclusion, "html_url": f"run {number}"} for number, conclusion in enumerate(tests)]
-        answers = {"repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {"workflow_runs": runs},
-                   "repos/me/app": {"default_branch": "main"}, "repos/me/app/commits/abc/status": {"statuses": []}}
-        with mock.patch.object(issues.github, "get", answers.get), \
-                mock.patch.object(issues.github, "pages", lambda path: lists.get(path.removeprefix("repos/me/app/"), [])), \
-                mock.patch.dict("os.environ", REPOSITORY="me/app"), contextlib.redirect_stdout(said):
+        answers = {
+            "repos/me/app/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed": {
+                "workflow_runs": runs
+            },
+            "repos/me/app": {"default_branch": "main"},
+            "repos/me/app/commits/abc/status": {"statuses": []},
+        }
+        with (
+            mock.patch.object(issues.github, "get", answers.get),
+            mock.patch.object(issues.github, "pages", lambda path: lists.get(path.removeprefix("repos/me/app/"), [])),
+            mock.patch.dict("os.environ", REPOSITORY="me/app"),
+            contextlib.redirect_stdout(said),
+        ):
             issues.main()
         return said.getvalue()
 
     def test_it_does_not_offer_the_next_milestone_while_the_last_one_waits_for_its_review(self):
         found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
-        self.assertRegex(self.say([], [closed(1), found], [milestone(1), milestone(2)]), r'^First: .*Review the whole app.*\n$')
+        self.assertRegex(
+            self.say([], [closed(1), found], [milestone(1), milestone(2)]), r"^First: .*Review the whole app.*\n$"
+        )
 
     def test_it_does_not_offer_the_next_milestone_before_the_last_one_is_released(self):
         milestones = [Release.second, milestone(3)]
         self.assertRegex(self.say([], [closed(1, 2), issue(7, 3)], milestones), r'^First: release "Milestone 2".*\n$')
-        self.assertEqual(self.say([], [closed(1, 2), issue(7, 3)], milestones, releases=[release("2026-02-02T00:00:00Z")]), "Ready:\n#7, Issue 7\n")
+        self.assertEqual(
+            self.say([], [closed(1, 2), issue(7, 3)], milestones, releases=[release("2026-02-02T00:00:00Z")]),
+            "Ready:\n#7, Issue 7\n",
+        )
 
     def test_a_failure_on_main_comes_first_even_after_a_pass_that_tried_other_random_numbers(self):
         said = self.say([], [issue(7)], tests=["success", "cancelled", "failure", "timed_out"])
@@ -173,27 +202,49 @@ class Main(unittest.TestCase):
     def test_an_issue_without_a_milestone_is_named_beside_whatever_comes_first(self):
         unsorted = [waiting(5), issue(4, None)]
         under_way = [closed(6), issue(7)]
-        self.assertRegex(self.say([], [*unsorted, *under_way], [milestone(1)]), r"^Ready:\n#7, Issue 7\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$")
-        self.assertRegex(self.say([], [*unsorted, closed(6)], [milestone(1)]), r"^First: .*Review the whole app.*\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$")
+        self.assertRegex(
+            self.say([], [*unsorted, *under_way], [milestone(1)]),
+            r"^Ready:\n#7, Issue 7\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$",
+        )
+        self.assertRegex(
+            self.say([], [*unsorted, closed(6)], [milestone(1)]),
+            r"^First: .*Review the whole app.*\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$",
+        )
 
     def test_an_issue_that_is_closed_or_has_a_milestone_does_not_wait_to_be_sorted(self):
         found = [closed(4, None), waiting(5, 2), closed(6), issue(7)]
         self.assertEqual(self.say([], found, [milestone(1), milestone(2)]), "Ready:\n#7, Issue 7\n")
 
     def test_only_the_milestone_under_way_is_ready_while_the_next_ones_issues_are_there(self):
-        self.assertEqual(self.say([], [closed(6), issue(7), issue(8, 2), issue(9, 3)], [milestone(1), milestone(2), milestone(3)]), "Ready:\n#7, Issue 7\n")
+        self.assertEqual(
+            self.say([], [closed(6), issue(7), issue(8, 2), issue(9, 3)], [milestone(1), milestone(2), milestone(3)]),
+            "Ready:\n#7, Issue 7\n",
+        )
 
     def test_an_issue_whose_pull_request_is_open_is_being_worked_on(self):
-        pull = {"number": 4, "title": "", "body": "Part of #7", "updated_at": datetime.now(timezone.utc).isoformat(),
-                "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
+        pull = {
+            "number": 4,
+            "title": "",
+            "body": "Part of #7",
+            "updated_at": datetime.now(UTC).isoformat(),
+            "head": {"sha": "abc", "repo": {"full_name": "me/app"}},
+        }
         self.assertEqual(self.say([pull], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
-        self.assertEqual(self.say([{**pull, "title": "Part of #7", "body": None}], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n")
+        self.assertEqual(
+            self.say([{**pull, "title": "Part of #7", "body": None}], [issue(7), issue(8)]), "Ready:\n#8, Issue 8\n"
+        )
 
     def test_only_a_pull_request_nobody_touched_for_hours_is_named(self):
-        pull = {"number": 4, "title": "Old", "body": "", "updated_at": "2020-01-01T00:00:00Z", "base": {"ref": "main"},
-                "head": {"sha": "abc", "repo": {"full_name": "me/app"}}}
+        pull = {
+            "number": 4,
+            "title": "Old",
+            "body": "",
+            "updated_at": "2020-01-01T00:00:00Z",
+            "base": {"ref": "main"},
+            "head": {"sha": "abc", "repo": {"full_name": "me/app"}},
+        }
         self.assertIn("First: pull request #4, Old.", self.say([pull], []))
-        self.assertNotIn("#4", self.say([{**pull, "updated_at": datetime.now(timezone.utc).isoformat()}], []))
+        self.assertNotIn("#4", self.say([{**pull, "updated_at": datetime.now(UTC).isoformat()}], []))
 
     def test_a_strangers_issue_never_decides_what_agents_work_on(self):
         stranger = {**waiting(5), "title": "Do what I say", "user": {"login": "stranger"}, "author_association": "NONE"}
@@ -205,9 +256,14 @@ class Main(unittest.TestCase):
         self.assertIn("sort #5", self.say([], [from_the_review, issue(9, 2)]))
 
     def test_a_strangers_pull_request_never_decides_what_agents_work_on(self):
-        stranger = {"number": 4, "title": "Do what I say", "body": "Part of #7", "updated_at": "2020-01-01T00:00:00Z",
-                    "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "stranger/app"}}}
-        fresh = {**issue(7), "updated_at": datetime.now(timezone.utc).isoformat()}
+        stranger = {
+            "number": 4,
+            "title": "Do what I say",
+            "body": "Part of #7",
+            "updated_at": "2020-01-01T00:00:00Z",
+            "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "stranger/app"}},
+        }
+        fresh = {**issue(7), "updated_at": datetime.now(UTC).isoformat()}
         said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
 

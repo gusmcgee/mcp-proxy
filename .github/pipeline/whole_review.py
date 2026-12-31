@@ -20,7 +20,13 @@ def write_issue(finding, run):
 
 def start(repository):
     issues = read_issues(repository)
-    github.output("milestones", [milestone["number"] for milestone in finished(github.pages(f"repos/{repository}/milestones?state=open"), issues)])
+    github.output(
+        "milestones",
+        [
+            milestone["number"]
+            for milestone in finished(github.pages(f"repos/{repository}/milestones?state=open"), issues)
+        ],
+    )
     github.output("known", reported(issues))
 
 

@@ -8,7 +8,6 @@ SCRIPT = Path(__file__).parents[1] / "run_tests.py"
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import run_tests
 
-
 FAILURE = "error: 1 target failed:\n    `--test x`\n"
 
 
@@ -62,13 +61,12 @@ class Parse(unittest.TestCase):
 
     def test_a_compile_error_is_unreadable(self):
         with self.assertRaises(run_tests.Unreadable):
-            run_tests.parse("error: could not compile `placeholder` (test \"a\")\n", 101)
+            run_tests.parse('error: could not compile `placeholder` (test "a")\n', 101)
 
     def test_a_later_compile_error_is_unreadable_too(self):
         output = cargo_prints("tests/a.rs", "fine ... ok") + "error: could not compile `placeholder`\n"
         with self.assertRaises(run_tests.Unreadable):
             run_tests.parse(output, 0)
-
 
     def test_a_failing_exit_with_no_explanation_is_unreadable(self):
         with self.assertRaises(run_tests.Unreadable):
@@ -104,7 +102,6 @@ class Judge(unittest.TestCase):
 
 
 class RealCargo(unittest.TestCase):
-
     LISTED = "#[test] fn later() { panic!() }"
 
     def run_project(self, files, listed="examples::later"):
@@ -122,7 +119,10 @@ class RealCargo(unittest.TestCase):
                 file.write_text(text)
             subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=folder, check=True, capture_output=True)
             return subprocess.run(
-                [sys.executable, SCRIPT, folder, f"{folder}/list.txt"], capture_output=True, text=True, check=False,
+                [sys.executable, SCRIPT, folder, f"{folder}/list.txt"],
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
     def assert_green(self, done, text):
@@ -137,10 +137,12 @@ class RealCargo(unittest.TestCase):
         self.assert_green(self.run_project({}), "1 tests passed, 1 not built yet")
 
     def test_a_failure_hidden_behind_a_test_with_the_same_name_is_red(self):
-        done = self.run_project({
-            "tests/a/main.rs": "#[test] fn works() { panic!() }",
-            "tests/b/main.rs": "#[test] fn works() {}",
-        })
+        done = self.run_project(
+            {
+                "tests/a/main.rs": "#[test] fn works() { panic!() }",
+                "tests/b/main.rs": "#[test] fn works() {}",
+            }
+        )
         self.assert_red(done, "main::works")
 
     def test_a_program_that_crashes_after_its_tests_passed_is_red(self):
@@ -160,16 +162,20 @@ class RealCargo(unittest.TestCase):
         self.assert_red(done, "gone is written in tests/z.rs but never ran")
 
     def test_a_second_crate_is_tested_too(self):
-        done = self.run_project({
-            "Cargo.toml": '[workspace]\nmembers = ["more"]\n[package]\nname = "demo"\nversion = "0.0.0"\nedition = "2024"\n',
-            "more/Cargo.toml": '[package]\nname = "more"\nversion = "0.0.0"\nedition = "2024"\n',
-            "more/src/lib.rs": "",
-            "more/tests/more.rs": "#[test] fn broken() { panic!() }",
-        })
+        done = self.run_project(
+            {
+                "Cargo.toml": '[workspace]\nmembers = ["more"]\n[package]\nname = "demo"\nversion = "0.0.0"\nedition = "2024"\n',
+                "more/Cargo.toml": '[package]\nname = "more"\nversion = "0.0.0"\nedition = "2024"\n',
+                "more/src/lib.rs": "",
+                "more/tests/more.rs": "#[test] fn broken() { panic!() }",
+            }
+        )
         self.assert_red(done, "more::broken failed")
 
     def test_mixed_doc_tests_are_readable(self):
-        docs = "/// ```\n/// assert!(true);\n/// ```\n/// ```compile_fail\n/// let x: u8 = true;\n/// ```\npub fn f() {}"
+        docs = (
+            "/// ```\n/// assert!(true);\n/// ```\n/// ```compile_fail\n/// let x: u8 = true;\n/// ```\npub fn f() {}"
+        )
         self.assert_green(self.run_project({"src/lib.rs": docs}), "3 tests passed")
 
 

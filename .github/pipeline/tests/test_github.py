@@ -17,8 +17,12 @@ class Call(unittest.TestCase):
             if code != 200:
                 raise HTTPError("x", code, "no", Message(), None)
             return io.BytesIO(b"{}")
-        with mock.patch.object(github.urllib.request, "urlopen", side_effect=answer) as urlopen, \
-                mock.patch.object(github.time, "sleep"), mock.patch.dict("os.environ", GH_TOKEN="t"):
+
+        with (
+            mock.patch.object(github.urllib.request, "urlopen", side_effect=answer) as urlopen,
+            mock.patch.object(github.time, "sleep"),
+            mock.patch.dict("os.environ", GH_TOKEN="t"),
+        ):
             try:
                 github.call(method, "x", **more)
             except HTTPError:
@@ -44,6 +48,7 @@ class Comment(unittest.TestCase):
             calls.append((method, path.split("/")[-1]))
             if fails and method == "POST":
                 raise OSError("GitHub is down")
+
         with mock.patch.object(github, "call", call):
             try:
                 github.comment("me/app", 4, "text")

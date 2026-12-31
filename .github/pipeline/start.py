@@ -30,7 +30,11 @@ def read_issues(get, repository, said, base, head):
 
 
 def last_findings(comments):
-    found = [comment["body"] for comment in comments if comment["user"]["login"] == decide.BOT and comment["body"].startswith("**Blocked**")]
+    found = [
+        comment["body"]
+        for comment in comments
+        if comment["user"]["login"] == decide.BOT and comment["body"].startswith("**Blocked**")
+    ]
     return found[-1][:20000] if found else ""
 
 
@@ -57,11 +61,16 @@ def main():
 
     config = json.loads((ROOT / ".github/pipeline/config.json").read_text())
     # GitHub's own `base.sha` of a pull request is as old as its last push.
-    rules.git(ROOT, "fetch", "--no-tags", "origin", head, f"+refs/heads/main:refs/pipeline/base")
+    rules.git(ROOT, "fetch", "--no-tags", "origin", head, "+refs/heads/main:refs/pipeline/base")
     start = rules.merge_base(ROOT, "refs/pipeline/base", head)
     said, unbuilt = f"{pull['title']}\n\n{pull['body'] or ''}", []
     if tests["conclusion"] != "success":
-        verdict = {"blocked": [f"The tests failed. [This run]({tests['html_url']}) says which check and why."], "ask": [], "tests": [], "reviewers": []}
+        verdict = {
+            "blocked": [f"The tests failed. [This run]({tests['html_url']}) says which check and why."],
+            "ask": [],
+            "tests": [],
+            "reviewers": [],
+        }
     else:
         issues = read_issues(github.get, repository, said, "refs/pipeline/base", head)
         change = rules.load(ROOT, "refs/pipeline/base", head, config, said, issues)
@@ -70,7 +79,11 @@ def main():
         verdict["reviewers"] = []
     verdict["tests"] = verdict["tests"][:100]
     gate = {
-        "start": start, "commit": head, "description": said[:20000], "verdict": verdict, "unbuilt": unbuilt,
+        "start": start,
+        "commit": head,
+        "description": said[:20000],
+        "verdict": verdict,
+        "unbuilt": unbuilt,
         "earlier": last_findings(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
     if len(json.dumps(gate)) > FITS_IN_ONE_LINUX_SETTING:

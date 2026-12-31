@@ -10,8 +10,12 @@ BOT = "github-actions[bot]"
 FITS_IN_A_GITHUB_COMMENT = 60_000
 STATUS_NAME = "Claude's review"
 STATUS = {
-    "Waits for the tests": "pending", "Claude is reviewing": "pending",
-    "Passed": "success", "Blocked": "failure", "Waits for the maintainer": "pending", "Couldn't be judged": "error",
+    "Waits for the tests": "pending",
+    "Claude is reviewing": "pending",
+    "Passed": "success",
+    "Blocked": "failure",
+    "Waits for the maintainer": "pending",
+    "Couldn't be judged": "error",
 }
 
 
@@ -33,12 +37,29 @@ def decide(gate, reviewed):
     answers = {name: read_whole_answer(reviewed["outputs"].get(name, "")) for name in verdict["reviewers"]}
     missing = [name for name, answer in answers.items() if answer is None]
     if missing or reviewed["result"] != "success":
-        return "Couldn't be judged", [f"Not every reviewer finished: {', '.join(missing or answers)}. That isn't a pass, and it isn't this change's fault."], [], []
+        return (
+            "Couldn't be judged",
+            [
+                f"Not every reviewer finished: {', '.join(missing or answers)}. That isn't a pass, and it isn't this change's fault."
+            ],
+            [],
+            [],
+        )
 
     found = [finding for answer in answers.values() for finding in answer.get("findings", [])]
     blocking = [finding for finding in found if finding.get("wanted", True)]
     remarks = [finding for finding in found if finding not in blocking]
-    blocking += [{"title": answer["failed"], "why": "So it couldn't be reviewed.", "rule": "", "line_text": "", "log": answer["log"]} for answer in answers.values() if "failed" in answer]
+    blocking += [
+        {
+            "title": answer["failed"],
+            "why": "So it couldn't be reviewed.",
+            "rule": "",
+            "line_text": "",
+            "log": answer["log"],
+        }
+        for answer in answers.values()
+        if "failed" in answer
+    ]
     if blocking:
         return "Blocked", [], blocking, remarks
     return "Waits for the maintainer" if verdict["ask"] else "Passed", verdict["ask"], [], remarks
@@ -73,19 +94,33 @@ def comment(decision, reasons, blocking, remarks, commit, run):
     if reasons:
         lines.append("\n".join(f"- {reason}" for reason in reasons[:20]))
     if decision == "Waits for the maintainer":
-        lines.append(f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges, and nothing is deployed: that's only GitHub's name for the button.")
+        lines.append(
+            f"**Yes:** open [this run]({run}), press **Review deployments** and approve. It merges, and nothing is deployed: that's only GitHub's name for the button."
+        )
         lines.append("**No, or a question:** say so in the project chat.")
-        lines.append("If you wrote this, don't push to it or edit it until the maintainer answers. That would ask again.")
+        lines.append(
+            "If you wrote this, don't push to it or edit it until the maintainer answers. That would ask again."
+        )
     if decision == "Couldn't be judged":
-        lines.append(f"[The run]({run}) says why. If you wrote this, start the review again as CLAUDE.md says. The Claude plan's limit may have to reset first.")
+        lines.append(
+            f"[The run]({run}) says why. If you wrote this, start the review again as CLAUDE.md says. The Claude plan's limit may have to reset first."
+        )
     lines += map(show_finding, blocking)
     if blocking:
-        lines.append("Fix the cause, and add a test for each that fails without the fix, so the problem can't come back. If a finding is wrong, say why in the description.")
+        lines.append(
+            "Fix the cause, and add a test for each that fails without the fix, so the problem can't come back. If a finding is wrong, say why in the description."
+        )
     if remarks:
-        listed = "\n".join(f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in remarks)
+        listed = "\n".join(
+            f"- **{plain(each['title'])}** {plain(each['why'])} _{plain(each['note'])}_" for each in remarks
+        )
         lines.append(folded("Thrown out by the second reviewer", listed))
     text = "\n\n".join(lines)
-    return text if len(text) < FITS_IN_A_GITHUB_COMMENT else f"{text[:FITS_IN_A_GITHUB_COMMENT]}\n\n_The rest is too long to show._"
+    return (
+        text
+        if len(text) < FITS_IN_A_GITHUB_COMMENT
+        else f"{text[:FITS_IN_A_GITHUB_COMMENT]}\n\n_The rest is too long to show._"
+    )
 
 
 def tests_if_unchanged(repository, number, commit):

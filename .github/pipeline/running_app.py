@@ -16,8 +16,23 @@ ADDRESS = "http://localhost:8080/"
 CHECK_PAGE = "http://localhost:8099/"
 MADE_UP_PASSWORD = "made-up password"
 TEST_SERVERS = ("http://open-server:8000/mcp", "http://test-server:8000/mcp")
-OPTIONS_A_SERVICE_MAY_SET = {"build", "cap_drop", "command", "depends_on", "entrypoint", "environment", "healthcheck", "image", "init", "networks",
-                             "read_only", "restart", "security_opt", "tmpfs", "volumes"}
+OPTIONS_A_SERVICE_MAY_SET = {
+    "build",
+    "cap_drop",
+    "command",
+    "depends_on",
+    "entrypoint",
+    "environment",
+    "healthcheck",
+    "image",
+    "init",
+    "networks",
+    "read_only",
+    "restart",
+    "security_opt",
+    "tmpfs",
+    "volumes",
+}
 # Docker gives the machine an address on every network, internal ones too, unless its gateway is isolated.
 CUT_OFF = {"internal": True, "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}}
 
@@ -27,16 +42,41 @@ class AppFailed(Exception):
 
 
 def docker(*args):
-    without_the_reviewers_token = {name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST") if name in os.environ}
-    return subprocess.run(["docker", *args], capture_output=True, text=True, errors="replace", env=without_the_reviewers_token, check=False)
+    without_the_reviewers_token = {
+        name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST") if name in os.environ
+    }
+    return subprocess.run(
+        ["docker", *args],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env=without_the_reviewers_token,
+        check=False,
+    )
 
 
 def read_where_only_the_change_is(repo, files):
     settings = {"PUBLIC_ADDRESS": "http://localhost", "DASHBOARD_PORT": "8080"}
     done = docker(
-        "run", "--rm", "--network", "none", "--volume", f"{repo}:{repo}:ro", "--workdir", str(repo),
-        *(f"--env={name}={value}" for name, value in settings.items()), "--entrypoint", "docker", COMPOSE_IMAGE,
-        "compose", *(f"--file={file}" for file in files), "--project-directory", ".", "config", "--format", "json",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--volume",
+        f"{repo}:{repo}:ro",
+        "--workdir",
+        str(repo),
+        *(f"--env={name}={value}" for name, value in settings.items()),
+        "--entrypoint",
+        "docker",
+        COMPOSE_IMAGE,
+        "compose",
+        *(f"--file={file}" for file in files),
+        "--project-directory",
+        ".",
+        "config",
+        "--format",
+        "json",
     )
     if done.returncode == 125:
         raise RuntimeError(f"Compose doesn't run: {done.stderr[-1000:]}")
@@ -51,15 +91,20 @@ def contain(app, repo):
         service.pop("pull_policy", None)
         build = service.get("build")
         refused = [f"`{option}`" for option in service.keys() - OPTIONS_A_SERVICE_MAY_SET]
-        if build and (build.keys() - {"context", "dockerfile", "args"} or build["dockerfile"] != "Dockerfile"
-                      or not Path(build["context"]).resolve().is_relative_to(Path(repo).resolve())):
+        if build and (
+            build.keys() - {"context", "dockerfile", "args"}
+            or build["dockerfile"] != "Dockerfile"
+            or not Path(build["context"]).resolve().is_relative_to(Path(repo).resolve())
+        ):
             refused.append("a `build` with more than a folder of the repository and `args`")
         if any(volume["type"] != "volume" for volume in service.get("volumes") or []):
             refused.append("a folder of the machine under `volumes`")
         if set(service.get("security_opt") or []) - {"no-new-privileges", "no-new-privileges:true"}:
             refused.append("a `security_opt` other than `no-new-privileges`")
         if refused:
-            raise AppFailed(f"the service {name} uses {', '.join(sorted(refused))}. If that's safe, allow it in .github/pipeline/running_app.py first.")
+            raise AppFailed(
+                f"the service {name} uses {', '.join(sorted(refused))}. If that's safe, allow it in .github/pipeline/running_app.py first."
+            )
     return {
         "services": app["services"],
         "networks": {name: CUT_OFF for name in app.get("networks", {})},
@@ -76,7 +121,13 @@ def get_image(name, service):
         return
     service["image"] = f"{PROJECT}-{name}"
     args = {**build.get("args", {}), **QUICK_BUILD}
-    command = ["build", "--quiet", "--tag", service["image"], *(f"--build-arg={arg}={value}" for arg, value in args.items() if value is not None)]
+    command = [
+        "build",
+        "--quiet",
+        "--tag",
+        service["image"],
+        *(f"--build-arg={arg}={value}" for arg, value in args.items() if value is not None),
+    ]
     if certificates := os.environ.get("NODE_EXTRA_CA_CERTS"):
         command.append(f"--secret=id=ca,src={certificates}")
     done = docker(*command, build["context"])
@@ -94,18 +145,45 @@ def start(repo, config):
     with ThreadPoolExecutor() as pool:
         list(pool.map(get_image, *zip(*app["services"].items())))
     serve = f"require('http').createServer((_, answer) => answer.end('{word}')).listen({CHECK_PAGE.split(':')[-1].strip('/')})"
-    app["services"]["the-check"] = {"image": config["browser"], "entrypoint": ["node", "-e", serve], "network_mode": "service:dashboard"}
+    app["services"]["the-check"] = {
+        "image": config["browser"],
+        "entrypoint": ["node", "-e", serve],
+        "network_mode": "service:dashboard",
+    }
     file.write_text(json.dumps(app))
     started = compose("--file", str(file), "up", "--detach", "--no-build", "--wait", "--wait-timeout", "180")
     if started.returncode:
         raise AppFailed(f"{started.stderr[-1000:]}\n{compose('logs', '--no-color', '--tail', '20').stdout[-2000:]}")
-    codes = re.findall(r"The one-time code for the dashboard is (\w+)", compose("logs", "--no-log-prefix", "backend").stdout)
+    codes = re.findall(
+        r"The one-time code for the dashboard is (\w+)", compose("logs", "--no-log-prefix", "backend").stdout
+    )
     if not codes:
         raise AppFailed("the backend's log has no one-time code for the dashboard")
     opened = subprocess.run(
-        ["docker", "run", "--rm", "--network", DASHBOARD_NETWORK, "--env", f"ADDRESS={ADDRESS}", "--env", f"PASSWORD={MADE_UP_PASSWORD}", "--env", f"CODE={codes[-1]}",
-         "--volume", f"{HERE}/sign_in.js:/app/sign_in.js:ro", "--entrypoint", "node", config["browser"], "/app/sign_in.js"],
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, check=False,
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            DASHBOARD_NETWORK,
+            "--env",
+            f"ADDRESS={ADDRESS}",
+            "--env",
+            f"PASSWORD={MADE_UP_PASSWORD}",
+            "--env",
+            f"CODE={codes[-1]}",
+            "--volume",
+            f"{HERE}/sign_in.js:/app/sign_in.js:ro",
+            "--entrypoint",
+            "node",
+            config["browser"],
+            "/app/sign_in.js",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=120,
+        check=False,
     )
     if opened.returncode == 2:
         raise AppFailed(opened.stdout[-3000:])

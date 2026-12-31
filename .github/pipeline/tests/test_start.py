@@ -9,8 +9,16 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import github
 import start
 
-RUN = {"path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "html_url": "the run",
-       "head_repository": {"full_name": "me/app"}, "run_number": 8, "run_started_at": "2026-01-01T00:00:00Z"}
+RUN = {
+    "path": ".github/workflows/ci.yml",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "the run",
+    "head_repository": {"full_name": "me/app"},
+    "run_number": 8,
+    "run_started_at": "2026-01-01T00:00:00Z",
+}
 
 
 class Tests(unittest.TestCase):
@@ -29,11 +37,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.newest(RUN, again), "failure")
 
     def test_only_githubs_own_record_of_a_run_is_read_and_nothing_the_run_wrote(self):
-        with mock.patch.object(github.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(json.dumps({"workflow_runs": [RUN]}).encode())) as urlopen, \
-                mock.patch.dict("os.environ", GH_TOKEN="t", GITHUB_API_URL="https://github.test"):
+        with (
+            mock.patch.object(
+                github.urllib.request,
+                "urlopen",
+                side_effect=lambda *_, **__: io.BytesIO(json.dumps({"workflow_runs": [RUN]}).encode()),
+            ) as urlopen,
+            mock.patch.dict("os.environ", GH_TOKEN="t", GITHUB_API_URL="https://github.test"),
+        ):
             github.newest_tests("me/app", "abc")
-        self.assertEqual([call.args[0].full_url for call in urlopen.call_args_list],
-                         ["https://github.test/repos/me/app/actions/runs?head_sha=abc&per_page=100"])
+        self.assertEqual(
+            [call.args[0].full_url for call in urlopen.call_args_list],
+            ["https://github.test/repos/me/app/actions/runs?head_sha=abc&per_page=100"],
+        )
 
     def test_of_two_runs_from_the_same_second_the_higher_number_counts(self):
         stopped = {**RUN, "conclusion": "cancelled"}
@@ -47,8 +63,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.newest({**RUN, "conclusion": "action_required"}, by_hand), "success")
 
     def test_what_never_ran_or_is_someone_elses_does_not_count(self):
-        for change in [{"conclusion": "action_required"}, {"path": ".github/workflows/fake.yml"}, {"event": "push"},
-                       {"head_repository": {"full_name": "stranger/app"}}, {"head_repository": None}]:
+        for change in [
+            {"conclusion": "action_required"},
+            {"path": ".github/workflows/fake.yml"},
+            {"event": "push"},
+            {"head_repository": {"full_name": "stranger/app"}},
+            {"head_repository": None},
+        ]:
             self.assertIsNone(self.newest({**RUN, **change}), change)
 
 
@@ -58,7 +79,11 @@ class Find(unittest.TestCase):
             get = mock.Mock(return_value=pulls)
             self.assertEqual(start.find(get, "me/app", "work"), found)
             self.assertIn("head=me%3Awork", get.call_args_list[0].args[0])
-            self.assertIn("base=main", get.call_args_list[0].args[0], "one into another branch would count for `main` once its target changes")
+            self.assertIn(
+                "base=main",
+                get.call_args_list[0].args[0],
+                "one into another branch would count for `main` once its target changes",
+            )
 
     def test_an_issue_that_only_a_commit_closes_is_read_too(self):
         asked = []
@@ -75,42 +100,70 @@ class Find(unittest.TestCase):
             "repos/me/app/issues/5": {"state": "open", "body": None},
         }
         with mock.patch.object(start.rules, "git", return_value=""):
-            issues = start.read_issues(found.get, "me/app", " ".join(f"Part of #{number}" for number in range(1, 6)), "base", "head")
+            issues = start.read_issues(
+                found.get, "me/app", " ".join(f"Part of #{number}" for number in range(1, 6)), "base", "head"
+            )
         self.assertEqual(issues, {1: "text", 2: None, 3: None, 4: None, 5: ""})
 
     def test_only_the_bots_newest_block_is_handed_to_the_reviewers(self):
         def by(login, body):
             return {"user": {"login": login}, "body": body}
+
         bot = "github-actions[bot]"
-        said = [by(bot, "**Blocked** one"), by(bot, "**Blocked** two"), by(bot, "**Passed**"), by("stranger", "**Blocked** three")]
+        said = [
+            by(bot, "**Blocked** one"),
+            by(bot, "**Blocked** two"),
+            by(bot, "**Passed**"),
+            by("stranger", "**Blocked** three"),
+        ]
         self.assertEqual(start.last_findings(said), "**Blocked** two")
         self.assertEqual(start.last_findings(said[2:]), "")
 
 
 class TakeBack(unittest.TestCase):
     def test_a_pass_ends_when_the_tests_start(self):
-        for pull, calls in [({"head": {"sha": "abc"}, "base": {"ref": "main"}}, [mock.call("me/app", "abc", "Waits for the tests", "run")]), (None, [])]:
-            with mock.patch.object(start, "find", return_value=pull), mock.patch.object(start.decide, "set_status") as status, \
-                    mock.patch.dict("os.environ", REPOSITORY="me/app", BRANCH="work", RUN="run"):
+        for pull, calls in [
+            (
+                {"head": {"sha": "abc"}, "base": {"ref": "main"}},
+                [mock.call("me/app", "abc", "Waits for the tests", "run")],
+            ),
+            (None, []),
+        ]:
+            with (
+                mock.patch.object(start, "find", return_value=pull),
+                mock.patch.object(start.decide, "set_status") as status,
+                mock.patch.dict("os.environ", REPOSITORY="me/app", BRANCH="work", RUN="run"),
+            ):
                 start.take_back()
             self.assertEqual(status.call_args_list, calls)
 
 
 class Main(unittest.TestCase):
     def judge(self, tests=RUN, blocked=(), body="Part of #7", lost=(), comments=()):
-        pull, self.done = {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": "main"}}, []
+        pull, self.done = (
+            {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": "main"}},
+            [],
+        )
         change = mock.Mock(new_list=["examples::later"])
         verdict = {"blocked": list(blocked), "ask": [], "tests": [*lost], "reviewers": ["code"]}
         environment = {"REPOSITORY": "me/app", "BRANCH": "work", "RUN": "this run"}
+
         def did(name, result=None):
             return lambda *arguments, **_: self.done.append((name, *arguments)) or result
-        with mock.patch.object(start, "find", return_value=pull), mock.patch.object(github, "newest_tests", return_value=tests), \
-                mock.patch.object(start.decide, "set_status", did("status")), mock.patch.object(github, "output", did("output")), \
-                mock.patch.object(start.rules, "git", did("git")), mock.patch.object(start.rules, "merge_base", return_value="000"), \
-                mock.patch.object(start, "read_issues", return_value={}) as self.read, \
-                mock.patch.object(start.rules, "load", return_value=change) as self.load, \
-                mock.patch.object(start.rules, "judge", return_value=verdict), mock.patch.object(github, "pages", return_value=list(comments)), \
-                mock.patch.dict("os.environ", environment):
+
+        with (
+            mock.patch.object(start, "find", return_value=pull),
+            mock.patch.object(github, "newest_tests", return_value=tests),
+            mock.patch.object(start.decide, "set_status", did("status")),
+            mock.patch.object(github, "output", did("output")),
+            mock.patch.object(start.rules, "git", did("git")),
+            mock.patch.object(start.rules, "merge_base", return_value="000"),
+            mock.patch.object(start, "read_issues", return_value={}) as self.read,
+            mock.patch.object(start.rules, "load", return_value=change) as self.load,
+            mock.patch.object(start.rules, "judge", return_value=verdict),
+            mock.patch.object(github, "pages", return_value=list(comments)),
+            mock.patch.dict("os.environ", environment),
+        ):
             start.main()
         return {name: value for what, name, value in (step for step in self.done if step[0] == "output")}
 

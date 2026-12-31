@@ -26,14 +26,20 @@ class Conflicts(unittest.TestCase):
 
     def test_it_waits_until_github_knows(self):
         answers = [pull(None), pull(None), pull(False)]
-        with mock.patch.object(conflicts.github, "get", lambda _: answers.pop(0)), mock.patch.object(conflicts.time, "sleep"):
+        with (
+            mock.patch.object(conflicts.github, "get", lambda _: answers.pop(0)),
+            mock.patch.object(conflicts.time, "sleep"),
+        ):
             self.assertIs(conflicts.read_pull("me/app", 4)["mergeable"], False)
 
     def test_it_tells_the_one_with_a_conflict(self):
         pulls = {4: pull(True), 5: {**pull(False), "number": 5}}
-        with mock.patch.object(conflicts.github, "get", lambda path: pulls[int(path.split("/")[-1])]), \
-                mock.patch.object(conflicts.github, "pages", lambda path: list(pulls.values()) if "/pulls" in path else []), \
-                mock.patch.object(conflicts.github, "comment") as comment, mock.patch.dict("os.environ", REPOSITORY="me/app"):
+        with (
+            mock.patch.object(conflicts.github, "get", lambda path: pulls[int(path.split("/")[-1])]),
+            mock.patch.object(conflicts.github, "pages", lambda path: list(pulls.values()) if "/pulls" in path else []),
+            mock.patch.object(conflicts.github, "comment") as comment,
+            mock.patch.dict("os.environ", REPOSITORY="me/app"),
+        ):
             conflicts.main()
         self.assertEqual([call.args[1] for call in comment.call_args_list], [5])
 

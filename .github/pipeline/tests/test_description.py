@@ -20,17 +20,26 @@ class Clean(unittest.TestCase):
         self.assertEqual(description.clean(f"Part of #1.\n{LINE}"), "Part of #1.\n")
 
     def test_a_sentence_that_looks_like_it_stays(self):
-        for text in (f"The line {LINE} goes.", f"> {LINE}", f"{LINE} More.", "_Requested by **Some One**_",
-                     "_Requested by **Some One** · [the issue](https://github.com/a/b/issues/1)_", REST, ""):
+        for text in (
+            f"The line {LINE} goes.",
+            f"> {LINE}",
+            f"{LINE} More.",
+            "_Requested by **Some One**_",
+            "_Requested by **Some One** · [the issue](https://github.com/a/b/issues/1)_",
+            REST,
+            "",
+        ):
             self.assertEqual(description.clean(text), text)
 
 
 class Main(unittest.TestCase):
     def test_it_saves_only_descriptions_that_had_the_line(self):
         pulls = [{"number": 1, "body": f"{LINE}\n{REST}"}, {"number": 2, "body": REST}, {"number": 3, "body": None}]
-        with mock.patch.dict("os.environ", REPOSITORY="me/app"), \
-                mock.patch.object(description.github, "pages", return_value=pulls), \
-                mock.patch.object(description.github, "call", autospec=True) as call:
+        with (
+            mock.patch.dict("os.environ", REPOSITORY="me/app"),
+            mock.patch.object(description.github, "pages", return_value=pulls),
+            mock.patch.object(description.github, "call", autospec=True) as call,
+        ):
             description.main()
         call.assert_called_once_with("PATCH", "repos/me/app/pulls/1", {"body": REST}, safe_to_repeat=True)
 
