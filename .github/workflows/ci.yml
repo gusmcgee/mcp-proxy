@@ -50,14 +50,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - uses: actions/cache/restore@v6
+      - name: Get the shared cache, on the default branch only an exact one, so that old builds don't pile up in it
+        uses: actions/cache/restore@v6
         id: cache
         with:
           path: &built |
             ~/.cargo/registry
             */target
-          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock') }}
-          restore-keys: ${{ matrix.name }}-
+          key: ${{ matrix.name }}-${{ hashFiles('.github/workflows/ci.yml', 'rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock') }}
+          restore-keys: ${{ github.ref_name != github.event.repository.default_branch && format('{0}-', matrix.name) || '' }}
       - run: uv run .github/pipeline/check_all.py ${{ matrix.checks }}
         # GitHub reports a job that reaches its own limit as cancelled, not as failed.
         timeout-minutes: 20
