@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -8,7 +9,17 @@ from pathlib import Path
 
 from started import PASSWORD, ROOT, Copy, docker, run
 
-APP = Copy("mcp-proxy-test", "compose.yaml", 8820, ["backend", "dashboard"], DASHBOARD_PORT="8820", APP_PORT="8821")
+COPY = int(os.environ.get("COPY", "0"))
+DASHBOARD_PORT = 8820 + 2 * COPY
+APP_PORT = DASHBOARD_PORT + 1
+APP = Copy(
+    f"mcp-proxy-test-{COPY}",
+    "compose.yaml",
+    DASHBOARD_PORT,
+    ["backend", "dashboard"],
+    DASHBOARD_PORT=str(DASHBOARD_PORT),
+    APP_PORT=str(APP_PORT),
+)
 POSTGRES = re.findall(r"postgres:\S+@sha256:\w+", (ROOT / "compose.yaml").read_text())[0]
 SECRETS = {
     "/key/key": ("400", "65532", 32),
@@ -65,7 +76,8 @@ class TheApp(unittest.TestCase):
     def test_everything_is_still_there_after_a_stop_and_an_update(self):
         APP.works("up", "--wait")
         self.assertEqual(
-            {(host, port) for host, port, _ in APP.published()}, {("127.0.0.1", "8820"), ("127.0.0.1", "8821")}
+            {(host, port) for host, port, _ in APP.published()},
+            {("127.0.0.1", str(DASHBOARD_PORT)), ("127.0.0.1", str(APP_PORT))},
         )
         APP.set_password(APP.works("logs", "backend"))
         before = made()

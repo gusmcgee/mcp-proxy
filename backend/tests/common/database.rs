@@ -7,6 +7,8 @@ use std::{
 
 const LOSES_DATA_ONLY_IN_A_POWER_CUT: &str = "fsync=off";
 const EACH_LOG_LINE_NAMES_ITS_DATABASE: &str = "log_line_prefix=%d ";
+const IN_MEMORY_SO_THAT_THE_NEXT_RUN_NEVER_WAITS_FOR_ITS_DELETION: &str =
+    "--tmpfs=/var/lib/postgresql";
 const ENOUGH_FOR_ALL_TESTS: &str = "max_connections=500";
 const STOP_WHEN_THE_INPUT_ENDS: &str =
     "exec 3<&0; (cat <&3; kill -INT 1) & exec docker-entrypoint.sh postgres \"$@\" >&2";
@@ -42,7 +44,11 @@ static SHARED: LazyLock<SharedPostgres> = LazyLock::new(|| {
     let container = format!("mcp-proxy-tests-{}", std::process::id());
     let name = format!("--name={container}");
     let options = Postgres::options(port);
-    let mut arguments = vec![&*name, "--entrypoint=sh"];
+    let mut arguments = vec![
+        &*name,
+        "--entrypoint=sh",
+        IN_MEMORY_SO_THAT_THE_NEXT_RUN_NEVER_WAITS_FOR_ITS_DELETION,
+    ];
     arguments.extend(options.iter().map(String::as_str));
     arguments.extend([POSTGRES, "-c", STOP_WHEN_THE_INPUT_ENDS, "sh"]);
     arguments.extend(Postgres::SETTINGS);
