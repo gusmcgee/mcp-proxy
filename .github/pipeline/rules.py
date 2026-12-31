@@ -160,7 +160,10 @@ def examples(change, config):
     for name in change.new_list:
         function = re.compile(rf"\bfn {re.escape(name.split('::')[-1])}\b")
         if name not in change.old_list and (function.search(before) or not function.search(after)):
-            yield "blocked", f"{name} can't go back on the not-built-yet list. Fix the code instead."
+            yield (
+                "blocked",
+                f"{name} can't go back on the not-built-yet list. Fix the code instead. If the example itself is meant to change, give its test a new name, here and in the design.",
+            )
 
 
 def protected(change, config):
@@ -192,8 +195,8 @@ def tests(change, config):
 ALLOWED = re.compile(r"^\s*#!\[allow\(")
 SQL_COMMENT = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
 DELETES_DATA = re.compile(
-    r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+\w+\s*=\s*null\b"
-    r"|\balter\s+table\b[^;]*\bdrop\s+(?!constraint|index|default|not|identity|expression)\w",
+    r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+[\"\w]+\s*=\s*null\b"
+    r"|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|index|default|not|identity|expression)\b)[\"\w]",
     re.IGNORECASE,
 )
 DELETES_DATA_IN_CODE = re.compile(

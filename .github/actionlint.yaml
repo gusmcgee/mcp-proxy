@@ -5,5 +5,7 @@ paths:
       - label "ubuntu-26.04" is unknown
   .github/workflows/review.yml:
     ignore:
+      # actionlint 1.7.12 doesn't know this machine of GitHub's yet.
+      - label "ubuntu-26.04" is unknown
       # actionlint 1.7.12 doesn't know this key of GitHub's yet.
       - unexpected key "cache-mode"

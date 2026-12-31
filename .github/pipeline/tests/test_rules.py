@@ -259,6 +259,7 @@ class Examples(Case):
             new_list=["examples::empty_box", "examples::one_word"],
         )
         self.assert_blocked(verdict, "examples::one_word can't go back")
+        self.assert_blocked(verdict, "give its test a new name")
 
     def test_a_new_example_may_be_listed(self):
         verdict = self.judge(
@@ -277,6 +278,7 @@ class Protected(Case):
             ".github/pipeline/rules.py",
             ".claude/skills/x/SKILL.md",
             "CLAUDE.md",
+            "CLAUDE.local.md",
             "app/DESIGN.md",
             "app/.clippy.toml",
             ".rustfmt.toml",
@@ -367,6 +369,7 @@ class StoredData(Case):
             ["ALTER TABLE a ADD COLUMN b text;"],
             ["-- never truncate this"],
             ["alter table a drop constraint b;"],
+            ["alter table a alter column b drop default;"],
             ["ALTER TABLE a ALTER COLUMN b DROP NOT NULL;"],
         ]:
             with self.subTest(lines):
@@ -379,8 +382,13 @@ class StoredData(Case):
             ["DELETE FROM a;"],
             ["truncate a;"],
             ["ALTER TABLE a DROP b;"],
+            ["ALTER TABLE a DROP notes;"],
+            ["ALTER TABLE a DROP default_profile;"],
+            ['ALTER TABLE a DROP "notes";'],
+            ['ALTER TABLE a DROP "default";'],
             ["DROP", "TABLE a;"],
             ["UPDATE a SET token = NULL;"],
+            ['UPDATE a SET "token" = NULL;'],
         ]:
             with self.subTest(lines):
                 self.assert_asks(self.judge(File(self.PATH, status="A", added=lines)), "deletes stored data")

@@ -10,7 +10,7 @@
   "tests": ["/test-servers/", "tests/", "__tests__/", "*.test.*", "*.spec.*", "*_test.*", "test_*.py"],
   "generated": ["/backend/Cargo.lock", "/dashboard/src/api.gen.ts", "/dashboard/package-lock.json", "/test-servers/package-lock.json", "/.claude/skills/"],
   "protected": [
-    "/.github/", ".claude/", ".cargo/", "CLAUDE.md", "AGENTS.md", ".gitattributes",
+    "/.github/", ".claude/", ".cargo/", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".gitattributes",
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
     "osv-scanner.toml", ".gitleaks.toml", ".gitleaksignore", "/docs/design.md",
     ".python-version*", ".node-version", "uv.toml", "pyproject.toml", ".venv/",

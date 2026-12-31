@@ -61,7 +61,7 @@ Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-prox
 
 `issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then:
 
-1. raises `version` in `backend/Cargo.toml`, and with it in `Cargo.lock`, in a pull request, unless `main` already has the new number. The app tells servers and apps that number.
+1. raises `version` in `backend/Cargo.toml`, and with it in `Cargo.lock`, in a pull request with an issue of its own in the closed milestone, unless `main` already has the new number. The app tells servers and apps that number.
 2. starts CI by hand on `main`, because that runs every check, while a run after a merge only runs what that merge needed:
 
    ```
@@ -139,4 +139,4 @@ These aren't in the code. Whoever changes one updates this list.
 - **Security holes** can be reported privately, by anyone with a GitHub account.
 - **Secret scanning and push protection** are on, so GitHub refuses a push that holds a kind of key it knows.
 - **Code scanning** (CodeQL) is off, because it mostly reports made-up passwords in tests.
-- **Dependabot alerts** are on, and so is the dependency graph they need. Only the alerts: Dependabot opens no pull requests of its own.
+- **Dependabot alerts** are on, also for malware in npm packages, and so is the dependency graph they need. Only the alerts: Dependabot opens no pull requests of its own.

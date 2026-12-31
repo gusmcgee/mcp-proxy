@@ -10,7 +10,7 @@ Look for:
 - **Outdated documents:** something in a document that isn't true, except in a plan. Compare `.github/pipeline/README.md` with the rest of `.github/`.
 - **More than is needed:** a layer, setting or abstraction with one user, or a long way to do what the language or a dependency already does.
 - **Weak spots,** because the real app holds sign-ins and keys: a secret that gets out, a missing check, one login used for another, outside input used as a path, a query or an address. Say who could do what.
-- **Tests that can't fail**, and promises of the design that no test covers. Examples on a not-built-yet list are fine.
+- **Tests that can't fail**, and promises of the design that no test covers. An example still on the not-built-yet list is a bug, because its milestone is over.
 
 Report only what is worth changing before the next milestone, at most five, the most important first. Leave out taste and anything already reported. An empty list is a good answer.
 
