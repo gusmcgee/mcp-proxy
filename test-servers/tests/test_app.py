@@ -10,7 +10,11 @@ from started import PASSWORD, ROOT, Copy, docker, run
 
 APP = Copy("mcp-proxy-test", "compose.yaml", 8820, ["backend", "dashboard"], DASHBOARD_PORT="8820", APP_PORT="8821")
 POSTGRES = re.findall(r"postgres:\S+@sha256:\w+", (ROOT / "compose.yaml").read_text())[0]
-SECRETS = {"/key/key": ("400", "65532", 32), "/passwords/postgres-password": ("400", "70", 64), "/passwords/backend-pgpass": ("400", "65532", 78)}
+SECRETS = {
+    "/key/key": ("400", "65532", 32),
+    "/passwords/postgres-password": ("400", "70", 64),
+    "/passwords/backend-pgpass": ("400", "65532", 78),
+}
 
 
 def in_the_volumes(script):
@@ -23,7 +27,17 @@ def made():
 
 
 def sql(statement, user="postgres"):
-    return docker("exec", APP.container("postgres"), "psql", f"--username={user}", "--dbname=postgres", "--no-align", "--tuples-only", "--command", statement).split()
+    return docker(
+        "exec",
+        APP.container("postgres"),
+        "psql",
+        f"--username={user}",
+        "--dbname=postgres",
+        "--no-align",
+        "--tuples-only",
+        "--command",
+        statement,
+    ).split()
 
 
 class TheApp(unittest.TestCase):
@@ -50,7 +64,9 @@ class TheApp(unittest.TestCase):
 
     def test_everything_is_still_there_after_a_stop_and_an_update(self):
         APP.works("up", "--wait")
-        self.assertEqual({(host, port) for host, port, _ in APP.published()}, {("127.0.0.1", "8820"), ("127.0.0.1", "8821")})
+        self.assertEqual(
+            {(host, port) for host, port, _ in APP.published()}, {("127.0.0.1", "8820"), ("127.0.0.1", "8821")}
+        )
         APP.set_password(APP.works("logs", "backend"))
         before = made()
 
@@ -60,11 +76,18 @@ class TheApp(unittest.TestCase):
 
         run("docker", "exec", APP.container("dashboard"), "kill", "1")
         deadline = time.monotonic() + 30
-        while docker("inspect", "--format", "{{.RestartCount}} {{.State.Health.Status}}", APP.container("dashboard")) != "1 healthy\n":
+        while (
+            docker("inspect", "--format", "{{.RestartCount}} {{.State.Health.Status}}", APP.container("dashboard"))
+            != "1 healthy\n"
+        ):
             self.assertLess(time.monotonic(), deadline, "a part that crashed stays down")
             time.sleep(0.2)
 
-        APP.works("up", "--wait", folder=self.version("dashboard/index.html", "<title>mcp-proxy</title>", "<title>newer</title>"))
+        APP.works(
+            "up",
+            "--wait",
+            folder=self.version("dashboard/index.html", "<title>mcp-proxy</title>", "<title>newer</title>"),
+        )
         self.assertIn("<title>newer</title>", APP.page())
         self.password_works()
 
@@ -86,7 +109,9 @@ class TheApp(unittest.TestCase):
         code, output = APP.compose("exec", "--no-TTY", "backend", "cat", "/passwords/postgres-password")
         self.assertEqual((code, "Permission denied" in output), (1, True), output)
 
-        passwords = in_the_volumes("cat /passwords/postgres-password; echo; cut -d : -f 5 /passwords/backend-pgpass").split()
+        passwords = in_the_volumes(
+            "cat /passwords/postgres-password; echo; cut -d : -f 5 /passwords/backend-pgpass"
+        ).split()
         self.assertEqual(len(set(passwords)), 2)
         shown = docker("inspect", *APP.containers()) + APP.works("logs")
         for password in passwords:
@@ -99,14 +124,21 @@ class TheApp(unittest.TestCase):
         self.assertIn("cannot execute ALTER ROLE", logs)
         for password in passwords:
             self.assertNotIn(password, logs, "a failed start shows a password")
-        mounted = {mount["Name"] for container in json.loads(docker("inspect", *APP.containers())) for mount in container["Mounts"] if mount["Type"] == "volume"}
+        mounted = {
+            mount["Name"]
+            for container in json.loads(docker("inspect", *APP.containers()))
+            for mount in container["Mounts"]
+            if mount["Type"] == "volume"
+        }
         self.assertEqual(mounted, set(APP.volumes()), "a container left a volume without a name")
 
     def test_a_part_that_answers_requests_can_change_nothing_but_its_volumes(self):
         APP.works("up", "--wait")
         for part in ("backend", "dashboard"):
             with self.subTest(part):
-                rights = APP.works("exec", "--no-TTY", part, "grep", "-E", "CapBnd|NoNewPrivs", "/proc/1/status").split()
+                rights = APP.works(
+                    "exec", "--no-TTY", part, "grep", "-E", "CapBnd|NoNewPrivs", "/proc/1/status"
+                ).split()
                 self.assertEqual(rights, ["CapBnd:", "0000000000000000", "NoNewPrivs:", "1"])
                 code, output = APP.compose("exec", "--no-TTY", "--user", "root", part, "touch", "/made-up")
                 self.assertEqual((code, "Read-only file system" in output), (1, True), output)
@@ -120,7 +152,11 @@ class TheApp(unittest.TestCase):
         sql("create function format(text, name) returns text return 'alter role backend superuser'", user="backend")
         sql("create table for_the_next_start_to_hand_over ()")
         APP.works("up", "--wait")
-        for refused in ("copy (select 1) to program 'true'", "alter role postgres password 'made-up'", "create role other"):
+        for refused in (
+            "copy (select 1) to program 'true'",
+            "alter role postgres password 'made-up'",
+            "create role other",
+        ):
             with self.subTest(refused), self.assertRaisesRegex(AssertionError, "permission denied"):
                 sql(refused, user="backend")
         self.assertEqual(sql("select distinct tableowner from pg_tables where schemaname = 'public'"), ["backend"])
@@ -157,11 +193,17 @@ class TheApp(unittest.TestCase):
         APP.works("up", "--wait")
         APP.set_password(APP.works("logs", "backend"))
 
-        code, output = APP.compose("up", "--detach", folder=self.version("dashboard/Dockerfile", "RUN npm run build", "RUN exit 1"))
+        code, output = APP.compose(
+            "up", "--detach", folder=self.version("dashboard/Dockerfile", "RUN npm run build", "RUN exit 1")
+        )
         self.assertEqual(code, 1, output)
         self.password_works()
 
-        code, output = APP.compose("up", "--detach", folder=self.version("backend/Dockerfile", 'CMD ["backend"]', 'CMD ["backend", "made-up-word"]'))
+        code, output = APP.compose(
+            "up",
+            "--detach",
+            folder=self.version("backend/Dockerfile", 'CMD ["backend"]', 'CMD ["backend", "made-up-word"]'),
+        )
         self.assertEqual(code, 1, output)
 
         APP.works("up", "--wait")
@@ -176,16 +218,30 @@ class Settings(unittest.TestCase):
             code, output = run("docker", "compose", "config", "--format", "json", folder=folder)
         self.assertEqual(code, 0, output)
         app = json.loads(output)
-        ports = {name: [(port["host_ip"], port["published"]) for port in service.get("ports", [])] for name, service in app["services"].items()}
+        ports = {
+            name: [(port["host_ip"], port["published"]) for port in service.get("ports", [])]
+            for name, service in app["services"].items()
+        }
         backend = app["services"]["backend"]["environment"]
         return app["name"], ports["dashboard"], ports["backend"], backend["PUBLIC_ADDRESS"], backend["DASHBOARD_PORT"]
 
     def test_it_starts_without_any_and_a_file_changes_them(self):
         for env, expected in {
             "": ("mcp-proxy", [("127.0.0.1", "8800")], [("127.0.0.1", "8801")], "http://localhost:8801", "8800"),
-            "DASHBOARD_PORT=9000\nAPP_PORT=9001": ("mcp-proxy", [("127.0.0.1", "9000")], [("127.0.0.1", "9001")], "http://localhost:9001", "9000"),
-            "DASHBOARD_PORT=880\nAPP_PORT=881\nPUBLIC_ADDRESS=https://machine.example\nPUBLIC_DASHBOARD_PORT=8443":
-                ("mcp-proxy", [("127.0.0.1", "880")], [("127.0.0.1", "881")], "https://machine.example", "8443"),
+            "DASHBOARD_PORT=9000\nAPP_PORT=9001": (
+                "mcp-proxy",
+                [("127.0.0.1", "9000")],
+                [("127.0.0.1", "9001")],
+                "http://localhost:9001",
+                "9000",
+            ),
+            "DASHBOARD_PORT=880\nAPP_PORT=881\nPUBLIC_ADDRESS=https://machine.example\nPUBLIC_DASHBOARD_PORT=8443": (
+                "mcp-proxy",
+                [("127.0.0.1", "880")],
+                [("127.0.0.1", "881")],
+                "https://machine.example",
+                "8443",
+            ),
         }.items():
             with self.subTest(env):
                 self.assertEqual(self.read(env), expected)

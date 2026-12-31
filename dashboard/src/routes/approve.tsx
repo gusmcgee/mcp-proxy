@@ -34,11 +34,21 @@ function Approve() {
     <section className="mx-auto max-w-md sm:mt-[12vh] space-y-4 panel p-4 wrap-anywhere">
       {asked.data && !cantBeApproved && <Asked {...asked.data} />}
       {asked.data && !cantBeApproved && approved === undefined && (
-        <Answer suggestion={asked.data.name} isPending={isPending} problem={problem} onApprove={(name) => send({ approve: true, name })} onDecline={() => send({ approve: false })} />
+        <Answer
+          suggestion={asked.data.name}
+          isPending={isPending}
+          problem={problem}
+          onApprove={(name) => send({ approve: true, name })}
+          onDecline={() => send({ approve: false })}
+        />
       )}
       {(!asked.data || cantBeApproved) && <Problem error={problem} />}
       {cantBeApproved && <p>Start again in the app.</p>}
-      {approved !== undefined && <output className="block">{approved ? "Approved. Go back to the app." : "Declined. The app gets no access."}</output>}
+      {approved !== undefined && (
+        <output className="block">
+          {approved ? "Approved. Go back to the app." : "Declined. The app gets no access."}
+        </output>
+      )}
     </section>
   );
 }
@@ -50,7 +60,9 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
         <h2 className="overflow-clip text-lg leading-6">
           Approve <bdi>{says}</bdi>?
         </h2>
-        <p className="mt-1 text-muted-foreground">The app chose this name itself. Approve it only if you just connected it.</p>
+        <p className="mt-1 text-muted-foreground">
+          The app chose this name itself. Approve it only if you just connected it.
+        </p>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 border-y border-border py-3 [&_dt]:text-muted-foreground">
         <dt>Profile</dt>
@@ -76,7 +88,19 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
   );
 }
 
-function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { suggestion: string; isPending: boolean; problem: Error | null; onApprove: (name: string) => void; onDecline: () => void }) {
+function Answer({
+  suggestion,
+  isPending,
+  problem,
+  onApprove,
+  onDecline,
+}: {
+  suggestion: string;
+  isPending: boolean;
+  problem: Error | null;
+  onApprove: (name: string) => void;
+  onDecline: () => void;
+}) {
   const [name, setName] = useState(suggestion);
   const ready = useInFrontForAMoment();
 
@@ -87,7 +111,15 @@ function Answer({ suggestion, isPending, problem, onApprove, onDecline }: { sugg
 
   return (
     <form onSubmit={submit} className="grid gap-4">
-      <Field label="Name" hint="Shown in the dashboard. Add which computer it's on if you use it on several." value={name} onValue={setName} readOnly={isPending} autoComplete="off" required />
+      <Field
+        label="Name"
+        hint="Shown in the dashboard. Add which computer it's on if you use it on several."
+        value={name}
+        onValue={setName}
+        readOnly={isPending}
+        autoComplete="off"
+        required
+      />
       <Problem error={problem} />
       <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={isPending} onClick={onDecline}>
@@ -108,7 +140,8 @@ function useInFrontForAMoment() {
     function start() {
       clearTimeout(timer);
       setReady(false);
-      if (document.visibilityState === "visible" && document.hasFocus()) timer = window.setTimeout(() => setReady(true), LONGER_THAN_A_DOUBLE_CLICK);
+      if (document.visibilityState === "visible" && document.hasFocus())
+        timer = window.setTimeout(() => setReady(true), LONGER_THAN_A_DOUBLE_CLICK);
     }
     start();
     window.addEventListener("focus", start);

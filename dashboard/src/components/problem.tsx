@@ -9,7 +9,9 @@ export function Problem({ error, what = "" }: { error: Error | null; what?: stri
         <path d="M6.5.6 12.6 11.4H.4z" className="fill-current" />
         <path d="M6.5 4.3v3.4M6.5 9v1.2" className="stroke-card stroke-[1.4]" />
       </svg>
-      <span className="min-w-0">{what} {error.message}</span>
+      <span className="min-w-0">
+        {what} {error.message}
+      </span>
     </p>
   );
 }

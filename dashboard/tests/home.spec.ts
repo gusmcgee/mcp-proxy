@@ -14,8 +14,19 @@ const profile = (page: Page, name: string) => page.getByRole("region", { name, e
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Profiles" });
 const app = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
 
-const made = (name: string) => ({ id: `id-of-${name}`, name, url: `https://machine.example/p/${name}/mcp`, servers: [], apps: [] });
-const connected = (name: string, last_used_at: string | null = "2026-12-28T04:30:00Z") => ({ id: `id/of ${name}`, name, connected_at: "2026-12-20T15:04:00Z", last_used_at });
+const made = (name: string) => ({
+  id: `id-of-${name}`,
+  name,
+  url: `https://machine.example/p/${name}/mcp`,
+  servers: [],
+  apps: [],
+});
+const connected = (name: string, last_used_at: string | null = "2026-12-28T04:30:00Z") => ({
+  id: `id/of ${name}`,
+  name,
+  connected_at: "2026-12-20T15:04:00Z",
+  last_used_at,
+});
 
 async function askToRemove(page: Page, name: string) {
   await button(page, `More for ${name}`).click();
@@ -27,7 +38,9 @@ test.afterEach(async ({ page }) => {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
-test("with nothing added yet, it shows the three first steps, and the first one can be done there", async ({ page }) => {
+test("with nothing added yet, it shows the three first steps, and the first one can be done there", async ({
+  page,
+}) => {
   await fake(page, {});
   await page.goto("/");
   await expect(page.getByRole("listitem")).toHaveText([/Make profile/, /Add server/, /Connect app/]);
@@ -43,7 +56,12 @@ test("with nothing added yet, it shows the three first steps, and the first one 
 
 test("one profile shows at a time, and its tab has an address of its own", async ({ page }) => {
   const [home, work] = [made("home"), made("work")];
-  await fake(page, { profiles: [{ ...home, apps: [connected("Codex")] }, { ...work, apps: [connected("Claude Code")] }] });
+  await fake(page, {
+    profiles: [
+      { ...home, apps: [connected("Codex")] },
+      { ...work, apps: [connected("Claude Code")] },
+    ],
+  });
   await page.goto("/");
   await expect(profile(page, "home")).toContainText("Codex");
   await expect(profile(page, "work")).toHaveCount(0);
@@ -114,7 +132,8 @@ test("a profile's servers show with their addresses, each column in one line", a
   await page.goto("/");
   const rows = profile(page, "general").getByRole("list", { name: "Servers" }).getByRole("listitem");
   await expect(rows).toHaveText([/^mapsmaps\.example$/, /a_much_longer_1.*http:\/\/notes\.example:8080/]);
-  const left = async (text: string) => (await profile(page, "general").getByText(text, { exact: true }).boundingBox())!.x;
+  const left = async (text: string) =>
+    (await profile(page, "general").getByText(text, { exact: true }).boundingBox())!.x;
   expect(new Set(await Promise.all(["Name", "maps", "a_much_longer_1"].map(left))).size).toBe(1);
   expect(new Set(await Promise.all(["Server", "maps.example", "http://notes.example:8080"].map(left))).size).toBe(1);
 });
@@ -122,13 +141,17 @@ test("a profile's servers show with their addresses, each column in one line", a
 test("a profile without servers or apps says what to do", async ({ page }) => {
   await fake(page, { profiles: [made("general")] });
   await page.goto("/");
-  await expect(profile(page, "general")).toContainText("No apps yet. Give one this URL, and it signs in through your browser.");
+  await expect(profile(page, "general")).toContainText(
+    "No apps yet. Give one this URL, and it signs in through your browser.",
+  );
   await expect(profile(page, "general")).toContainText("No servers yet.");
   await profile(page, "general").getByRole("link", { name: "Add one" }).click();
   await expect(page.getByRole("heading", { name: "Add server" })).toBeVisible();
 });
 
-test("an app shows when it was last used: the time if that's today, and the year if it isn't this one", async ({ page }) => {
+test("an app shows when it was last used: the time if that's today, and the year if it isn't this one", async ({
+  page,
+}) => {
   const apps = [
     connected("Today", "2026-12-31T05:00:00Z"),
     connected("Yesterday", "2026-12-31T04:59:00Z"),
@@ -148,7 +171,9 @@ test("an app shows when it was last used: the time if that's today, and the year
 });
 
 test("removing an app asks first, and takes away only that one", async ({ page }) => {
-  const backend = await fake(page, { profiles: [{ ...made("general"), apps: [connected("Claude Code"), connected("Codex")] }] });
+  const backend = await fake(page, {
+    profiles: [{ ...made("general"), apps: [connected("Claude Code"), connected("Codex")] }],
+  });
   await page.goto("/");
   let dialog = await askToRemove(page, "Codex");
   await expect(dialog).toContainText("general");
@@ -167,7 +192,10 @@ test("removing an app asks first, and takes away only that one", async ({ page }
 });
 
 test("an app that couldn't be removed is still there, and the dialog says why", async ({ page }) => {
-  await fake(page, { profiles: [{ ...made("general"), apps: [connected("Codex")] }], refuse: { "DELETE /api/apps/{id}": [500, "That didn't work."] } });
+  await fake(page, {
+    profiles: [{ ...made("general"), apps: [connected("Codex")] }],
+    refuse: { "DELETE /api/apps/{id}": [500, "That didn't work."] },
+  });
   await page.goto("/");
   const dialog = await askToRemove(page, "Codex");
   await dialog.getByRole("button", { name: "Remove" }).click();
@@ -212,7 +240,10 @@ test("Sign out shows the sign-in and none of the profiles", async ({ page }) => 
 });
 
 test("profiles that can't be loaded say so, and can be asked for again", async ({ page }) => {
-  const backend = await fake(page, { profiles: [made("general")], refuse: { "GET /api/profiles": [500, "Something went wrong."] } });
+  const backend = await fake(page, {
+    profiles: [made("general")],
+    refuse: { "GET /api/profiles": [500, "Something went wrong."] },
+  });
   await page.goto("/");
   await expect(page.getByRole("alert")).toHaveText("The profiles couldn't be loaded. Something went wrong.");
   await expect(button(page, "New profile")).toHaveCount(0);
@@ -226,7 +257,10 @@ for (const width of [1280, 390]) {
   test(`long names and many servers fit on a page ${width} pixels wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const long = "W".repeat(60);
-    const servers = Array.from({ length: 30 }, (_, i) => ({ name: `${i}`.padEnd(60, "m"), url: `https://${"maps".repeat(15)}${i}.example` }));
+    const servers = Array.from({ length: 30 }, (_, i) => ({
+      name: `${i}`.padEnd(60, "m"),
+      url: `https://${"maps".repeat(15)}${i}.example`,
+    }));
     const apps = [connected("X".repeat(200)), connected("Codex")];
     const others = Array.from({ length: 12 }, (_, i) => made(`profile number ${i}`));
     await fake(page, { profiles: [{ ...made(long), servers, apps }, ...others] });

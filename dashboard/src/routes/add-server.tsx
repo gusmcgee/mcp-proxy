@@ -9,7 +9,11 @@ import { profilesQuery, WithProfiles } from "../home/profiles";
 import { useSend } from "../send";
 import { NotFound, rootRoute } from "./root";
 
-export const addServerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/profiles/$profile/add-server", component: AddServer });
+export const addServerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/profiles/$profile/add-server",
+  component: AddServer,
+});
 
 function AddServer() {
   const { profile: id } = addServerRoute.useParams();
@@ -48,13 +52,26 @@ function Form({ profile }: { profile: Api.Profile }) {
       <h2 className="mb-3 pl-4 text-lg leading-6">Add server</h2>
       <form ref={form} onSubmit={submit} className="panel">
         <div className="grid gap-3.5 p-4">
-          <Field labelBeside label="Server URL" mono value={url} onValue={setUrl} readOnly={isPending} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+          <Field
+            labelBeside
+            label="Server URL"
+            mono
+            value={url}
+            onValue={setUrl}
+            readOnly={isPending}
+            inputMode="url"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
           <Field
             labelBeside
             label="Name"
             hint={
               <>
-                Lowercase, up to 16 characters. Its tools start with this, as in {name || "mail_work"}__search. <span className="text-foreground">It can't change later.</span>
+                Lowercase, up to 16 characters. Its tools start with this, as in {name || "mail_work"}__search.{" "}
+                <span className="text-foreground">It can't change later.</span>
               </>
             }
             value={name}

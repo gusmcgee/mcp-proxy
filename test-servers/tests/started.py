@@ -12,8 +12,14 @@ CERTIFICATE = os.environ.get("NODE_EXTRA_CA_CERTS")
 
 def run(*command, folder=ROOT, typed="", **environment):
     done = subprocess.run(
-        command, cwd=folder, env={**os.environ, **environment}, input=typed,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        command,
+        cwd=folder,
+        env={**os.environ, **environment},
+        input=typed,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
     )
     return done.returncode, done.stdout
 
@@ -27,10 +33,12 @@ def docker(*arguments):
 
 def how_tests_build(services):
     build = {"args": {"PROFILE": "dev"}, **({"secrets": ["ca"]} if CERTIFICATE else {})}
-    return json.dumps({
-        "services": {service: {"build": build} for service in services},
-        **({"secrets": {"ca": {"file": CERTIFICATE}}} if CERTIFICATE else {}),
-    })
+    return json.dumps(
+        {
+            "services": {service: {"build": build} for service in services},
+            **({"secrets": {"ca": {"file": CERTIFICATE}}} if CERTIFICATE else {}),
+        }
+    )
 
 
 class Copy:
@@ -42,16 +50,30 @@ class Copy:
 
     def compose(self, *arguments, folder=ROOT):
         files = ["--file", self.file, "--file", "-"]
-        return run("docker", "compose", "--project-name", self.project, *files, *arguments, folder=folder, typed=self.override, **self.environment)
+        return run(
+            "docker",
+            "compose",
+            "--project-name",
+            self.project,
+            *files,
+            *arguments,
+            folder=folder,
+            typed=self.override,
+            **self.environment,
+        )
 
     def works(self, *arguments, **options):
         code, output = self.compose(*arguments, **options)
         if code:
-            raise AssertionError(f"{' '.join(arguments)} ended with {code}: {output}\n{self.compose('logs')[1][-5000:]}")
+            raise AssertionError(
+                f"{' '.join(arguments)} ended with {code}: {output}\n{self.compose('logs')[1][-5000:]}"
+            )
         return output
 
     def container(self, service):
-        return docker("ps", "--all", "--quiet", "--filter", self.label, "--filter", f"label=com.docker.compose.service={service}").strip()
+        return docker(
+            "ps", "--all", "--quiet", "--filter", self.label, "--filter", f"label=com.docker.compose.service={service}"
+        ).strip()
 
     def containers(self):
         return docker("ps", "--all", "--quiet", "--filter", self.label).split()
@@ -64,7 +86,9 @@ class Copy:
 
     def api(self, path, body=None, secret=""):
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {secret}", "Origin": self.dashboard}
-        with urlopen(Request(f"{self.dashboard}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30) as answer:
+        with urlopen(
+            Request(f"{self.dashboard}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30
+        ) as answer:
             return json.loads(answer.read() or "null")
 
     def page(self):

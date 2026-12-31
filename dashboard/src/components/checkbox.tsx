@@ -1,6 +1,10 @@
 import type { ComponentProps } from "react";
 
-export function Checkbox({ children, onValue, ...props }: ComponentProps<"input"> & { onValue: (checked: boolean) => void }) {
+export function Checkbox({
+  children,
+  onValue,
+  ...props
+}: ComponentProps<"input"> & { onValue: (checked: boolean) => void }) {
   return (
     <label className="flex min-h-7 cursor-pointer items-center gap-2 pointer-coarse:min-h-10">
       <input

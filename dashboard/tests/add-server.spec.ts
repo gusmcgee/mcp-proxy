@@ -8,7 +8,13 @@ const link = (page: Page, name: string) => page.getByRole("link", { name, exact:
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 const profile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
-const made = (name: string) => ({ id: `id-of-${name}`, name, url: `https://machine.example/p/${name}/mcp`, servers: [], apps: [] });
+const made = (name: string) => ({
+  id: `id-of-${name}`,
+  name,
+  url: `https://machine.example/p/${name}/mcp`,
+  servers: [],
+  apps: [],
+});
 const PROFILES = () => ({ profiles: [made("home"), made("work")] });
 
 async function openForWork(page: Page) {

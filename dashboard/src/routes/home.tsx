@@ -7,10 +7,18 @@ import { WithProfiles } from "../home/profiles";
 import { NotFound, rootRoute } from "./root";
 
 export const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
-export const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/profiles/$profile", component: OneProfile });
+export const profileRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/profiles/$profile",
+  component: OneProfile,
+});
 
 function Home() {
-  return <WithProfiles>{(profiles) => (profiles[0] ? <Tabs profiles={profiles} shown={profiles[0]} /> : <FirstSteps />)}</WithProfiles>;
+  return (
+    <WithProfiles>
+      {(profiles) => (profiles[0] ? <Tabs profiles={profiles} shown={profiles[0]} /> : <FirstSteps />)}
+    </WithProfiles>
+  );
 }
 
 function OneProfile() {
@@ -43,7 +51,11 @@ function Tabs({ profiles, shown }: { profiles: Api.Profile[]; shown: Api.Profile
           ))}
         </nav>
         <NewProfile />
-        <Link to="/profiles/$profile/add-server" params={{ profile: shown.id }} className={`${LOOKS_LIKE_A_BUTTON} ml-auto`}>
+        <Link
+          to="/profiles/$profile/add-server"
+          params={{ profile: shown.id }}
+          className={`${LOOKS_LIKE_A_BUTTON} ml-auto`}
+        >
           Add server
         </Link>
       </div>

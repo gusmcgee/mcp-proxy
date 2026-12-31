@@ -35,7 +35,13 @@ export function NewProfile() {
         </span>
         New profile
       </Button>
-      <Dialog open={open} title="New profile" action="Make profile" change={() => makeProfile(name)} onClose={() => setOpen(false)}>
+      <Dialog
+        open={open}
+        title="New profile"
+        action="Make profile"
+        change={() => makeProfile(name)}
+        onClose={() => setOpen(false)}
+      >
         <Field label="Profile name" value={name} onValue={setName} autoComplete="off" required />
       </Dialog>
     </>
@@ -60,7 +66,14 @@ export function FirstSteps() {
         <Step number={1} title="Make profile" now>
           <p className="text-muted-foreground">A profile decides which servers an app gets.</p>
           <form ref={form} onSubmit={submit} className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-            <Field label="Profile name" value={name} onValue={setName} readOnly={isPending} autoComplete="off" required />
+            <Field
+              label="Profile name"
+              value={name}
+              onValue={setName}
+              readOnly={isPending}
+              autoComplete="off"
+              required
+            />
             <Button type="submit" disabled={isPending}>
               Make profile
             </Button>
@@ -73,14 +86,26 @@ export function FirstSteps() {
           <p className="text-muted-foreground">Paste an MCP server's URL.</p>
         </Step>
         <Step number={3} title="Connect app">
-          <p className="text-muted-foreground">Give the profile's URL to an app, such as Claude Code or Codex. It signs in through your browser.</p>
+          <p className="text-muted-foreground">
+            Give the profile's URL to an app, such as Claude Code or Codex. It signs in through your browser.
+          </p>
         </Step>
       </ol>
     </div>
   );
 }
 
-function Step({ number, title, now = false, children }: { number: number; title: string; now?: boolean; children: ReactNode }) {
+function Step({
+  number,
+  title,
+  now = false,
+  children,
+}: {
+  number: number;
+  title: string;
+  now?: boolean;
+  children: ReactNode;
+}) {
   return (
     <li className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-2 px-4 py-3.5 wrap-anywhere">
       <span className={now ? "font-semibold" : "font-medium text-muted-foreground"}>{number}</span>

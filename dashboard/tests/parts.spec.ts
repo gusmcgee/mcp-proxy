@@ -11,8 +11,14 @@ let server: PreviewServer;
 test.beforeAll(async ({ request }) => {
   folder = await mkdtemp(join(tmpdir(), "parts-"));
   const policyOfTheApp = (await request.get("/")).headers()["content-security-policy"]!;
-  await build({ logLevel: "error", build: { outDir: folder, emptyOutDir: true, rolldownOptions: { input: "tests/parts/index.html" } } });
-  server = await preview({ build: { outDir: folder }, preview: { port: 0, headers: { "content-security-policy": policyOfTheApp } } });
+  await build({
+    logLevel: "error",
+    build: { outDir: folder, emptyOutDir: true, rolldownOptions: { input: "tests/parts/index.html" } },
+  });
+  server = await preview({
+    build: { outDir: folder },
+    preview: { port: 0, headers: { "content-security-policy": policyOfTheApp } },
+  });
 });
 
 test.afterAll(async () => {

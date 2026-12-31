@@ -45,9 +45,21 @@ function Parts({ endSession }: { endSession: () => void }) {
         </div>
         <ul className="px-3 py-1">
           {TOOLS.map((tool) => (
-            <li key={tool} className="grid min-h-6 grid-cols-[auto_auto_1fr] items-center gap-x-2.5 pointer-coarse:min-h-10">
-              <Switch label={`${tool} for mail_home`} on={on.includes(`mail_home ${tool}`)} change={change(`mail_home ${tool}`)} withoutEffect />
-              <Switch label={`${tool} for mail_work`} on={on.includes(`mail_work ${tool}`)} change={change(`mail_work ${tool}`)} />
+            <li
+              key={tool}
+              className="grid min-h-6 grid-cols-[auto_auto_1fr] items-center gap-x-2.5 pointer-coarse:min-h-10"
+            >
+              <Switch
+                label={`${tool} for mail_home`}
+                on={on.includes(`mail_home ${tool}`)}
+                change={change(`mail_home ${tool}`)}
+                withoutEffect
+              />
+              <Switch
+                label={`${tool} for mail_work`}
+                on={on.includes(`mail_work ${tool}`)}
+                change={change(`mail_work ${tool}`)}
+              />
               <span className="font-mono text-xs">{tool}</span>
             </li>
           ))}
@@ -59,7 +71,11 @@ function Parts({ endSession }: { endSession: () => void }) {
         <fieldset className="flex gap-4">
           <legend className="font-medium">Logins</legend>
           {["mail_home", "mail_work"].map((login) => (
-            <Checkbox key={login} checked={picked.includes(login)} onValue={(yes) => setPicked(yes ? [...picked, login] : picked.filter((other) => other !== login))}>
+            <Checkbox
+              key={login}
+              checked={picked.includes(login)}
+              onValue={(yes) => setPicked(yes ? [...picked, login] : picked.filter((other) => other !== login))}
+            >
               {login}
             </Checkbox>
           ))}
@@ -71,10 +87,22 @@ function Parts({ endSession }: { endSession: () => void }) {
           <Button disabled>Busy</Button>
         </div>
       </form>
-      <Dialog open={open === "rename"} title="Rename mail_home" action="Rename" change={() => askTheTest("rename").finally(() => name === "too late" && endSession())} onClose={() => setOpen(undefined)}>
+      <Dialog
+        open={open === "rename"}
+        title="Rename mail_home"
+        action="Rename"
+        change={() => askTheTest("rename").finally(() => name === "too late" && endSession())}
+        onClose={() => setOpen(undefined)}
+      >
         <Field label="New name" value={name} onValue={setName} />
       </Dialog>
-      <Dialog open={open === "delete"} title="Delete mail_home?" action="Delete" change={() => askTheTest("delete")} onClose={() => setOpen(undefined)}>
+      <Dialog
+        open={open === "delete"}
+        title="Delete mail_home?"
+        action="Delete"
+        change={() => askTheTest("delete")}
+        onClose={() => setOpen(undefined)}
+      >
         <p>It leaves the profiles general and work. You can't undo this.</p>
       </Dialog>
     </>

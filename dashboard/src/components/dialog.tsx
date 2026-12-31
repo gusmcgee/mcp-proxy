@@ -27,7 +27,11 @@ export function Dialog({ open, onClose, ...question }: Question & { open: boolea
     };
   }, [open]);
   return (
-    <dialog ref={dialog} aria-labelledby={title} className="m-auto w-[calc(100%-24px)] max-w-md panel text-foreground backdrop:bg-backdrop">
+    <dialog
+      ref={dialog}
+      aria-labelledby={title}
+      className="m-auto w-[calc(100%-24px)] max-w-md panel text-foreground backdrop:bg-backdrop"
+    >
       {open && <Form id={title} {...question} />}
     </dialog>
   );
