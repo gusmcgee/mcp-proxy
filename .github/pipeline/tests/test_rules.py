@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 ROOT = Path(__file__).parents[1]
@@ -13,7 +14,7 @@ import rules
 from rules import Change, File
 
 REAL = json.loads((ROOT / "config.json").read_text())
-CONFIG = {
+CONFIG: dict[str, Any] = {
     **REAL, "projects": [{"folder": "app", "tests": "app/tests"}], "app": ["compose.yaml"],
     "design": ["app/DESIGN.md"], "examples": ["app/tests/examples.rs"], "not_built_yet": "app/not-built-yet.txt",
     "protected": [*REAL["protected"], "/app/DESIGN.md"],
@@ -26,7 +27,7 @@ CHECKS = [{"name": "tests", "run": ["x", "app"]}]
 
 
 def change(*files, **more):
-    options = {
+    options: dict[str, Any] = {
         "files": list(files) or [File(APP, added=["fn small() {}"])],
         "body": "Part of #7",
         "issues": {7: "open, no examples"},

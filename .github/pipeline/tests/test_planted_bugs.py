@@ -65,7 +65,7 @@ class PlantedInASmallRealProject(unittest.TestCase):
     def run_with(self, **patches):
         for name, text in patches.items():
             self.write(f"backend/planted-bugs/{name}.patch", text)
-        done = subprocess.run([sys.executable, SCRIPT, self.root], capture_output=True, text=True)
+        done = subprocess.run([sys.executable, SCRIPT, self.root], capture_output=True, text=True, check=False)
         return done.returncode, done.stdout + done.stderr
 
     def test_a_noticed_bug_is_fine_and_never_touches_the_real_code(self):

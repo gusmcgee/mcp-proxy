@@ -122,7 +122,7 @@ class RealCargo(unittest.TestCase):
                 file.write_text(text)
             subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=folder, check=True, capture_output=True)
             return subprocess.run(
-                [sys.executable, SCRIPT, folder, f"{folder}/list.txt"], capture_output=True, text=True,
+                [sys.executable, SCRIPT, folder, f"{folder}/list.txt"], capture_output=True, text=True, check=False,
             )
 
     def assert_green(self, done, text):

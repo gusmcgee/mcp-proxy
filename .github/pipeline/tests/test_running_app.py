@@ -53,7 +53,7 @@ class RealApp(Case):
                 where_docker_puts_this_machine = next(ipaddress.ip_network(network["IPAM"]["Config"][0]["Subnet"]).hosts())
                 reach = f"require('net').connect({port}, '{where_docker_puts_this_machine}').setTimeout(1000, () => process.exit(1)).on('error', () => process.exit(1)).on('connect', () => process.exit(0))"
                 for name in ("test-server", "the-check"):
-                    reached = subprocess.run(["docker", "exec", f"{running_app.PROJECT}-{name}-1", "node", "-e", reach], capture_output=True)
+                    reached = subprocess.run(["docker", "exec", f"{running_app.PROJECT}-{name}-1", "node", "-e", reach], capture_output=True, check=False)
                     self.assertEqual((reached.returncode, reached.stderr), (1, b""), where_docker_puts_this_machine)
 
 

@@ -27,7 +27,7 @@ class ForgottenKeys(unittest.TestCase):
         self.git(self.repo, "commit", "-q", "-m", "Change the notes")
 
     def assert_finds(self, leaks, folder):
-        done = subprocess.run(FORGOTTEN_KEYS, cwd=folder, capture_output=True, text=True)
+        done = subprocess.run(FORGOTTEN_KEYS, cwd=folder, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 1 if leaks else 0, done.stdout + done.stderr)
         self.assertIn(f"leaks found: {leaks}" if leaks else "no leaks found", done.stderr)
 

@@ -12,7 +12,7 @@ def read(path):
 
 class SameVersion(unittest.TestCase):
     def test_the_image_builds_with_the_rust_that_the_tests_use(self):
-        tested = re.search(r'channel = "(.+)"', read("rust-toolchain.toml"))[1]
+        tested = re.findall(r'channel = "(.+)"', read("rust-toolchain.toml"))[0]
         self.assertIn(f"FROM rust:{tested}-", read("backend/Dockerfile"))
 
     def test_the_image_builds_with_the_node_that_the_tests_use(self):

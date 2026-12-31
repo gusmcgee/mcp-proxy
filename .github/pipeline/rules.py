@@ -205,7 +205,7 @@ def judge(change, config):
 
 
 def git(repo, *args):
-    done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True)
+    done = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args], capture_output=True, check=False)
     if done.returncode:
         raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace')}")
     return done.stdout.decode(errors="surrogateescape")

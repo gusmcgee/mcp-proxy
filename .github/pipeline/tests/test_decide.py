@@ -94,8 +94,11 @@ class Comment(unittest.TestCase):
         self.assertLess(len(self.write("Blocked", [], [finding(why="x" * 9000)] * 15)), 65536)
 
 
+REVIEWED_WITHOUT_FINDINGS = reviewed(code=NOTHING)
+
+
 class Main(unittest.TestCase):
-    def run_it(self, *mode, pull=None, tests="success", gate_text=None, answers=reviewed(code=NOTHING), comment_error=None):
+    def run_it(self, *mode, pull=None, tests="success", gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None):
         self.said = []
 
         def comment(*call):

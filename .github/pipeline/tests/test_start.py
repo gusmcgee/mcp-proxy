@@ -55,10 +55,10 @@ class Tests(unittest.TestCase):
 class Find(unittest.TestCase):
     def test_it_takes_exactly_one_pull_request_and_never_looks_up_a_copys_branch(self):
         for pulls, found in [([{"number": 4}], {"number": 4}), ([], None), ([{"number": 4}, {"number": 5}], None)]:
-            asked = []
-            self.assertEqual(start.find(lambda path: asked.append(path) or pulls, "me/app", "work"), found)
-            self.assertIn("head=me%3Awork", asked[0])
-            self.assertIn("base=main", asked[0], "one into another branch would count for `main` once its target changes")
+            get = mock.Mock(return_value=pulls)
+            self.assertEqual(start.find(get, "me/app", "work"), found)
+            self.assertIn("head=me%3Awork", get.call_args_list[0].args[0])
+            self.assertIn("base=main", get.call_args_list[0].args[0], "one into another branch would count for `main` once its target changes")
 
     def test_an_issue_that_only_a_commit_closes_is_read_too(self):
         asked = []

@@ -18,7 +18,7 @@ class CheckAll(unittest.TestCase):
             file.flush()
             return subprocess.run(
                 [sys.executable, SCRIPT, "--list", file.name, *args],
-                capture_output=True, text=True,
+                capture_output=True, text=True, check=False,
             )
 
     def test_passes_when_every_check_passes(self):

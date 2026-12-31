@@ -28,7 +28,7 @@ class AppFailed(Exception):
 
 def docker(*args):
     without_the_reviewers_token = {name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST") if name in os.environ}
-    return subprocess.run(["docker", *args], capture_output=True, text=True, errors="replace", env=without_the_reviewers_token)
+    return subprocess.run(["docker", *args], capture_output=True, text=True, errors="replace", env=without_the_reviewers_token, check=False)
 
 
 def read_where_only_the_change_is(repo, files):
@@ -105,7 +105,7 @@ def start(repo, config):
     opened = subprocess.run(
         ["docker", "run", "--rm", "--network", DASHBOARD_NETWORK, "--env", f"ADDRESS={ADDRESS}", "--env", f"PASSWORD={MADE_UP_PASSWORD}", "--env", f"CODE={codes[-1]}",
          "--volume", f"{HERE}/sign_in.js:/app/sign_in.js:ro", "--entrypoint", "node", config["browser"], "/app/sign_in.js"],
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, check=False,
     )
     if opened.returncode == 2:
         raise AppFailed(opened.stdout[-3000:])

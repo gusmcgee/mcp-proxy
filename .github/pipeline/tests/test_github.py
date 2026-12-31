@@ -1,6 +1,7 @@
 import io
 import sys
 import unittest
+from email.message import Message
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -14,7 +15,7 @@ class Call(unittest.TestCase):
         def answer(request, timeout):
             code = status_codes[urlopen.call_count - 1]
             if code != 200:
-                raise HTTPError("x", code, "no", {}, None)
+                raise HTTPError("x", code, "no", Message(), None)
             return io.BytesIO(b"{}")
         with mock.patch.object(github.urllib.request, "urlopen", side_effect=answer) as urlopen, \
                 mock.patch.object(github.time, "sleep"), mock.patch.dict("os.environ", GH_TOKEN="t"):
@@ -37,7 +38,7 @@ class Call(unittest.TestCase):
 
 class Comment(unittest.TestCase):
     def comment(self, fails=False):
-        calls = []
+        calls: list[tuple[str, str] | str] = []
 
         def call(method, path, data=None, safe_to_repeat=False):
             calls.append((method, path.split("/")[-1]))

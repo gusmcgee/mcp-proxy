@@ -33,7 +33,7 @@ class CloudSetup(unittest.TestCase):
         self.set_up()
 
     def run_in(self, folder, *command):
-        done = subprocess.run(command, cwd=folder, env=self.env, capture_output=True, text=True)
+        done = subprocess.run(command, cwd=folder, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
@@ -98,7 +98,7 @@ class CloudSetup(unittest.TestCase):
         self.assertIn("backend: cargo clippy --all-targets --locked", calls)
         self.assertIn("backend: cargo test --no-run --locked", calls)
         self.assertRegex(calls, r"docker build .*test-servers\n")
-        postgres = re.search(r'"(postgres:.+)"', (ROOT / "backend/tests/common/mod.rs").read_text())[1]
+        postgres = re.findall(r'"(postgres:.+)"', (ROOT / "backend/tests/common/mod.rs").read_text())[0]
         self.assertIn(f"docker pull {postgres}\n", calls)
 
     def test_later_builds_find_what_was_built(self):
