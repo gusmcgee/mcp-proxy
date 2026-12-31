@@ -7,7 +7,7 @@ from fnmatch import fnmatch
 from run_tests import WRITTEN, read_list
 
 CODE = ["*.rs", "*.py", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"]
-ADDED, COPIED, DELETED, MODIFIED, MOVED = "A", "C", "D", "M", "R"
+ADDED, DELETED, MODIFIED, MOVED = "A", "D", "M", "R"
 
 
 @dataclass
@@ -130,7 +130,7 @@ def coverage(change, config):
     if left:
         yield (
             "blocked",
-            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}` in this pull request.",
+            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, and its name to a job in `.github/workflows/ci.yml`, in this pull request.",
         )
 
 
@@ -165,14 +165,7 @@ def protected(change, config):
     kept = all(check in (change.new_checks or []) for check in change.old_checks or [])
     if not kept or change.new_checks is None:
         yield "ask", "It removes or changes an existing check."
-    paths = sorted(
-        {
-            path
-            for f in change.files
-            for path in f.paths
-            if matches(path, config["protected"]) and path != config["checks"]
-        }
-    )
+    paths = sorted({path for f in change.files for path in f.paths if matches(path, config["protected"])})
     if paths:
         more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
         yield "ask", f"It changes files that decide how changes are judged: {', '.join(map(quote, paths[:5]))}{more}."
@@ -213,7 +206,10 @@ def stored_data(change, config):
         added = SQL_COMMENT.sub("", "\n".join(f.added))
         if matches(f.path, config["migrations"]):
             if f.status != ADDED:
-                yield "ask", f"It changes or deletes the existing migration {quote(f.old_path or f.path)}."
+                yield (
+                    "ask",
+                    f"It changes or deletes the existing migration {quote(f.old_path or f.path)}. An app that already ran it refuses to start if its text changed.",
+                )
             if found := DELETES_DATA.search(added):
                 yield "ask", f"It deletes stored data in {quote(f.path)}: {quote(found[0])}"
         elif found := DELETES_DATA_IN_CODE.search(added):
@@ -226,7 +222,10 @@ def quote(text):
 
 def pick_reviewers(change, config):
     shown = set(change.old_list) - set(change.new_list) or any(
-        matches(f.path, config["screens"]) and f.status != DELETED for f in change.files
+        matches(f.path, config["screens"])
+        and not matches(f.path, config["tests"] + config["protected"])
+        and f.status != DELETED
+        for f in change.files
     )
     return ["code", "app"] if config["app"] and shown else ["code"]
 
@@ -292,7 +291,7 @@ def load(repo, base, head, config, body, issues):
             break
         _, new_mode, _, _, status = info[1:].split(" ")
         first = next(fields)
-        moved = status[0] in (MOVED, COPIED)
+        moved = status[0] == MOVED
         f = File(next(fields) if moved else first, first if moved else None, status[0])
         f.link = new_mode in ("120000", "160000")
         if not is_picture(repo, [start, head], f.paths):

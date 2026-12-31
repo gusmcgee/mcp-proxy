@@ -14,7 +14,8 @@
     "rust-toolchain*", "*rustfmt.toml", "*clippy.toml", "nextest.toml", "playwright.config.*", "vitest.config.*",
     "osv-scanner.toml", ".gitleaks.toml", ".gitleaksignore", "/docs/design.md",
     ".python-version*", ".node-version", "uv.toml", "pyproject.toml", ".venv/",
-    "ruff.toml", ".ruff.toml", "ty.toml", ".prettierrc*", "prettier.config.*", ".prettierignore", ".editorconfig"
+    "ruff.toml", ".ruff.toml", "ty.toml", ".prettierrc*", "prettier.config.*", ".prettierignore", ".editorconfig",
+    ".oxlintrc.json", "oxlint.config.*"
   ],
   "manifests": ["Cargo.toml", "package.json"],
   "plans": ["/docs/superpowers/plans/"],

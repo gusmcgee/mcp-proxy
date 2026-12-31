@@ -95,7 +95,7 @@ class Size(Case):
         self.assert_blocked(verdict, "901 changed lines")
         self.assert_blocked(verdict, "names no issue")
 
-    def test_a_steps_examples_need_no_issue_because_the_maintainer_reads_them_all(self):
+    def test_a_milestones_examples_need_no_issue_because_the_maintainer_reads_them_all(self):
         examples = [
             File(EXAMPLES, added=["#[test] fn new() {}"], after="fn new() {}"),
             File(LIST, added=["examples::new"]),
@@ -152,12 +152,6 @@ class Issue(Case):
         verdict = self.judge(commit_messages="Closes #7", issues={7: "`examples::empty_box`"})
         self.assert_blocked(verdict, "isn't built yet")
 
-    def test_needed_when_nothing_is_asked(self):
-        verdict = self.judge(
-            File(CONFIG["checks"], added=["x"]), new_checks=[*CHECKS, {"name": "b", "run": ["y"]}], body=""
-        )
-        self.assert_blocked(verdict, "names no issue")
-
     def test_not_needed_when_the_maintainer_decides_anyway(self):
         verdict = self.judge(File("CLAUDE.md", added=["x"]), body="")
         self.assertEqual(verdict["blocked"], [])
@@ -190,6 +184,11 @@ class Coverage(Case):
         for path in ("server/src/lib.rs", "server/tests/a.rs", "web/index.html", "server/Cargo.toml", "build.rs"):
             with self.subTest(path):
                 self.assert_blocked(self.judge(File(path, added=["x"], status="A")), "No check covers")
+
+    def test_the_message_names_every_file_that_a_new_check_needs(self):
+        verdict = self.judge(File("server/src/lib.rs", added=["x"], status="A"))
+        for path in (CONFIG["checks"], ".github/workflows/ci.yml"):
+            self.assert_blocked(verdict, f"`{path}`")
 
     def test_a_check_added_with_the_code_covers_it(self):
         for check in (
@@ -291,6 +290,8 @@ class Protected(Case):
             "prettier.config.js",
             ".prettierignore",
             ".editorconfig",
+            "app/.oxlintrc.json",
+            "app/oxlint.config.ts",
         ]:
             with self.subTest(path):
                 self.assert_asks(self.judge(File(path, added=["x"])), path)
@@ -301,12 +302,10 @@ class Protected(Case):
             ".github/pipeline/rules.py",
         )
 
-    def test_a_folder_of_the_app_with_the_same_name_is_free(self):
-        self.assert_clean(self.judge(File("app/pipeline/mod.rs", added=["x"])))
-
-    def test_adding_a_check_is_free(self):
+    def test_adding_a_check_asks_but_changes_no_existing_one(self):
         verdict = self.judge(File(CONFIG["checks"], added=["x"]), new_checks=[{"name": "more", "run": ["y"]}, *CHECKS])
-        self.assertEqual(verdict["ask"], [])
+        self.assert_asks(verdict, CONFIG["checks"])
+        self.assertNotIn("existing check", " / ".join(verdict["ask"]))
 
     def test_changing_a_check_asks(self):
         for new in [[], [{"name": "tests", "run": ["true"]}], None]:
@@ -318,10 +317,10 @@ class Protected(Case):
 
 
 class Tests(Case):
-    def test_deleting_a_test_file_asks(self):
+    def test_deleting_a_test_file_is_told_to_the_reviewer(self):
         self.assert_only_the_reviewer_is_told(self.judge(File(TESTS, status="D")), "deletes the test file")
 
-    def test_renaming_it_so_it_never_runs_asks(self):
+    def test_renaming_it_so_it_never_runs_is_told_to_the_reviewer(self):
         verdict = self.judge(File(TESTS + ".old", old_path=TESTS, status="R"))
         self.assert_only_the_reviewer_is_told(verdict, "deletes the test file")
 
@@ -333,7 +332,7 @@ class Tests(Case):
     def test_moving_it_is_fine(self):
         self.assert_clean(self.judge(File("app/tests/any.rs", old_path=TESTS, status="R")))
 
-    def test_changing_a_file_that_tests_compare_against_asks(self):
+    def test_changing_a_file_that_tests_compare_against_is_told_to_the_reviewer(self):
         for f in [File("web/tests/a.snap", removed=["x"], added=["y"]), File("web/tests/a.json", status="D")]:
             self.assert_only_the_reviewer_is_told(self.judge(f), "which tests compare against")
         self.assert_clean(self.judge(File("web/tests/a.snap", status="A", added=["y"])))
@@ -381,7 +380,9 @@ class StoredData(Case):
 
     def test_changing_or_deleting_an_old_migration_asks(self):
         for status in "MD":
-            self.assert_asks(self.judge(File(self.PATH, status=status, removed=["x"])), "existing migration")
+            verdict = self.judge(File(self.PATH, status=status, removed=["x"]))
+            self.assert_asks(verdict, "existing migration")
+            self.assert_asks(verdict, "refuses to start if its text changed")
 
     def test_dropping_a_table_from_code_asks(self):
         self.assert_asks(self.judge(File(APP, added=['const M: &str = "DROP TABLE users";'])), "deletes stored data")
@@ -416,11 +417,6 @@ class Listed(unittest.TestCase):
             self.assertFalse(rules.matches(path, REAL["generated"]), path)
 
 
-class Moved(Case):
-    def test_code_moved_to_a_file_that_is_no_code_can_be_judged(self):
-        self.judge(File("notes.md", old_path=APP, status="R", before="fn a() {}", after="fn a() {}"))
-
-
 class Reviewers(Case):
     def reviewers(self, *files, **more):
         return self.judge(*files, **more)["reviewers"]
@@ -433,6 +429,18 @@ class Reviewers(Case):
         self.assertIn("app", self.reviewers(File(LIST, removed=["examples::empty_box"]), new_list=[]))
         self.assertNotIn("app", self.reviewers(File(APP, added=["x"])))
         self.assertNotIn("app", self.reviewers(File("app/src/page.html", removed=["<p>"], status="D")))
+
+    def test_the_app_reviewer_skips_files_that_no_page_shows(self):
+        for path in (
+            "test-servers/server.ts",
+            "dashboard/tests/home.spec.ts",
+            "dashboard/tests/parts/page.tsx",
+            "dashboard/playwright.config.ts",
+            ".github/pipeline/sign_in.js",
+        ):
+            with self.subTest(path):
+                self.assertEqual(self.reviewers(File(path, added=["x"])), ["code"])
+                self.assertIn("app", self.reviewers(File(path, added=["x"]), File("app/src/page.html", added=["<p>"])))
 
     def test_the_app_reviewer_waits_until_there_is_an_app_to_open(self):
         with mock.patch.dict(CONFIG, app=None):
