@@ -36,7 +36,9 @@ export function Profile({ id, name, url, apps, servers }: Api.Profile) {
             {servers.map((server) => (
               <li key={server.name} className={`${COLUMNS} items-baseline py-1.5 hover:bg-card sm:pb-[5px]`}>
                 <p className="font-semibold wrap-anywhere">{server.name}</p>
-                <p className="font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground">{server.url.replace(/^https:\/\//, "")}</p>
+                <p className="font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground">
+                  {server.url.replace(/^https:\/\//, "")}
+                </p>
               </li>
             ))}
           </ul>

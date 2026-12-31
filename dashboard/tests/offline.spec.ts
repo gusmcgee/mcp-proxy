@@ -2,7 +2,13 @@ import { expect, type Page, test } from "@playwright/test";
 import { fake } from "./fake";
 
 const PAGE = "/approve?client_id=made-up";
-const approval = { says: "Claude Code", name: "Claude Code", profile: "trip", returns_to: "http://127.0.0.1:5555/", logins: [] };
+const approval = {
+  says: "Claude Code",
+  name: "Claude Code",
+  profile: "trip",
+  returns_to: "http://127.0.0.1:5555/",
+  logins: [],
+};
 
 const approve = (page: Page) => page.getByRole("button", { name: "Approve", exact: true });
 
@@ -24,7 +30,10 @@ test("a button pressed offline says that it didn't work, and nothing is sent lat
   expect(asked("POST /api/approval")).toBe(0);
 });
 
-test("offline, the page still asks a proxy that it can reach, such as one on the same computer", async ({ context, page }) => {
+test("offline, the page still asks a proxy that it can reach, such as one on the same computer", async ({
+  context,
+  page,
+}) => {
   const backend = await fake(page, { approval });
   await page.goto(PAGE);
   await expect(approve(page)).toBeEnabled();

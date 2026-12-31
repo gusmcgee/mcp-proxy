@@ -27,7 +27,10 @@ async function withBackend(status: number, answer: object | null, visit: () => P
 }
 
 test("the backend's answers and refusals reach the page as they are", async ({ request }) => {
-  for (const [status, answer] of [[200, { state: "signed_out" }], [403, { error: "That's not the password." }]] as const) {
+  for (const [status, answer] of [
+    [200, { state: "signed_out" }],
+    [403, { error: "That's not the password." }],
+  ] as const) {
     const requests = await withBackend(status, answer, async () => {
       const response = await request.get("/api/state?a=%2B&a=2");
       expect(response.status()).toBe(status);
@@ -77,9 +80,15 @@ test("every address is a page that nothing foreign can use", async ({ request })
     expect(page.status()).toBe(200);
     expect(await page.text()).toContain("<title>mcp-proxy</title>");
     const headers = page.headers();
-    expect(headers).toMatchObject({ "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "cache-control": "no-cache" });
+    expect(headers).toMatchObject({
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-cache",
+    });
     const policy = headers["content-security-policy"]?.split("; ");
-    expect(policy).toEqual(expect.arrayContaining(["default-src 'none'", "script-src 'self'", "frame-ancestors 'none'"]));
+    expect(policy).toEqual(
+      expect.arrayContaining(["default-src 'none'", "script-src 'self'", "frame-ancestors 'none'"]),
+    );
     expect(policy?.join()).not.toMatch(/unsafe|https?:|data:|\*/);
   }
 });
@@ -95,7 +104,9 @@ test("only files that exist are kept for good", async ({ request }) => {
 
 test("the styles only use files, because the security policy refuses everything else", async ({ request }) => {
   const styles = /\/assets\/[^"]+\.css/.exec(await (await request.get("/")).text())![0];
-  const addresses = [...(await (await request.get(styles)).text()).matchAll(/url\(([^)]*)\)/g)].map(([, address]) => address);
+  const addresses = [...(await (await request.get(styles)).text()).matchAll(/url\(([^)]*)\)/g)].map(
+    ([, address]) => address,
+  );
   expect(addresses).not.toEqual([]);
   for (const address of addresses) expect(address).toMatch(/^\/assets\//);
 });
@@ -108,8 +119,11 @@ test("the secrets in an approval link and of the session stay out of the log", a
   });
   answer.resume();
   expect(answer.statusCode).toBe(502);
-  const log = execFileSync("docker", ["logs", "mcp-proxy-dashboard-test"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-    + execFileSync("sh", ["-c", "docker logs mcp-proxy-dashboard-test 2>&1 >/dev/null"], { encoding: "utf8" });
+  const log =
+    execFileSync("docker", ["logs", "mcp-proxy-dashboard-test"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }) + execFileSync("sh", ["-c", "docker logs mcp-proxy-dashboard-test 2>&1 >/dev/null"], { encoding: "utf8" });
   expect(log).toContain('"status":502');
   expect(log).not.toContain(secret);
 });

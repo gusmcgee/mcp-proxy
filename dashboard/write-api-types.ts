@@ -17,9 +17,18 @@ type Operation = {
   requestBody?: Content;
   responses: Record<string, Content>;
 };
-type Description = { paths: Record<string, Record<string, Operation>>; components: { schemas: Record<string, Schema> } };
+type Description = {
+  paths: Record<string, Record<string, Operation>>;
+  components: { schemas: Record<string, Schema> };
+};
 
-const SIMPLE: Record<string, string> = { string: "string", boolean: "boolean", integer: "number", number: "number", null: "null" };
+const SIMPLE: Record<string, string> = {
+  string: "string",
+  boolean: "boolean",
+  integer: "number",
+  number: "number",
+  null: "null",
+};
 
 function written(schema: Schema): string {
   if (schema.$ref) return schema.$ref.replace("#/components/schemas/", "");
@@ -34,7 +43,10 @@ function written(schema: Schema): string {
 }
 
 function fields(all: Record<string, Schema>, required: string[] = []) {
-  const lines = Object.entries(all).map(([name, schema]) => `${comment(schema.description, "  ")}  ${name}${required.includes(name) ? "" : "?"}: ${written(schema)};\n`);
+  const lines = Object.entries(all).map(
+    ([name, schema]) =>
+      `${comment(schema.description, "  ")}  ${name}${required.includes(name) ? "" : "?"}: ${written(schema)};\n`,
+  );
   return `{\n${lines.join("")}}`;
 }
 
@@ -55,7 +67,9 @@ function requestType({ parameters = [], requestBody, responses }: Operation) {
 }
 
 const cargo = ["run", "--quiet", "--locked", "--bin", "openapi"];
-const description = JSON.parse(execFileSync("cargo", cargo, { cwd: `${import.meta.dirname}/../backend`, encoding: "utf8" })) as Description;
+const description = JSON.parse(
+  execFileSync("cargo", cargo, { cwd: `${import.meta.dirname}/../backend`, encoding: "utf8" }),
+) as Description;
 
 let text = "// Written by write-api-types.ts. Don't change it by hand.\n\n";
 for (const [name, schema] of Object.entries(description.components.schemas)) {

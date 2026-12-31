@@ -28,10 +28,38 @@ test("the first visit sets the password, and a double click sends the code only 
 });
 
 for (const { request, state, status, sentence, fields, name } of [
-  { request: "POST /api/password", state: "first_visit", status: 403, sentence: "Use the newest one.", fields: ["One-time code", "New password"], name: "Set password" },
-  { request: "POST /api/password", state: "first_visit", status: 422, sentence: "Use at least 8 characters.", fields: ["One-time code", "New password"], name: "Set password" },
-  { request: "POST /api/session", state: "signed_out", status: 403, sentence: "That's not the password.", fields: ["Password"], name: "Sign in" },
-  { request: "POST /api/session", state: "signed_out", status: 429, sentence: "Too many tries. Wait a minute.", fields: ["Password"], name: "Sign in" },
+  {
+    request: "POST /api/password",
+    state: "first_visit",
+    status: 403,
+    sentence: "Use the newest one.",
+    fields: ["One-time code", "New password"],
+    name: "Set password",
+  },
+  {
+    request: "POST /api/password",
+    state: "first_visit",
+    status: 422,
+    sentence: "Use at least 8 characters.",
+    fields: ["One-time code", "New password"],
+    name: "Set password",
+  },
+  {
+    request: "POST /api/session",
+    state: "signed_out",
+    status: 403,
+    sentence: "That's not the password.",
+    fields: ["Password"],
+    name: "Sign in",
+  },
+  {
+    request: "POST /api/session",
+    state: "signed_out",
+    status: 429,
+    sentence: "Too many tries. Wait a minute.",
+    fields: ["Password"],
+    name: "Sign in",
+  },
 ] as const) {
   test(`${name} says why it was refused with ${status}, and can be tried again`, async ({ page }) => {
     const backend = await fake(page, { state, refuse: { [request]: [status, sentence] } });
@@ -132,7 +160,11 @@ for (const { state, fields, name } of [
   { state: "first_visit", fields: ["One-time code", "New password"], name: "Set password" },
   { state: "signed_out", fields: ["Password"], name: "Sign in" },
 ] as const) {
-  test(`after "${name}" you stay signed in, in new tabs too, and only one header says so`, async ({ page, context, baseURL }) => {
+  test(`after "${name}" you stay signed in, in new tabs too, and only one header says so`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
     await fake(page, { state });
     const sent: string[] = [];
     page.on("request", (request) => {

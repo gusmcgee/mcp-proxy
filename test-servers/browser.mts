@@ -16,10 +16,13 @@ function within(page: Page, { section, item }: Instruction): Page | Locator {
 const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = {
   open: ({ value }) => page.goto(value!).then(() => null),
   fill: ({ name, value }) => page.getByLabel(name!, { exact: true }).fill(value!),
-  press: (instruction) => within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).click(),
+  press: (instruction) =>
+    within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).click(),
   follow: ({ name }) => page.getByRole("link", { name, exact: true }).click(),
   pick: async (instruction) => {
-    await within(page, instruction).getByRole("button", { name: /^More for / }).click();
+    await within(page, instruction)
+      .getByRole("button", { name: /^More for / })
+      .click();
     await page.getByRole("menuitem", { name: instruction.name, exact: true }).click();
   },
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
@@ -44,7 +47,10 @@ for await (const line of createInterface(process.stdin)) {
   try {
     console.log(JSON.stringify({ done: (await actions[instruction.do](instruction)) ?? null }));
   } catch (error) {
-    const text = await page.locator("body").innerText().catch(() => "");
+    const text = await page
+      .locator("body")
+      .innerText()
+      .catch(() => "");
     console.log(JSON.stringify({ failed: `${error}\nThe page at ${page.url()} says:\n${text}` }));
   }
 }

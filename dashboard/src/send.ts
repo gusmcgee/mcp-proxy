@@ -2,7 +2,10 @@ import { useMutation } from "@tanstack/react-query";
 import { useId } from "react";
 import { queryClient } from "./api";
 
-export function useSend<Input = void, Result = unknown>(change: (input: Input) => Promise<Result>, whenStillOnThePage?: (result: Result) => unknown) {
+export function useSend<Input = void, Result = unknown>(
+  change: (input: Input) => Promise<Result>,
+  whenStillOnThePage?: (result: Result) => unknown,
+) {
   const mutationKey = [useId()];
   const { mutate, isPending, error } = useMutation({ mutationKey, mutationFn: change });
   function send(input: Input) {
