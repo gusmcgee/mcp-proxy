@@ -26,10 +26,10 @@ AI agents write and review the code here, and no person reads it. So the tests a
    uv run .github/pipeline/formatting.py
    ```
 
-5. Before you push, run every check. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
+5. Before you push, run the checks your change could break, with the names from [checks.json](.github/pipeline/checks.json). GitHub runs all of them before a merge. They need [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
 
    ```sh
-   uv run .github/pipeline/check_all.py
+   uv run .github/pipeline/check_all.py NAME
    ```
 
 [.github/pipeline/README.md](.github/pipeline/README.md) explains what checks and merges a pull request, and when the maintainer is asked.
