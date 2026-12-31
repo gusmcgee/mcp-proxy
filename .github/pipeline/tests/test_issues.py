@@ -9,8 +9,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import issues
 
-NOW = datetime(2026, 1, 2, tzinfo=UTC)
-
 
 def milestone(number, state="open", closed_at=None):
     return {"number": number, "title": f"Milestone {number}", "state": state, "closed_at": closed_at}
@@ -173,9 +171,8 @@ class Main(unittest.TestCase):
         return said.getvalue()
 
     def test_it_does_not_offer_the_next_milestone_while_the_last_one_waits_for_its_review(self):
-        found = {**issue(7, 2), "updated_at": "2020-01-01T00:00:00Z"}
         self.assertRegex(
-            self.say([], [closed(1), found], [milestone(1), milestone(2)]), r"^First: .*Review the whole app.*\n$"
+            self.say([], [closed(1), issue(7, 2)], [milestone(1), milestone(2)]), r"^First: .*Review the whole app.*\n$"
         )
 
     def test_it_does_not_offer_the_next_milestone_before_the_last_one_is_released(self):
@@ -240,7 +237,6 @@ class Main(unittest.TestCase):
             "title": "Old",
             "body": "",
             "updated_at": "2020-01-01T00:00:00Z",
-            "base": {"ref": "main"},
             "head": {"sha": "abc", "repo": {"full_name": "me/app"}},
         }
         self.assertIn("First: pull request #4, Old.", self.say([pull], []))
@@ -263,8 +259,7 @@ class Main(unittest.TestCase):
             "updated_at": "2020-01-01T00:00:00Z",
             "head": {"ref": "work", "sha": "abc", "repo": {"full_name": "stranger/app"}},
         }
-        fresh = {**issue(7), "updated_at": datetime.now(UTC).isoformat()}
-        said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [fresh])
+        said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [issue(7)])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
 
 

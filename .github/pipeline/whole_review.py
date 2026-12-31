@@ -14,7 +14,7 @@ def reported(issues):
 
 def write_issue(finding, run):
     places = "\n".join(f"- {plain(place)}" for place in finding["places"])
-    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a milestone]({run}). It waits to be sorted. The rules for that are in CLAUDE.md."
+    body = f"{plain(finding['why'])}\n\n{places}\n\nFound by [the review at the end of a milestone]({run}). It waits to be sorted. `.github/pipeline/issues.py` says how."
     return {"title": plain(finding["title"])[:200], "body": body, "labels": ["triage"]}
 
 

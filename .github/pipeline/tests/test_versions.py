@@ -22,6 +22,11 @@ class SameVersion(unittest.TestCase):
         browser = json.loads(read(".github/pipeline/config.json"))["browser"]
         self.assertIn(f"FROM {browser} AS browser", read("test-servers/Dockerfile"))
 
+    def test_the_tests_use_the_postgres_that_the_app_runs(self):
+        image = r"postgres:\d\S*@sha256:\w+"
+        (tested,) = re.findall(image, read("backend/tests/common/mod.rs"))
+        self.assertEqual(set(re.findall(image, read("compose.yaml"))), {tested})
+
 
 if __name__ == "__main__":
     unittest.main()

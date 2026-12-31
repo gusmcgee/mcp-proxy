@@ -371,7 +371,7 @@ The maintainer approves each milestone's examples before it's built. Each one be
 
 ### Add servers on a dashboard
 
-All of them use made-up test servers. Servers that need a sign-in and ones on `localhost` come with the next milestone, so the fourth example is only for now. The examples about apps and approval prompts wait for app sign-in, which comes with it too.
+All of them use made-up test servers. Servers that need a sign-in and ones on `localhost` come with the next milestone, so the fourth example is only for now.
 
 **The dashboard**
 
@@ -400,7 +400,7 @@ All of them use made-up test servers. Servers that need a sign-in and ones on `l
 
 ### Sign in to any server, with several accounts
 
-It's built in parts, and the maintainer approves each part's examples before that part is built. The first part connects apps, which makes the examples above pass that wait for app sign-in.
+It's built in parts, and the maintainer approves each part's examples before that part is built.
 
 ## Stack
 

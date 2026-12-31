@@ -56,7 +56,7 @@ def docker(*args):
 
 
 def read_where_only_the_change_is(repo, files):
-    settings = {"PUBLIC_ADDRESS": "http://localhost", "DASHBOARD_PORT": "8080"}
+    settings = {"DASHBOARD_PORT": "8080"}
     done = docker(
         "run",
         "--rm",

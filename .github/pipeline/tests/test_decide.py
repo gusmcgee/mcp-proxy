@@ -175,9 +175,11 @@ class Main(unittest.TestCase):
         self.output.assert_called_once_with("decision", "Waits for the maintainer")
 
     def test_nothing_is_said_about_a_change_that_moved_on(self):
+        blocked = json.dumps(gate([], blocked=["Too big."]))
         for pull in ({"head": {"sha": "new"}}, {"base": {"ref": "other"}}, {"state": "closed"}):
             for mode in ((), ("approved",)):
                 self.assertIsNone(self.run_it(*mode, pull=pull), pull)
+            self.assertIsNone(self.run_it(pull=pull, gate_text=blocked), pull)
 
     def test_an_edited_description_starts_the_tests_again_and_drops_a_pass(self):
         for mode in ((), ("approved",)):
@@ -186,7 +188,9 @@ class Main(unittest.TestCase):
             self.assertIsNone(self.run_it(*mode, tests=None))
 
     def test_the_button_passes_it(self):
-        self.assertEqual(self.run_it("approved"), "success")
+        question = json.dumps(gate(ask=["Design."]))
+        self.assertEqual(self.run_it(gate_text=question), "pending")
+        self.assertEqual(self.run_it("approved", gate_text=question), "success")
 
     def test_failed_tests_are_said(self):
         self.assertEqual(

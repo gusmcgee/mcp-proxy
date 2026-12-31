@@ -20,7 +20,7 @@ Review's jobs, in order:
 
 **What makes the status "Claude's review" green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". It's only given to pull requests into `main`. It belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
 
-**Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for a fix first.
+**Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for an issue about it.
 
 **Running an old review again does nothing,** because the description or the result may have changed since. Start a new one instead.
 

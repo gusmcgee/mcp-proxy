@@ -39,6 +39,8 @@ Now, each copy of the app has one user, who can have several logins to one serve
 
 Don't write comments: they go stale quietly, while wrong code and tests fail loudly. Say it with a name, a type, a test, or the text of an error, a log line or a workflow step. The only exception is a constraint from outside this repo, such as a library's bug, a limit of GitHub or a protocol's rule, when it forces code that would otherwise look wrong. How our own code works is never a reason for a comment.
 
+Never edit a merged migration, not even its comments: the app then refuses to start on an existing database.
+
 ## Working alone
 
 The skills expect someone who answers. Here nobody does, so these rules come before theirs:
@@ -77,6 +79,6 @@ Whoever wrote the example tests doesn't build the code for them.
 - Use `frontend-design` when you draw or change a page. Where it disagrees with "Look" in `docs/design.md`, the design wins.
 - Before you write a route, read TanStack Router's guides for the installed version: `dashboard/node_modules/@tanstack/{react-router,router-core}/skills/`. Our routes are written in code and listed in `dashboard/src/main.tsx`, not generated from files.
 
-Hooks don't run in Claude's cloud threads, so this line does what the hook of the Superpowers plugin would:
+Claude Code's hooks don't run in its cloud threads, so this line does what the hook of the Superpowers plugin would:
 
 @.claude/skills/using-superpowers/SKILL.md

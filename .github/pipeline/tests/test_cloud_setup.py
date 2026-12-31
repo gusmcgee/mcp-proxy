@@ -107,8 +107,6 @@ class CloudSetup(unittest.TestCase):
         self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", MAINTAINER])
 
     def test_failed_downloads_dont_stop_a_thread(self):
-        for program in ["cargo", "docker", "dockerd"]:
-            self.stand_in(program, "exit 1")
         self.set_up()
         self.assertIn("backend: cargo test --no-run", self.calls())
         self.assertEqual(self.commit("-m", "Add a thing"), ["Add a thing", "", MAINTAINER])

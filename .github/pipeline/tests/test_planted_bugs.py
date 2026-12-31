@@ -96,10 +96,11 @@ class PlantedInASmallRealProject(unittest.TestCase):
         self.assertIn("broken: the code doesn't compile", output)
 
     def test_a_test_that_fails_without_the_bug_proves_nothing(self):
+        needs_the_other_folder = patch("    number * 2", "    number * 3", must_fail="reads_the_other_folder")
+        _, output = self.run_with(tripled=needs_the_other_folder)
+        self.assertNotIn("doesn't pass without a planted bug", output)
         self.write("test-servers/answer", "41")
-        code, output = self.run_with(
-            tripled=patch("    number * 2", "    number * 3", must_fail="reads_the_other_folder")
-        )
+        code, output = self.run_with(tripled=needs_the_other_folder)
         self.assertEqual(code, 1, output)
         self.assertIn("reads_the_other_folder doesn't pass without a planted bug", output)
 

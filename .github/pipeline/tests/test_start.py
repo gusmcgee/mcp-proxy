@@ -124,7 +124,7 @@ class TakeBack(unittest.TestCase):
     def test_a_pass_ends_when_the_tests_start(self):
         for pull, calls in [
             (
-                {"head": {"sha": "abc"}, "base": {"ref": "main"}},
+                {"head": {"sha": "abc"}},
                 [mock.call("me/app", "abc", "Waits for the tests", "run")],
             ),
             (None, []),
@@ -139,13 +139,13 @@ class TakeBack(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def judge(self, tests=RUN, blocked=(), body="Part of #7", lost=(), comments=()):
+    def judge(self, tests=RUN, blocked=(), body="Part of #7", tests_changed=(), comments=()):
         pull, self.done = (
-            {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}, "base": {"ref": "main"}},
+            {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}},
             [],
         )
         change = mock.Mock(new_list=["examples::later"])
-        verdict = {"blocked": list(blocked), "ask": [], "tests": [*lost], "reviewers": ["code"]}
+        verdict = {"blocked": list(blocked), "ask": [], "tests": [*tests_changed], "reviewers": ["code"]}
         environment = {"REPOSITORY": "me/app", "BRANCH": "work", "RUN": "this run"}
 
         def did(name, result=None):
@@ -192,7 +192,7 @@ class Main(unittest.TestCase):
             self.assertEqual(found["reviewers"], [])
 
     def test_what_is_handed_on_fits_in_one_linux_setting(self):
-        found = self.judge(body="\U0001f600" * 60000, lost=["`talk` lost a check."] * 9000)
+        found = self.judge(body="\U0001f600" * 60000, tests_changed=["It deletes the test file `talk.rs`."] * 9000)
         self.assertLess(len(json.dumps(found["gate"])), 120_000)
 
     def test_an_earlier_review_is_handed_on_and_skips_no_reviewer(self):
