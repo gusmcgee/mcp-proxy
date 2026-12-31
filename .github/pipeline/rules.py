@@ -3,6 +3,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from pathlib import PurePosixPath
 
 from run_tests import WRITTEN, read_list
 
@@ -41,8 +42,9 @@ class Change:
 
 def matches(path, patterns):
     *folders, name = path.split("/")
+    path_and_folders = (PurePosixPath(path), *PurePosixPath(path).parents)
     return any(
-        (path + "/").startswith(pattern[1:] if pattern.endswith("/") else pattern[1:] + "/")
+        any(part.full_match(pattern.strip("/")) for part in path_and_folders)
         if pattern.startswith("/")
         else pattern[:-1] in folders
         if pattern.endswith("/")
@@ -130,7 +132,7 @@ def coverage(change, config):
     if left:
         yield (
             "blocked",
-            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, and its name to a job in `.github/workflows/ci.yml`, in this pull request.",
+            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, with the job it belongs to, in this pull request.",
         )
 
 
@@ -244,8 +246,10 @@ def judge(change, config):
         config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
     )
     without_issue_or_limit = config["plans"] + (without_app_code if verdict["ask"] else [])
-    if not all(matches(path, without_issue_or_limit) for f in change.files for path in f.paths):
+    paths = [path for f in change.files for path in f.paths]
+    if not all(matches(path, without_issue_or_limit) for path in paths):
         apply(size)
+    if not all(matches(path, without_issue_or_limit + config["docs"]) for path in paths):
         apply(issue)
     return verdict
 
