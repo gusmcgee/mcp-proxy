@@ -3,6 +3,7 @@ name = "backend"
 version = "0.1.0"
 edition = "2024"
 publish = false
+autotests = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -29,6 +30,10 @@ tracing-subscriber = "0.3.24"
 url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["time"] }
 utoipa-axum = "0.3.0"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [dev-dependencies]
 fastrand = "2.5.0"

@@ -1,4 +1,9 @@
 use super::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{ChildStdin, ChildStdout},
+    sync::Mutex,
+};
 
 pub fn outside() -> IpAddr {
     // Connecting a UDP socket sends nothing. It only picks the address to send from.
@@ -19,9 +24,35 @@ pub struct Request {
 
 const NO_KEY: &str = "";
 
+struct TestServers {
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+static SHARED: LazyLock<Mutex<TestServers>> = LazyLock::new(|| {
+    let arguments = ["--network=host", &*TEST_SERVERS, "node", "servers.ts"];
+    let (input, output) = start_for_all_tests("The container of test servers", &arguments);
+    let output = BufReader::new(output);
+    Mutex::new(TestServers { input, output })
+});
+
+fn tell(instruction: &Value) -> Value {
+    let mut servers = SHARED.lock().unwrap();
+    writeln!(servers.input, "{instruction}").unwrap();
+    let mut answer = String::new();
+    servers.output.read_line(&mut answer).unwrap();
+    serde_json::from_str(&answer).expect("the test servers have stopped")
+}
+
 pub struct TestServer {
-    container: Container,
+    port: u64,
     address: String,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        tell(&json!({ "stop": self.port }));
+    }
 }
 
 impl TestServer {
@@ -30,40 +61,34 @@ impl TestServer {
             .iter()
             .map(|account| (key_of(account), json!(account)))
             .collect();
-        Self::start_at("127.0.0.1", accounts, "ASKS=").await
+        Self::start_at("127.0.0.1", accounts, json!({})).await
     }
 
     pub async fn open() -> Self {
         let refuses_any_key = json!({ NO_KEY: "open" });
-        Self::start_outside(refuses_any_key, "ASKS=1").await
+        Self::start_outside(refuses_any_key, json!({ "asks": true })).await
     }
 
     pub async fn locked() -> Self {
-        Self::start_outside(json!({ key_of("work"): "work" }), "ASKS=1").await
+        Self::start_outside(json!({ key_of("work"): "work" }), json!({ "asks": true })).await
     }
 
     pub async fn routing() -> Self {
         let accounts = json!({ NO_KEY: "open", key_of("work"): "work" });
-        Self::start_outside(accounts, "ROUTES=1").await
+        Self::start_outside(accounts, json!({ "routes": true })).await
     }
 
-    async fn start_outside(accounts: Value, setting: &str) -> Self {
-        Self::start_at(&outside().to_string(), accounts, setting).await
+    async fn start_outside(accounts: Value, settings: Value) -> Self {
+        Self::start_at(&outside().to_string(), accounts, settings).await
     }
 
-    pub(super) async fn start_at(address: &str, accounts: Value, setting: &str) -> Self {
-        let container = Container::start(&[
-            &format!("--publish={address}::8000"),
-            &format!("--env=ACCOUNTS={accounts}"),
-            &format!("--env={setting}"),
-            &TEST_SERVERS,
-        ]);
-        let server = Self {
-            address: container.address(8000),
-            container,
-        };
-        wait_for("The test server", async || server.try_record().await).await;
-        server
+    pub(super) async fn start_at(address: &str, accounts: Value, settings: Value) -> Self {
+        let start = json!({ "address": address, "accounts": accounts, "settings": settings });
+        let port = tell(&json!({ "start": start }))["port"].as_u64().unwrap();
+        Self {
+            port,
+            address: format!("{address}:{port}"),
+        }
     }
 
     async fn try_record(&self) -> Option<Vec<Request>> {

@@ -29,6 +29,12 @@ class Parse(unittest.TestCase):
             {"examples::one_word": "ok", "examples::empty_box": "FAILED"},
         )
 
+    def test_names_a_test_by_its_file_when_one_program_holds_several(self):
+        output = cargo_prints("tests/all.rs", "examples::one_word ... ok", "store::one_word ... ok", "alone ... ok")
+        self.assertEqual(
+            run_tests.parse(output, 0), {"examples::one_word": "ok", "store::one_word": "ok", "all::alone": "ok"}
+        )
+
     def test_same_test_name_in_two_files_stays_apart(self):
         output = cargo_prints("tests/a.rs", "works ... ok") + cargo_prints("tests/b.rs", "works ... FAILED") + FAILURE
         self.assertEqual(run_tests.parse(output, 101), {"a::works": "ok", "b::works": "FAILED"})

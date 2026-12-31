@@ -22,7 +22,7 @@ WRITTEN = re.compile(
 def parse(output, exit_code) -> dict[str, str]:
     results = {}
     failed_programs = set()
-    program = None
+    program, path = None, ""
     expected = seen = cargo_says = 0
     finished = True
 
@@ -42,7 +42,8 @@ def parse(output, exit_code) -> dict[str, str]:
             expected += int(match[1])
             finished = False
         elif match := RESULT.match(line):
-            name = f"{program}::{match[1]}"
+            says_its_file = path.startswith("tests/") and "::" in match[1]
+            name = match[1] if says_its_file else f"{program}::{match[1]}"
             if name in results:
                 raise Unreadable(f"two tests are called {name}")
             results[name] = match[2]

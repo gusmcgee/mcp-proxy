@@ -50,7 +50,6 @@ def test(names, trial):
             "--tests",
             "--",
             "--test-threads=1",
-            "--exact",
             *names,
         ],
         cwd=trial / "backend",

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use axum::{
     Router,
@@ -12,7 +12,11 @@ use tokio::{net::TcpListener, sync::mpsc, time::timeout};
 const DAY: i64 = 24 * 60 * 60;
 
 async fn start() -> Proxy {
-    Proxy::start_with(&json!({ "logins": [], "profiles": [] })).await
+    start_on(empty_database().await).await
+}
+
+async fn start_on(database: Database) -> Proxy {
+    Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await
 }
 
 async fn state(proxy: &Proxy) -> Value {
@@ -88,7 +92,7 @@ async fn a_code_works_once_even_at_the_same_time() {
 
 #[tokio::test]
 async fn a_restart_makes_a_new_code() {
-    let mut proxy = start().await;
+    let mut proxy = start_on(postgres_of_its_own().await).await;
     let old = proxy.code();
     proxy.restart().await;
     let new = proxy.code();
@@ -198,7 +202,7 @@ async fn nobody_waits_longer_because_the_clock_was_set_back() {
 
 #[tokio::test]
 async fn a_session_ends() {
-    let mut proxy = start().await;
+    let mut proxy = start_on(postgres_of_its_own().await).await;
     let me = proxy.signed_in().await;
     let other = proxy.sign_in(PASSWORD).await.unwrap();
     assert_ne!(me.secret, other.secret);
@@ -371,12 +375,12 @@ async fn reset_during_a_sign_in(stop: StopSignIn) -> Result<Session, Reply> {
     ));
     let reset = async {
         let stopped = "exists (select from pg_stat_activity
-            where query like 'insert into sessions%' and wait_event = 'PgSleep')";
+            where datname = current_database() and query like 'insert into sessions%' and wait_event = 'PgSleep')";
         wait_for("Signing in", async || proxy.holds(stopped).then_some(())).await;
         thread::scope(|scope| {
             let reset = scope.spawn(|| proxy.reset_password());
             let waits = "exists (select from pg_stat_activity
-                where query like 'update dashboard%' and wait_event_type = 'Lock')";
+                where datname = current_database() and query like 'update dashboard%' and wait_event_type = 'Lock')";
             while !reset.is_finished() && !proxy.holds(waits) {}
             proxy.sql("insert into go_on default values");
             reset.join().unwrap();

@@ -22,7 +22,7 @@ impl TestServer {
             .iter()
             .map(|account| (key_of(account), json!(account)))
             .collect();
-        Self::start_at("127.0.0.1", accounts, "ASKS=1").await
+        Self::start_at("127.0.0.1", accounts, json!({ "asks": true })).await
     }
 }
 

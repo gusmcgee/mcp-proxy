@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use axum::{body::to_bytes, response::IntoResponse};
 use backend::api::Problem;

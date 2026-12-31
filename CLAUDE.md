@@ -31,6 +31,7 @@ Now, each copy of the app has one user, who can have several logins to one serve
 - Before you push, run the checks your change could break: `uv run .github/pipeline/check_all.py NAME`, with the names from `checks.json`. GitHub runs every check that the changed files need before a merge, so that's enough where a skill asks for the full test suite.
 - Run Python only through `uv run`, never `python3` or `pip`.
 - Every test must fail when the code it covers is wrong.
+- Test every behavior and edge case that matters, but don't test the same thing twice. Make tests, builds and CI as fast as you can without letting more bugs through.
 - A library has to earn its place: only common, well-supported ones, and only when they save more than a few lines. Say in the pull request what a new one does and why it's needed.
 - If the check for known security holes names a package, update it in your pull request, also if you didn't add it. If there's no fix yet, add an exception to an `osv-scanner.toml` next to the lock file.
 - If the check for forgotten keys finds a real one, tell the maintainer at once so that it gets replaced, and restart the branch without it. Deleting it in a later commit doesn't help. Allow a made-up one by its exact text in `.gitleaks.toml`.

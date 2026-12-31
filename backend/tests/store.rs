@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use backend::{
     callers::Caller,
@@ -601,9 +601,9 @@ async fn an_app_session_is_nobodys_until_it_is_given_to_one_app() {
     assert!(may_use(&owner).await);
 }
 
-async fn proxy_with_an_app() -> (Proxy, Session, SmallApp, Tokens) {
+async fn proxy_with_an_app(database: Database) -> (Proxy, Session, SmallApp, Tokens) {
     let profile = json!({ "id": PROFILE, "logins": [], "key": APP_KEY });
-    let proxy = Proxy::start_with(&json!({ "logins": [], "profiles": [profile] })).await;
+    let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [profile] })).await;
     let me = proxy.signed_in().await;
     let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &proxy.url()).await;
     (proxy, me, app, tokens)
@@ -611,7 +611,7 @@ async fn proxy_with_an_app() -> (Proxy, Session, SmallApp, Tokens) {
 
 #[tokio::test]
 async fn a_first_use_and_a_repeated_renewal_at_once_dont_deadlock() {
-    let (proxy, _, app, first) = proxy_with_an_app().await;
+    let (proxy, _, app, first) = proxy_with_an_app(postgres_of_its_own().await).await;
     let renewed = Tokens::from(&app.renew(&proxy, &first).await);
     proxy.sql(
         "create function wait_for_the_renewal() returns trigger language plpgsql as $$ begin
@@ -641,7 +641,7 @@ async fn a_first_use_and_a_repeated_renewal_at_once_dont_deadlock() {
 
 #[tokio::test]
 async fn the_last_use_of_an_app_is_written_down_once_a_minute() {
-    let (proxy, me, _, tokens) = proxy_with_an_app().await;
+    let (proxy, me, _, tokens) = proxy_with_an_app(empty_database().await).await;
     let last_use_after_a_call = async || {
         let reply = Proxy::list_tools(&proxy.url(), &tokens.access).await;
         assert_eq!(reply.status, 200, "{reply:?}");
@@ -657,7 +657,7 @@ async fn the_last_use_of_an_app_is_written_down_once_a_minute() {
 
 #[tokio::test]
 async fn the_cleaning_leaves_what_a_lost_answer_needs_to_be_repeated() {
-    let (mut proxy, _, app, first) = proxy_with_an_app().await;
+    let (mut proxy, _, app, first) = proxy_with_an_app(postgres_of_its_own().await).await;
     let lost = Tokens::from(&app.renew(&proxy, &first).await);
     proxy.wait(2 * 60 * 60);
     proxy.sql(

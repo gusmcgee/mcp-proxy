@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{old_app::OldApp, *};
 use futures_util::future::join_all;
@@ -9,11 +9,15 @@ const MINUTE: i64 = 60;
 const DAY: i64 = 24 * 60 * MINUTE;
 
 async fn start(server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
+    start_on(empty_database().await, server, profiles).await
+}
+
+async fn start_on(database: Database, server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
     let login = |id| json!({ "label": id, "url": server.url(), "key": key_of(id) });
     let profile = |id| json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")) });
     let logins: Vec<_> = profiles.iter().map(|id| login(*id)).collect();
     let profiles: Vec<_> = profiles.iter().map(|id| profile(*id)).collect();
-    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": profiles })).await;
+    let proxy = Proxy::start_on(database, &json!({ "logins": logins, "profiles": profiles })).await;
     let me = proxy.signed_in().await;
     (proxy, me)
 }
@@ -504,7 +508,7 @@ async fn an_approval_that_no_app_came_for_leaves_its_name() {
 #[tokio::test]
 async fn the_date_of_connecting_stays() {
     let server = TestServer::start(&["a"]).await;
-    let (mut proxy, me) = start(&server, &["a"]).await;
+    let (mut proxy, me) = start_on(postgres_of_its_own().await, &server, &["a"]).await;
     let url = proxy.profile_url("a");
     let (app, mut tokens) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
     let (_, forgotten) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
@@ -889,7 +893,7 @@ async fn it_never_visits_an_address_that_an_app_names() {
 #[tokio::test]
 async fn a_database_that_is_down_is_no_refusal() {
     let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start(&server, &["a"]).await;
+    let (proxy, me) = start_on(postgres_of_its_own().await, &server, &["a"]).await;
     let url = proxy.profile_url("a");
     let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
     let asking = app.ask(&url);
@@ -914,7 +918,7 @@ async fn a_database_that_is_down_is_no_refusal() {
 #[tokio::test]
 async fn no_access_is_ever_shown() {
     let server = TestServer::start(&["a", "b"]).await;
-    let (proxy, me) = start(&server, &["a", "b"]).await;
+    let (proxy, me) = start_on(postgres_of_its_own().await, &server, &["a", "b"]).await;
     let url = proxy.profile_url("a");
     let app = SmallApp::register(&proxy, "Claude Code").await;
     let asking = app.ask(&url);
@@ -1036,7 +1040,7 @@ async fn tidy_up_by_starting_again(proxy: &mut Proxy) {
 #[tokio::test]
 async fn only_what_has_ended_is_deleted() {
     let server = TestServer::start(&["a"]).await;
-    let (mut proxy, me) = start(&server, &["a"]).await;
+    let (mut proxy, me) = start_on(postgres_of_its_own().await, &server, &["a"]).await;
     let url = proxy.profile_url("a");
     let (app, first) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     let (claude, other) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;

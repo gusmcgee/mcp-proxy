@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::*;
 use futures_util::future::join_all;
@@ -8,6 +8,10 @@ const MINUTE: i64 = 60;
 const DAY: i64 = 24 * 60 * MINUTE;
 
 async fn start(server: &TestServer, ids: &[&str]) -> (Proxy, Session) {
+    start_on(empty_database().await, server, ids).await
+}
+
+async fn start_on(database: Database, server: &TestServer, ids: &[&str]) -> (Proxy, Session) {
     let logins: Vec<_> = ids
         .iter()
         .map(|id| json!({ "label": id, "url": server.url(), "key": key_of(id) }))
@@ -16,7 +20,7 @@ async fn start(server: &TestServer, ids: &[&str]) -> (Proxy, Session) {
         .iter()
         .map(|id| json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")) }))
         .collect();
-    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": profiles })).await;
+    let proxy = Proxy::start_on(database, &json!({ "logins": logins, "profiles": profiles })).await;
     let me = proxy.signed_in().await;
     (proxy, me)
 }
@@ -1186,7 +1190,7 @@ async fn a_deleted_profile_takes_its_apps_along() {
 #[tokio::test]
 async fn a_database_that_is_down_ends_nothing() {
     let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start(&server, &["a"]).await;
+    let (proxy, me) = start_on(postgres_of_its_own().await, &server, &["a"]).await;
     let url = proxy.profile_url("a");
     let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
     let id = me.apps("a").await[0]["id"].as_str().unwrap().to_owned();

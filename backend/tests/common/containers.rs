@@ -1,5 +1,11 @@
 use super::*;
-use std::{collections::BTreeSet, ops::Range, sync::Mutex};
+use std::{
+    collections::BTreeSet,
+    io::{self, Write},
+    ops::Range,
+    process::{ChildStdin, ChildStdout},
+    sync::Mutex,
+};
 
 const DOCKER_HINT: &str =
     "If Docker isn't running, start it. In a cloud thread: dockerd > /tmp/dockerd.log 2>&1 &";
@@ -43,6 +49,34 @@ impl Drop for Container {
     }
 }
 
+pub(super) fn start_for_all_tests(
+    what: &'static str,
+    arguments: &[&str],
+) -> (ChildStdin, ChildStdout) {
+    let mut container = Command::new("docker")
+        .args(["run", "--rm", "--interactive", "--init"])
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = container.stdin.take().unwrap();
+    let output = container.stdout.take().unwrap();
+    thread::spawn(move || {
+        let end = container.wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&end.stderr);
+        let lines: Vec<_> = log.lines().collect();
+        let last = lines[lines.len().saturating_sub(20)..].join("\n");
+        let _ = writeln!(
+            io::stderr(),
+            "\n{what} for all tests stopped, so this run ends here. Its last lines:\n{last}\n{DOCKER_HINT}"
+        );
+        std::process::exit(1);
+    });
+    (input, output)
+}
+
 pub(super) static TEST_SERVERS: LazyLock<String> = LazyLock::new(|| build("test-servers", &[]));
 pub(super) static BROWSER: LazyLock<String> =
     LazyLock::new(|| build("test-servers", &["--target=browser"]));
@@ -50,7 +84,8 @@ pub(super) static DASHBOARD: LazyLock<String> = LazyLock::new(|| build("dashboar
 
 fn build(folder: &str, arguments: &[&str]) -> String {
     let mut build = Command::new("docker");
-    build.args(["build", "--quiet"]);
+    let uncompressed_because_it_stays_here = "--output=type=image,compression=uncompressed";
+    build.args(["build", "--quiet", uncompressed_because_it_stays_here]);
     if let Ok(certificates) = env::var("NODE_EXTRA_CA_CERTS") {
         build.arg(format!("--secret=id=ca,src={certificates}"));
     }
