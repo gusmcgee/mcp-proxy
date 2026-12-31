@@ -11,7 +11,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS seed
 COPY --from=build /built/bin/seed /usr/local/bin/
 USER 65532:65532
-CMD ["seed"]
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Without these, reqwest can't call any server, not even one without https.

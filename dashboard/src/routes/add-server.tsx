@@ -70,7 +70,8 @@ function Form({ profile }: { profile: Api.Profile }) {
             label="Name"
             hint={
               <>
-                Lowercase, up to 16 characters. Its tools start with this, as in {name || "mail_work"}__search.{" "}
+                Lowercase, up to 16 characters. Its tools start with this, as in{" "}
+                <span className="font-mono text-xs">{name || "mail_work"}__search</span>.{" "}
                 <span className="text-foreground">It can't change later.</span>
               </>
             }

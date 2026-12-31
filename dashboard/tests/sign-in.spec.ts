@@ -187,7 +187,7 @@ for (const { state, fields, name } of [
 }
 
 test("a sign-out that fails says so", async ({ page }) => {
-  await fake(page, { refuse: { "DELETE /api/session": [500, "Something went wrong."] } });
+  await fake(page, { refuse: { "DELETE /api/session": [503, "Something went wrong."] } });
   await page.goto("/");
   await button(page, "Sign out").click();
   await expect(page.getByRole("alert")).toHaveText("Something went wrong.");

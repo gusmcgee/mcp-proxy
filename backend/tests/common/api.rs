@@ -29,7 +29,7 @@ pub(super) async fn send_api(
     path: &str,
     body: &Value,
 ) -> Reply {
-    let url = format!("http://127.0.0.1:{port}{path}");
+    let url = format!("http://localhost:{port}{path}");
     let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -55,6 +55,6 @@ pub(super) async fn send_api(
 
 impl Proxy {
     pub fn dashboard_api(&self) -> String {
-        format!("http://127.0.0.1:{}", self.ports.api)
+        format!("http://localhost:{}", self.ports.api)
     }
 }

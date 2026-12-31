@@ -2,7 +2,7 @@ pub mod apps;
 pub mod password;
 mod profiles;
 
-use crate::{settings::Addresses, store::Store};
+use crate::{http::asks_for, settings::Addresses, store::Store};
 use axum::{
     Json, Router,
     extract::{FromRequest, Request, State, rejection::JsonRejection},
@@ -71,7 +71,7 @@ pub fn router(app: Arc<App>) -> Router {
         .fallback(async || Problem(StatusCode::NOT_FOUND, "There's nothing here.".to_owned()))
         .layer(from_fn_with_state(
             app.clone(),
-            refuse_other_pages_and_caching,
+            refuse_other_names_and_pages_and_caching,
         ))
         .with_state(app)
 }
@@ -85,14 +85,17 @@ pub fn description() -> OpenApi {
     description
 }
 
-async fn refuse_other_pages_and_caching(
+async fn refuse_other_names_and_pages_and_caching(
     State(app): Shared,
     request: Request,
     next: Next,
 ) -> Response {
     let reads = [Method::GET, Method::HEAD].contains(request.method());
     let origin = request.headers().get(ORIGIN);
-    let mut response = if reads || origin.is_some_and(|it| *it == *app.addresses.dashboard) {
+    let mut response = if !asks_for(&request, &app.addresses.name) {
+        let sentence = "Open the dashboard at its own address, such as http://localhost:8800. It only answers there.";
+        Problem(StatusCode::FORBIDDEN, sentence.to_owned()).into_response()
+    } else if reads || origin.is_some_and(|it| *it == *app.addresses.dashboard) {
         next.run(request).await
     } else {
         let sentence = "Only the dashboard's own pages can change something.";

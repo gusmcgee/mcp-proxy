@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow, ensure};
 use secrecy::{SecretBox, SecretString};
-use std::{env, fs, net::SocketAddr};
+use std::{env, fs, net::SocketAddr, num::NonZeroU16};
 use url::Url;
 
 pub struct Settings {
@@ -32,15 +32,10 @@ pub struct Addresses {
 
 impl Addresses {
     pub fn read() -> anyhow::Result<Self> {
-        let port = match env::var_os("DASHBOARD_PORT") {
-            None => 8443,
-            Some(port) => port
-                .to_str()
-                .and_then(|port| port.parse().ok())
-                .filter(|port| *port != 0)
-                .context("DASHBOARD_PORT must be a port, such as 8443")?,
-        };
-        Self::new(&variable("PUBLIC_ADDRESS")?, port)
+        let port: NonZeroU16 = variable("DASHBOARD_PORT")?
+            .parse()
+            .context("DASHBOARD_PORT must be a port, such as 8443")?;
+        Self::new(&variable("PUBLIC_ADDRESS")?, port.get())
     }
 
     pub fn new(public: &str, dashboard_port: u16) -> anyhow::Result<Self> {

@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode, useId } from "react";
 
-export const BOX =
-  "h-7 w-full min-w-0 rounded-control border border-control bg-field pointer-coarse:h-10 pointer-coarse:text-base disabled:border-border disabled:text-muted-foreground";
+const BOX =
+  "h-7 w-full min-w-0 rounded-control border border-control bg-field pointer-coarse:h-10 pointer-coarse:text-base";
 
 export function Field({
   label,

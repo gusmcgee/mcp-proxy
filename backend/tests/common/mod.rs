@@ -74,5 +74,5 @@ pub async fn wait_for<T>(what: &str, mut attempt: impl AsyncFnMut() -> Option<T>
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("{what} didn't start within 30 seconds")
+    panic!("{what} didn't come within 30 seconds")
 }

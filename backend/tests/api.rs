@@ -3,6 +3,7 @@ mod common;
 use axum::{body::to_bytes, response::IntoResponse};
 use backend::api::Problem;
 use common::*;
+use reqwest::Method;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
 
@@ -89,6 +90,45 @@ async fn changes_from_other_pages_are_refused() {
             assert_eq!(reply.status, 403, "{method} {path} from {origin:?}");
             let error = reply.message["error"].as_str().unwrap();
             assert_ne!(error, usual, "{method} {path} from the dashboard");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_dashboard_only_answers_at_its_own_name() {
+    let proxy = Proxy::start_empty().await;
+    let own = proxy.dashboard();
+    let body = json!({ "password": "made-up-key-password" });
+    let ask = async |method: Method, path: &str, host: &str| {
+        let request = reqwest::Client::new()
+            .request(method, format!("{own}{path}"))
+            .header("host", host)
+            .header("origin", &own)
+            .json(&body);
+        let reply = request.send().await.unwrap();
+        (reply.status().as_u16(), reply.text().await.unwrap())
+    };
+    let port = own.rsplit(':').next().unwrap();
+    for host in ["localhost", "LOCALHOST"] {
+        let host = format!("{host}:{port}");
+        assert_eq!(ask(Method::GET, "/api/state", &host).await.0, 200, "{host}");
+        let (_, text) = ask(Method::POST, "/api/session", &host).await;
+        assert!(!text.contains("at its own address"), "{host}: {text}");
+    }
+    for host in [
+        "127.0.0.1",
+        "[::1]",
+        "page.example",
+        "localhost.page.example",
+    ] {
+        let host = format!("{host}:{port}");
+        for (method, path) in [(Method::GET, "/api/state"), (Method::POST, "/api/session")] {
+            let (status, text) = ask(method, path, &host).await;
+            assert_eq!(status, 403, "{path} on {host}");
+            assert!(
+                text.contains("at its own address"),
+                "{path} on {host}: {text}"
+            );
         }
     }
 }

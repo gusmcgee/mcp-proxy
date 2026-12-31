@@ -110,10 +110,7 @@ impl Proxy {
     }
 
     pub fn wait_an_hour(&self) {
-        let clock = self.folder.join("clock");
-        let already = fs::read_to_string(&clock).unwrap_or("0".into());
-        let seconds = already.parse::<u64>().unwrap() + 3601;
-        fs::write(clock, seconds.to_string()).unwrap();
+        self.wait(3601);
     }
 
     pub fn dashboard(&self) -> String {
