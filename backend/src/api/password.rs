@@ -180,7 +180,7 @@ async fn set_password(
     Body(NewPassword { code, password }): Body<NewPassword>,
 ) -> Result<Json<Session>, Problem> {
     let wrong_code = || {
-        let sentence = "That code is wrong or was already used. Use the newest one, or start the app again to get another.";
+        let sentence = "That code is wrong or was already used. Use the newest one, or restart the backend to get another.";
         Problem(StatusCode::FORBIDDEN, sentence.to_owned())
     };
     if password.expose_secret().chars().count() < 8 {

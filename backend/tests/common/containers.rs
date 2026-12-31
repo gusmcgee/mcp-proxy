@@ -61,10 +61,10 @@ fn build(folder: &str, arguments: &[&str]) -> String {
 }
 
 pub(super) fn port_that_stays_free() -> u16 {
-    const NEVER_GIVEN_OUT_BY_THE_SYSTEM: Range<u16> = 10_000..30_000;
+    const NEITHER_GIVEN_OUT_BY_THE_SYSTEM_NOR_REFUSED_BY_BROWSERS: Range<u16> = 10_081..30_000;
     static TAKEN_BY_A_TEST: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
     loop {
-        let port = fastrand::u16(NEVER_GIVEN_OUT_BY_THE_SYSTEM);
+        let port = fastrand::u16(NEITHER_GIVEN_OUT_BY_THE_SYSTEM_NOR_REFUSED_BY_BROWSERS);
         if TcpListener::bind(("127.0.0.1", port)).is_ok()
             && TAKEN_BY_A_TEST.lock().unwrap().insert(port)
         {

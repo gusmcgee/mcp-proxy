@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="220" viewBox="0 0 476 187" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="16">
+  <g fill="#46565f" font-size="14">
+    <text x="108" y="16" text-anchor="end">Your apps</text>
+    <text x="238" y="16" text-anchor="middle">Profiles in mcp-proxy</text>
+    <text x="368" y="16">MCP servers</text>
+  </g>
+  <g fill="none" stroke="#7d8d96" stroke-width="2" stroke-linejoin="round">
+    <path d="M118 71h34l28 21M118 113h34l28-21M118 155h62"/>
+    <path d="M296 92l28-42h34M296 92h62M296 92l28 42h34"/>
+    <path d="M296 155l28-21M296 155l28 21h34"/>
+  </g>
+  <g fill="#00745d">
+    <rect x="180" y="77" width="116" height="30" rx="6"/>
+    <rect x="180" y="140" width="116" height="30" rx="6"/>
+  </g>
+  <g fill="#ffffff" font-weight="600" text-anchor="middle">
+    <text x="238" y="97.5">general</text>
+    <text x="238" y="160.5">work</text>
+  </g>
+  <g fill="#0d161b">
+    <text x="108" y="76.5" text-anchor="end">Claude Code</text>
+    <text x="108" y="118.5" text-anchor="end">Codex</text>
+    <text x="108" y="160.5" text-anchor="end">Any MCP app</text>
+    <text x="368" y="55.5">calendar</text>
+    <text x="368" y="97.5">notes</text>
+    <text x="368" y="139.5">mail</text>
+    <text x="368" y="181.5">tickets</text>
+  </g>
+</svg>

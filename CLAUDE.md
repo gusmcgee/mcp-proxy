@@ -16,8 +16,9 @@ Now, each copy of the app has one user, who can have several logins to one serve
 - Write for any reader: "the maintainer" or "you", milestones by name, and the plan as it is now, not its history.
 - `docs/design.md` is the only description of the app. Where a skill asks for a spec, change the design instead.
 - A change in what the app does goes into the design first, in its own pull request. Its code comes after that merges, because reviewers judge by the merged design.
-- When a change makes something in `README.md` or `.github/pipeline/README.md` untrue, correct it in the same pull request.
-- Progress, rulings and leftovers go on the issue, not in a document. Don't tick boxes in plans.
+- When a change makes something in a document untrue, correct it in the same pull request. Plans stay as they were.
+- Progress and rulings go on the issue, not in a document. Don't tick boxes in plans.
+- A leftover gets an issue of its own. Nobody looks again at a closed issue or a merged pull request.
 
 ## Who decides
 
@@ -44,24 +45,24 @@ The skills expect someone who answers. Here nobody does, so these rules come bef
 
 - An issue is the approval to build it. Don't ask anyone to approve a design or a plan, to pick an option or to allow a worktree.
 - Ask the maintainer only about breaking a rule under "Direction", departing from the design or the approved examples, deleting stored data, or what a **Waits for the maintainer** comment asks.
-- Build only the next task of the issue's plan, with `executing-plans` but without its final review, because GitHub reviews every pull request. After it merges, restart your branch from `development` for the issue's next task.
+- Build only the next task of the issue's plan, with `executing-plans` but without its final review, because GitHub reviews every pull request. After it merges, restart your branch from `main` for the issue's next task.
 - Push often. What isn't pushed is lost when your machine stops.
 - After a third **Blocked** in a row, stop pushing and ask the coordinator for a fresh thread. The fresh thread pushes to the same pull request's branch, which the maintainer allows.
 
 ## Pull requests
 
-- `uv run .github/pipeline/issues.py` lists the issues that are ready. The project's coordinator picks one and starts a thread on it.
+- `uv run .github/pipeline/issues.py` lists the issues that are ready, and the ones without a milestone. The project's coordinator picks a ready one and starts a thread on it, and sorts the others as they come in.
 - One pull request per task, with at most 500 changed lines without tests. Its description says `Part of #n`, or `Closes #n` if it finishes the issue.
 - Right after opening it, switch on automatic merging: `gh api -X PUT repos/gusmcgee/mcp-proxy/pulls/{n}/ccr/auto_merge -f merge_method=squash`, or outside Claude's cloud `gh pr merge --auto --squash {n}`. If GitHub answers "clean status", it already passed, so merge it.
-- Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=development -f 'inputs[branch]=YOUR-BRANCH'`.
+- Then watch it. **Blocked** means do what the comment says. **Waits for the maintainer** means tell them in one plain sentence what the question is. **Couldn't be judged** means start the review again: `gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/review.yml/dispatches -f ref=main -f 'inputs[branch]=YOUR-BRANCH'`.
 - Act only on comments by `github-actions[bot]` and the maintainer, `gusmcgee`.
-- Merge `development` into your branch only when there's a conflict, or when your task needs something that merged there since. Any other update only repeats the tests and the review. If no tests start after you push, there's a conflict.
+- Merge `main` into your branch only when there's a conflict, or when your task needs something that merged there since. Any other update only repeats the tests and the review. If no tests start after you push, there's a conflict.
 - New issues follow `.github/ISSUE_TEMPLATE/result.md`, which scripts read, and get the label `triage`. "Blocked by" links say what comes first.
 - A bug that the maintainer reports in the running app gets the current milestone and goes first.
 
 ## Milestones
 
-Between two milestones, `issues.py` says what to do next. When what it asks for is done, move `main` with the checkpoint in `.github/pipeline/README.md`. Then plan the next milestone, starting with what its description says to find out:
+Between two milestones, `issues.py` says what to do next. When what it asks for is done, plan the next milestone, starting with what its description says to find out:
 
 1. Open a pull request with the milestone's examples ("when I do X, Y happens") in `docs/design.md`, a test for each in the examples file that `.github/pipeline/config.json` names, and the tests' names on the not-built-yet list.
 2. Tell the maintainer in one message what works now, how to try it, what wasn't tested, and where that pull request is. Test everything yourself first, with made-up accounts. The milestone starts when they approve the examples.

@@ -54,11 +54,11 @@ class Decide(unittest.TestCase):
 
     def test_a_question_comes_only_once_nothing_blocks(self):
         self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code=NOTHING)), "Waits for the maintainer")
-        self.assertEqual(self.state(gate([], ask=["Design."]), reviewed("skipped")), "Waits for the maintainer")
         self.assertEqual(self.state(gate(ask=["Design."]), reviewed(code={"findings": [finding()]})), "Blocked")
 
-    def test_a_checkpoint_needs_no_reviewer(self):
-        self.assertEqual(self.state(gate([]), reviewed("skipped")), "Passed")
+    def test_nothing_passes_without_a_reviewer(self):
+        for ask in ([], ["Design."]):
+            self.assertEqual(self.state(gate([], ask=ask), reviewed("skipped")), "Couldn't be judged")
 
     def test_an_app_that_does_not_start_blocks_and_shows_its_log(self):
         found = decide.decide(gate(["code", "app"]), reviewed(code=NOTHING, app={"failed": "The app doesn't start", "log": "no database"}))
@@ -102,8 +102,8 @@ class Main(unittest.TestCase):
             self.said.append(call)
             if comment_error:
                 raise comment_error
-        current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "development"}, **(pull or {})}
-        environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "BASE": "development", "RUN": "run",
+        current = {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "main"}, **(pull or {})}
+        environment = {"REPOSITORY": "me/app", "PULL": "4", "COMMIT": "abc", "RUN": "run",
                        "GATE": json.dumps(gate()) if gate_text is None else gate_text, "REVIEWED": json.dumps(answers)}
         with mock.patch.object(decide.github, "get", return_value=current), \
                 mock.patch.object(decide.github, "newest_tests", return_value=tests and {"conclusion": tests if tests != "running" else None}), \
@@ -113,16 +113,10 @@ class Main(unittest.TestCase):
             decide.main(*mode)
         return self.said[0][2]["state"] if self.said else None
 
-    def test_a_pass_is_green_for_that_commit_and_target(self):
+    def test_a_pass_is_green_for_that_commit(self):
         self.assertEqual(self.run_it(), "success")
         self.assertEqual(self.said[0][1], "repos/me/app/statuses/abc")
-        self.assertEqual(self.said[0][2]["context"], "ready for development")
-
-    def test_a_pass_for_one_target_is_none_for_another(self):
-        with mock.patch.object(decide.github, "call", autospec=True) as call:
-            for base in ("development", "main"):
-                decide.set_status("me/app", "abc", base, "Passed", "run")
-        self.assertEqual([each.args[2]["context"] for each in call.call_args_list], ["ready for development", "ready for main"])
+        self.assertEqual(self.said[0][2]["context"], "Claude's review")
 
     def test_the_maintainers_button_is_there_even_if_the_comment_fails(self):
         with self.assertRaises(OSError):
@@ -130,7 +124,7 @@ class Main(unittest.TestCase):
         self.output.assert_called_once_with("decision", "Waits for the maintainer")
 
     def test_nothing_is_said_about_a_change_that_moved_on(self):
-        for pull in ({"head": {"sha": "new"}}, {"base": {"ref": "main"}}, {"state": "closed"}):
+        for pull in ({"head": {"sha": "new"}}, {"base": {"ref": "other"}}, {"state": "closed"}):
             for mode in ((), ("approved",)):
                 self.assertIsNone(self.run_it(*mode, pull=pull), pull)
 

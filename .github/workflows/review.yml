@@ -45,7 +45,6 @@ jobs:
     outputs:
       pull: ${{ steps.start.outputs.pull }}
       commit: ${{ steps.start.outputs.commit }}
-      base: ${{ steps.start.outputs.base }}
       reviewers: ${{ steps.start.outputs.reviewers }}
       gate: ${{ steps.start.outputs.gate }}
     steps:
@@ -58,11 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
-          DEFAULT: ${{ github.event.repository.default_branch }}
         run: uv run .github/pipeline/start.py
 
   review:
-    name: Claude's review
+    name: Claude reviews the change
     needs: rules
     if: needs.rules.outputs.gate && needs.rules.outputs.reviewers != '[]'
     strategy:
@@ -111,7 +109,7 @@ jobs:
   decision:
     name: Decide and comment
     needs: [rules, review]
-    if: ${{ !cancelled() && needs.rules.outputs.base && github.run_attempt == 1 }}
+    if: ${{ !cancelled() && needs.rules.outputs.pull && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -125,7 +123,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      BASE: ${{ needs.rules.outputs.base }}
       GATE: ${{ needs.rules.outputs.gate }}
       REVIEWED: ${{ toJSON(needs.review) }}
     steps:
@@ -154,7 +151,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      BASE: ${{ needs.rules.outputs.base }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -17,7 +17,7 @@ test("the first visit sets the password, and a double click sends the code only 
   await field(page, "One-time code").fill(" abc123 ");
   await field(page, "New password").fill("made up password");
   await expect(button(page, "Sign out")).toHaveCount(0);
-  await expect(page.locator("main")).toContainText("in the terminal where you started the app");
+  await expect(page.locator("main")).toContainText("docker compose logs backend");
 
   await button(page, "Set password").dblclick();
   await expect(button(page, "Sign out")).toBeVisible();

@@ -124,6 +124,15 @@ test("a menu works by keyboard", async ({ page }) => {
   await expect(more(page)).toBeFocused();
 });
 
+test("a menu has the focus at the very moment it opens", async ({ page }) => {
+  await open(page);
+  const focused = await more(page).evaluate((opener: HTMLElement) => {
+    opener.click();
+    return document.activeElement?.textContent;
+  });
+  expect(focused).toBe("Turn on Read");
+});
+
 test("Tab leaves a menu and closes it", async ({ page }) => {
   await open(page);
   await more(page).press("Enter");
