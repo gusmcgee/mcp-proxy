@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use backend::settings::Addresses;
 use common::*;

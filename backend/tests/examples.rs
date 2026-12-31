@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::*;
 use serde_json::json;
@@ -84,7 +84,11 @@ async fn a_mixup_is_noticed() {
 #[tokio::test]
 async fn logins_survive_a_restart() {
     let server = TestServer::start(&["work", "home"]).await;
-    let mut proxy = Proxy::start(&server, &logins(&["work", "home"]), &["work", "home"]).await;
+    let mut proxy = Proxy::start_on(
+        postgres_of_its_own().await,
+        &Proxy::setup(&server, &logins(&["work", "home"]), &["work", "home"]),
+    )
+    .await;
     let mut calls = Vec::new();
 
     for round in ["before", "after"] {
@@ -255,7 +259,7 @@ async fn login_keys_stay_secret() {
 
 #[tokio::test]
 async fn the_first_visit_sets_the_password() {
-    let mut proxy = Proxy::start_empty().await;
+    let mut proxy = Proxy::start_empty_on(postgres_of_its_own().await).await;
     let code = proxy.code();
     let mut me = Browser::open(&proxy);
 
@@ -446,7 +450,7 @@ async fn an_app_signs_in_through_the_browser() {
 #[tokio::test]
 async fn an_app_stays_signed_in() {
     let server = TestServer::open().await;
-    let mut proxy = Proxy::start_empty().await;
+    let mut proxy = Proxy::start_empty_on(postgres_of_its_own().await).await;
     let mut me = Browser::first_visit(&proxy);
     let url = me.make_profile("Garden");
     me.add_server(&server.url(), "notes", "Garden");

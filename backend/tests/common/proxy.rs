@@ -23,6 +23,10 @@ pub(super) struct Ports {
 
 impl Proxy {
     pub async fn start(server: &TestServer, logins: &[Login], profile: &[&str]) -> Self {
+        Self::start_with(&Self::setup(server, logins, profile)).await
+    }
+
+    pub fn setup(server: &TestServer, logins: &[Login], profile: &[&str]) -> Value {
         let others: Vec<_> = logins
             .iter()
             .map(|login| login.label)
@@ -38,15 +42,23 @@ impl Proxy {
             { "id": PROFILE, "logins": profile, "key": APP_KEY },
             { "id": "another1", "logins": others, "key": OTHER_APP_KEY },
         ]);
-        Self::start_with(&json!({ "logins": logins, "profiles": profiles })).await
+        json!({ "logins": logins, "profiles": profiles })
     }
 
     pub async fn start_with(setup: &Value) -> Self {
-        Self::start_trusting(setup, None).await
+        Self::start_on(empty_database().await, setup).await
+    }
+
+    pub async fn start_on(database: Database, setup: &Value) -> Self {
+        Self::start_filled(database, setup, None).await
     }
 
     pub async fn start_trusting(setup: &Value, certificates: Option<&str>) -> Self {
-        Self::start_new(|database, folder| {
+        Self::start_filled(empty_database().await, setup, certificates).await
+    }
+
+    async fn start_filled(database: Database, setup: &Value, certificates: Option<&str>) -> Self {
+        Self::start_new(database, |database, folder| {
             if let Some(certificates) = certificates {
                 fs::write(folder.join("certificates"), certificates).unwrap();
             }
@@ -65,8 +77,12 @@ impl Proxy {
     }
 
     pub async fn start_empty() -> Self {
+        Self::start_empty_on(empty_database().await).await
+    }
+
+    pub async fn start_empty_on(database: Database) -> Self {
         let built_before_anything_starts = &*DASHBOARD;
-        let mut proxy = Self::start_new(|_, _| ()).await;
+        let mut proxy = Self::start_new(database, |_, _| ()).await;
         proxy.dashboard = Some(Container::start(&[
             "--network=host",
             &format!("--env=LISTEN=:{}", proxy.ports.dashboard),
@@ -81,8 +97,7 @@ impl Proxy {
         proxy
     }
 
-    async fn start_new(fill: impl FnOnce(&Database, &Path)) -> Self {
-        let database = empty_database().await;
+    async fn start_new(database: Database, fill: impl FnOnce(&Database, &Path)) -> Self {
         let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("key"), [7; 32]).unwrap();
@@ -126,12 +141,11 @@ impl Proxy {
     }
 
     pub fn stop_database(&self) {
-        docker(&["kill", self.database.id()]);
+        self.database.stop();
     }
 
     pub async fn start_database(&self) {
-        docker(&["start", self.database.id()]);
-        self.database.wait_for_its_port().await;
+        self.database.start().await;
     }
 
     pub fn sql(&self, statement: &str) {
@@ -151,7 +165,8 @@ impl Proxy {
             "do $$ begin
                while not exists (
                  select from pg_locks
-                 where relation = '{table}'::regclass and mode = 'AccessExclusiveLock' and granted
+                 where database = (select oid from pg_database where datname = current_database())
+                   and relation = '{table}'::regclass and mode = 'AccessExclusiveLock' and granted
                ) loop perform pg_sleep(0.05); end loop;
              end $$"
         );
@@ -173,12 +188,7 @@ impl Proxy {
     }
 
     pub fn logs(&self) -> String {
-        let database = Command::new("docker")
-            .args(["logs", self.database.id()])
-            .output()
-            .unwrap();
-        fs::read_to_string(self.folder.join("log")).unwrap()
-            + &String::from_utf8_lossy(&database.stderr)
+        fs::read_to_string(self.folder.join("log")).unwrap() + &self.database.logs()
     }
 
     pub fn stored(&self) -> String {

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use axum::{
     Json, Router,
@@ -284,7 +284,11 @@ async fn a_session_belongs_to_its_app() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_survives_a_restart() {
     let server = TestServer::asking(&["work"]).await;
-    let mut proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
+    let mut proxy = Proxy::start_on(
+        postgres_of_its_own().await,
+        &Proxy::setup(&server, &logins(&["work"]), &["work"]),
+    )
+    .await;
     let app = Arc::new(OldApp::open(&proxy, APP_KEY).await);
     let works = app.call(&Call::new("work", "send", "before")).await;
     assert!(works["result"]["content"].is_array(), "{works}");
@@ -312,7 +316,11 @@ async fn a_session_survives_a_restart() {
 #[tokio::test]
 async fn a_yes_from_before_a_restart_answers_nothing_else() {
     let server = TestServer::asking(&["work"]).await;
-    let mut proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
+    let mut proxy = Proxy::start_on(
+        postgres_of_its_own().await,
+        &Proxy::setup(&server, &logins(&["work"]), &["work"]),
+    )
+    .await;
     let app = OldApp::open(&proxy, APP_KEY).await;
     let mut old = Vec::new();
     for number in 0..3 {
@@ -346,7 +354,11 @@ async fn a_yes_from_before_a_restart_answers_nothing_else() {
 async fn a_session_that_nobody_uses_ends_after_a_week() {
     const DAY: i64 = 24 * 60 * 60;
     let server = TestServer::start(&["work"]).await;
-    let mut proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
+    let mut proxy = Proxy::start_on(
+        postgres_of_its_own().await,
+        &Proxy::setup(&server, &logins(&["work"]), &["work"]),
+    )
+    .await;
     let unused = OldApp::open(&proxy, APP_KEY).await;
     let used = OldApp::open(&proxy, APP_KEY).await;
     let list = json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list" });

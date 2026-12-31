@@ -53,9 +53,13 @@ class PlantedInASmallRealProject(unittest.TestCase):
         self.root = Path(folder.name)
         # Below the top folder of a repository, `git apply` skips files without a word.
         subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
-        self.write("backend/Cargo.toml", '[package]\nname = "small"\nversion = "0.0.0"\nedition = "2024"\n')
+        self.write(
+            "backend/Cargo.toml",
+            '[package]\nname = "small"\nversion = "0.0.0"\nedition = "2024"\nautotests = false\n[[test]]\nname = "all"\n',
+        )
         self.write("backend/src/lib.rs", CODE)
         self.write("backend/src/notes.rs", NOTES)
+        self.write("backend/tests/all.rs", "mod small;\n")
         self.write("backend/tests/small.rs", TESTS)
         self.write("test-servers/answer", "42")
         subprocess.run(

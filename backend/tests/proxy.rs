@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use axum::{
     Json, Router,
@@ -108,7 +108,11 @@ async fn a_dead_server_only_loses_its_own_tools() {
 #[tokio::test]
 async fn the_database_can_restart() {
     let server = TestServer::start(&["work"]).await;
-    let proxy = Proxy::start_with(&setup(&[("work", &server.url())])).await;
+    let proxy = Proxy::start_on(
+        postgres_of_its_own().await,
+        &setup(&[("work", &server.url())]),
+    )
+    .await;
     let works = proxy.call(&Call::new("work", "send", "before")).await;
     assert!(works.worked(), "{works:?}");
     assert!(proxy.healthy());
