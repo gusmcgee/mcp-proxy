@@ -17,7 +17,7 @@ GATE = {
     "description": "Nothing is wrong here.",
     "unbuilt": ["examples::later"],
     "earlier": "Calls got lost.",
-    "verdict": {"tests": ["`talk` lost a check."]},
+    "verdict": {"tests": ["It deletes the test file `talk.rs`."]},
 }
 FINDING = {"title": "Calls get lost"}
 
@@ -132,7 +132,7 @@ class Prepare(unittest.TestCase):
             "examples::later",
             "Calls got lost.",
             "Nothing is wrong here.",
-            "`talk` lost a check.",
+            "It deletes the test file `talk.rs`.",
         ]:
             self.assertIn(part, self.prompt)
         self.assertNotIn("generated\n", self.prompt)
@@ -179,6 +179,7 @@ class Prepare(unittest.TestCase):
         self.assertNotIn("the word\n", self.prompt)
         self.assertEqual(list(Path(given["folder"]).iterdir()), [])
         self.assertIn(review.running_app.DASHBOARD_NETWORK, self.after("--mcp-config"))
+        self.assertEqual(self.after("--tools"), "Read")
         self.assertIn("mcp__browser__browser_click", self.after("--allowedTools"))
 
     def test_the_app_reviewer_is_told_how_to_get_in(self):
@@ -199,7 +200,7 @@ class Prepare(unittest.TestCase):
         self.assertIn("Calls get lost", self.prompt)
         self.assertIn("answers", json.loads(self.after("--json-schema"))["properties"])
 
-    def test_the_review_of_a_step_gets_what_is_already_reported(self):
+    def test_the_review_of_a_milestone_gets_what_is_already_reported(self):
         Path("look/code/docs").mkdir()
         Path("look/code/docs/design.md").write_text("The design")
         self.prepare("whole")
