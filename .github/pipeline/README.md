@@ -34,6 +34,18 @@ Review's jobs, in order:
 
 **Where to see a run:** the comment on the pull request says the result, and the line "Claude's review" in its list of checks says what it's doing now and links to the run. That's the only line where Claude works. The ones that start with "CI" are scripts.
 
+## How issues get sorted
+
+An issue is sorted once it has a milestone and the label `bug` or `enhancement`. `triage` means that it waits for its milestone's plan, so that label goes when the milestone's description links one.
+
+- **Nothing gets lost.** Each run takes every issue that isn't sorted, so it also makes up for a run that failed. Until then `issues.py` lists them.
+- **What someone chose stays.** Claude only fills in what is missing.
+- **When it needs a decision,** such as a duplicate or something the design rules out, Claude says so in a comment and adds the label `question`. Whoever coordinates the work decides, or adds what was missing to the issue's text and removes the label, which starts the sorting again. Claude closes nothing.
+- **An issue's text can't do much.** Claude has no access to GitHub. The job that does holds no Claude token and only sets those labels, a milestone and links to open issues. Issues by strangers are never sorted.
+- **What waits for a release:** a bug that is too bad to release goes into the closed milestone, which holds the release up.
+
+**To change how Claude sorts,** edit `reviewers/sort.md`.
+
 ## Releases
 
 Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
@@ -77,6 +89,7 @@ A reviewer can read the folder with the change and the source of its Rust librar
 
 - **Conflicts** (`conflicts.yml`) runs after every merge and tells pull requests that now have a conflict. GitHub starts no tests for those.
 - **Review the whole app** (`whole-review.yml`) reads everything at the end of a milestone, files issues and closes the milestone. An agent starts it when `issues.py` says so.
+- **Sort new issues** (`sort-issues.yml`) starts when someone opens an issue or removes the label `question`, and after "Review the whole app", because GitHub starts nothing for issues that a workflow files. Claude says for each issue that isn't sorted what kind it is, which milestone it belongs to, what blocks it and whether it can start before that milestone's plan. `sort_issues.py` checks the answer and applies it.
 - **Tests started** (`started.yml`) starts with CI on a pull request. It takes back an earlier pass until the new review, and takes a line out of descriptions that Claude's project threads always add. `main`'s copy of it runs, never the pull request's.
 - **Update Superpowers** (`update-superpowers.yml`) looks once a week and opens a pull request for a new release of the skills. The maintainer has to approve it, because Claude follows skills as instructions. Closing it skips that release. Skills of our own stay.
 
@@ -108,7 +121,7 @@ These aren't in the code. Whoever changes one updates this list.
 - **Rule on `main`,** "Only passed pull requests": changes only through a pull request with the status "Claude's review" from GitHub Actions, squashed into one commit. No force pushes and no deleting. Nobody can bypass it.
 - **Merging:** only squashing is allowed, automatic merging too, and merged branches are deleted.
 - **Environment `gus-approves`:** the button. Only the maintainer can press it, and administrators can't skip it.
-- **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers use Claude with. It lasts one year. After that every review says "Couldn't be judged" and nothing merges, until the maintainer makes a new one with `claude setup-token` and saves it there.
+- **Environment `reviewers`:** holds the secret `CLAUDE_CODE_OAUTH_TOKEN`, which the reviewers and "Sort new issues" use Claude with. It lasts one year. After that every review says "Couldn't be judged", nothing merges and no issue gets sorted, until the maintainer makes a new one with `claude setup-token` and saves it there.
 - **Both environments** can only be used by runs from `main`, so a pull request can't read the token or use the button.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Releases** can't be changed once they're published. A bad one is followed by a new PATCH.

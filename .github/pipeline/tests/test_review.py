@@ -215,6 +215,19 @@ class Prepare(unittest.TestCase):
         self.assertIn("kind", finding["required"])
         self.assertEqual(finding["properties"]["kind"]["enum"], ["bug", "enhancement"])
 
+    def test_whoever_sorts_the_issues_gets_them_and_the_design_and_may_sort_more_than_ten(self):
+        Path("look/code/docs").mkdir()
+        Path("look/code/docs/design.md").write_text("The design")
+        Path(review.MATERIAL).write_text(json.dumps({"Issues to sort": "It counts twice"}))
+        self.prepare("sort")
+        for part in ["The design", "It counts twice", "You sort the new issues"]:
+            self.assertIn(part, self.prompt)
+        answers = json.loads(self.after("--json-schema"))["properties"]["findings"]
+        self.assertNotIn("maxItems", answers)
+        self.assertEqual(set(answers["items"]["required"]), {*answers["items"]["properties"]})
+        self.assertEqual(self.after("--tools"), "Read,Grep,Glob")
+        self.assertFalse(self.cargo.called)
+
 
 if __name__ == "__main__":
     unittest.main()
