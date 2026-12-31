@@ -20,7 +20,13 @@ AI agents write and review the code here, and no person reads it. So the tests a
    ```
 
 3. Open a small pull request that says `Part of #n`. From then on the issue counts as yours.
-4. Before you push, run every check. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
+4. Format what you wrote. This also fixes some lint errors, and lists those in the Python that need you:
+
+   ```sh
+   uv run .github/pipeline/formatting.py
+   ```
+
+5. Before you push, run every check. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and a running [Docker](https://docs.docker.com/get-started/get-docker/):
 
    ```sh
    uv run .github/pipeline/check_all.py
