@@ -1,5 +1,4 @@
 #!/usr/bin/env -S uv run --script
-import os
 import re
 import subprocess
 import sys
@@ -100,17 +99,8 @@ def read_list(text):
 
 
 def cargo_test(project):
-    more_than_processors_because_tests_often_wait = 2 * (os.cpu_count() or 1)
     done = subprocess.run(
-        [
-            "cargo",
-            "test",
-            "--workspace",
-            "--locked",
-            "--no-fail-fast",
-            "--",
-            f"--test-threads={more_than_processors_because_tests_often_wait}",
-        ],
+        ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"],
         cwd=project,
         text=True,
         stdout=subprocess.PIPE,
