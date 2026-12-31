@@ -38,6 +38,15 @@ class Workflows(unittest.TestCase):
     def test_the_check_that_github_requires_has_the_name_its_rule_knows(self):
         self.assertIn("\n    name: Tests passed\n", (ROOT / ".github/workflows/ci.yml").read_text())
 
+    def test_the_review_takes_an_earlier_pass_back_before_anything_that_can_fail(self):
+        review = (ROOT / ".github/workflows/review.yml").read_text()
+        first_step = re.split(r"\n      - ", review.split("\n    steps:\n", 1)[1])[0]
+        self.assertIn("PUSHED: ${{ github.event.workflow_run.head_sha }}", first_step)
+        self.assertIn(
+            f'gh api "repos/$REPOSITORY/statuses/$PUSHED" -f state=pending -f context="{decide.STATUS_NAME}"',
+            first_step,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

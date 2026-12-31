@@ -39,7 +39,7 @@ def issue(number, milestone_number=1, labels=(), state="open", milestone_state="
         "milestone": milestone(milestone_number, milestone_state) if milestone_number else None,
         "state": state,
         "body": None,
-        "labels": [{"name": name} for name in labels],
+        "labels": [{"name": name} for name in (labels if "bug" in labels else [*labels, "enhancement"])],
         "user": {"login": "me"},
         "author_association": "OWNER",
     }
@@ -244,9 +244,18 @@ class Main(unittest.TestCase):
             r"^First: .*Review the whole app.*\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$",
         )
 
-    def test_an_issue_that_is_closed_or_has_a_milestone_does_not_wait_to_be_sorted(self):
-        found = [closed(4, None), waiting(5, 2), closed(6), issue(7)]
-        self.assertEqual(self.say([], found, [milestone(1), milestone(2)]), "Ready:\n#7, Issue 7\n")
+    def test_what_is_closed_sorted_or_waits_for_a_plan_does_not_wait_to_be_sorted(self):
+        found = [closed(4, None), early(waiting(5, 2)), closed(6), issue(7)]
+        self.assertEqual(self.say([], found, [milestone(1), unplanned(2)]), "Ready:\n#7, Issue 7\n")
+
+    def test_an_issue_waits_to_be_sorted_without_a_kind_or_while_it_waits_for_a_plan_that_exists(self):
+        without_a_kind = {**issue(4), "labels": [{"name": "documentation"}]}
+        before_plans_were_linked = waiting(9, 3, milestone_state="closed")
+        before_plans_were_linked["milestone"]["description"] = None
+        found = [closed(6), issue(7), without_a_kind, waiting(5, 1), before_plans_were_linked]
+        self.assertRegex(
+            self.say([], found, [milestone(1)]), r"Not sorted yet.*\n#4, Issue 4\n#5, Issue 5\n#9, Issue 9\n$"
+        )
 
     def test_only_the_milestone_under_way_is_ready_while_the_next_ones_issues_are_there(self):
         self.assertEqual(

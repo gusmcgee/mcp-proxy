@@ -1,0 +1,77 @@
+name: Sort new issues
+
+on:
+  issues:
+    types: [opened, unlabeled]
+  workflow_run:
+    workflows: [Review the whole app]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: >-
+  sort-${{ (github.event_name != 'issues' ||
+  ((github.event.action == 'opened' || github.event.label.name == 'question') &&
+  contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association))) && 'issues' || github.run_id }}
+
+env:
+  REPOSITORY: ${{ github.repository }}
+
+jobs:
+  claude:
+    name: Claude sorts the issues
+    if: >-
+      github.ref_name == github.event.repository.default_branch && (github.event_name != 'issues' ||
+      ((github.event.action == 'opened' || github.event.label.name == 'question') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: reviewers
+      deployment: false
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      numbers: ${{ steps.start.outputs.numbers }}
+      answers: ${{ steps.sort.outputs.findings }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/checkout@v7
+        with:
+          path: look/code
+          persist-credentials: false
+      - id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run .github/pipeline/sort_issues.py start
+      - id: sort
+        if: steps.start.outputs.numbers != '[]'
+        uses: ./.github/actions/run-reviewer
+        with:
+          task: sort
+          token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  apply:
+    name: Set labels, milestones and what blocks them
+    needs: claude
+    if: needs.claude.outputs.numbers != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBERS: ${{ needs.claude.outputs.numbers }}
+          ANSWERS: ${{ needs.claude.outputs.answers }}
+        run: uv run .github/pipeline/sort_issues.py apply

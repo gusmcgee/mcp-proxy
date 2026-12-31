@@ -6,7 +6,7 @@ Everyone can read this repository, its issues and its pull requests. Never put a
 
 ## Asking for something
 
-Open an issue that says what you want to do and can't. It then gets a milestone, or is closed with the reason.
+Open an issue that says what you want to do and can't. If you're a collaborator, Claude gives it a label and a milestone within a few minutes, or asks in a comment what has to be decided first. Any other issue waits until whoever coordinates the work has read it.
 
 ## Building
 

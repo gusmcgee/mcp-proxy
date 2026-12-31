@@ -9,7 +9,8 @@ from decide import BOT, STATUS_NAME
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
 PLANS = "docs/superpowers/plans/"
-HOW_TO_SORT = "Give each a milestone and the label `bug` or `enhancement`, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
+KINDS = ["bug", "enhancement"]
+HOW_TO_SORT = 'The workflow "Sort new issues" does it. Start that if its last run failed. What has the label `question` or comes from a stranger waits for you: give it a milestone and the label `bug` or `enhancement`, and remove `triage` unless it has to wait for that milestone\'s plan. Or close it.'
 
 
 def has_label(issue, name):
@@ -28,10 +29,15 @@ def is_bug(issue):
     return has_label(issue, "bug")
 
 
-def without_a_milestone(issues):
-    return sorted(
-        (issue for issue in issues if issue["state"] == "open" and not issue["milestone"]),
-        key=lambda issue: issue["number"],
+def is_planned(milestone):
+    return milestone["state"] == "closed" or PLANS in (milestone["description"] or "")
+
+
+def needs_sorting(issue):
+    return issue["state"] == "open" and (
+        not issue["milestone"]
+        or not any(has_label(issue, kind) for kind in KINDS)
+        or (is_in_triage(issue) and is_planned(issue["milestone"]))
     )
 
 
@@ -57,10 +63,6 @@ def ready_issues(issues, is_blocked, taken):
         and issue["number"] not in taken
         and not is_blocked(issue["number"])
     ]
-
-
-def is_planned(milestone):
-    return milestone["state"] == "closed" or PLANS in (milestone["description"] or "")
 
 
 def finished(open_milestones, issues):
@@ -174,7 +176,7 @@ def main():
     elif not due:
         print("No issue is ready. Every one is done, blocked, being worked on or still waiting to be sorted.")
 
-    if unsorted := without_a_milestone(found):
+    if unsorted := sorted(filter(needs_sorting, found), key=lambda issue: issue["number"]):
         print(f"Not sorted yet. {HOW_TO_SORT}")
         print(
             *(

@@ -3,7 +3,7 @@ description: Starts one Claude reviewer on the code in the folder look/code and 
 
 inputs:
   task:
-    description: "Which reviewer to start: code, app, confirm or whole. Its instructions are in .github/pipeline/reviewers."
+    description: "Which reviewer to start: code, app, confirm, whole or sort, which sorts issues instead of reviewing. Its instructions are in .github/pipeline/reviewers."
     required: true
   token:
     description: The token that lets Claude Code use the maintainer's Claude plan
@@ -18,7 +18,7 @@ outputs:
     description: "The result as JSON: {findings: […]}, or {failed, log} if the review couldn't start because of the change, such as an app that doesn't build"
     value: ${{ steps.accept.outputs.answer || steps.prepare.outputs.answer }}
   findings:
-    description: "Only the problems found, as a JSON list. Empty if there are none."
+    description: "Only the problems found, as a JSON list, or for sort its answer for each issue. Empty if there are none."
     value: ${{ steps.accept.outputs.findings || '[]' }}
 
 runs:
