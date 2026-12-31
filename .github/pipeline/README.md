@@ -38,9 +38,11 @@ Review's jobs, in order:
 
 Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
-`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then waits until CI passed on `main`'s newest commit, and publishes that one:
+`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then starts CI by hand on `main`, because that runs every check, while the run after a merge only runs what that merge needed. Once it passed, they publish the commit it tested:
 
 ```
+gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/dispatches -f ref=main
+
 gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name=v0.1.0 -f target_commitish=COMMIT \
   -f name='v0.1.0: Add servers on a dashboard' -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
 ```
