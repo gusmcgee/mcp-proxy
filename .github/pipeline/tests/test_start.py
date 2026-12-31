@@ -77,12 +77,12 @@ class NewestCommit(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def judge(self, blocked=(), body="Part of #7", tests_changed=(), comments=(), found=True):
+    def judge(self, blocked=(), body="Part of #7", tests_changed=(), comments=(), found=True, issues=None):
         pull, self.done = (
             found and {"number": 4, "title": "Closes #8", "body": body, "head": {"sha": "abc"}},
             [],
         )
-        change = mock.Mock(new_list=["examples::later"])
+        change = mock.Mock(new_list=["examples::later"], commit_messages="Closes #9")
         verdict = {"blocked": list(blocked), "ask": [], "tests": [*tests_changed], "reviewers": ["code"]}
         environment = {"REPOSITORY": "me/app", "BRANCH": "work", "RUN": "this run", "PUSHED": ""}
 
@@ -96,7 +96,7 @@ class Main(unittest.TestCase):
             mock.patch.object(github, "output", did("output")),
             mock.patch.object(start.rules, "git", did("git")),
             mock.patch.object(start.rules, "merge_base", return_value="000"),
-            mock.patch.object(start, "read_issues", return_value={}) as self.read,
+            mock.patch.object(start, "read_issues", return_value=issues or {}) as self.read,
             mock.patch.object(start.rules, "load", return_value=change) as self.load,
             mock.patch.object(start.rules, "judge", return_value=verdict),
             mock.patch.object(github, "pages", return_value=list(comments)),
@@ -129,13 +129,24 @@ class Main(unittest.TestCase):
         self.assertNotEqual(self.judge(body="Part of #9")["said"], without["said"])
 
     def test_what_is_handed_on_fits_in_one_linux_setting(self):
-        found = self.judge(body="\U0001f600" * 60000, tests_changed=["It deletes the test file `talk.rs`."] * 9000)
+        found = self.judge(
+            body="\U0001f600" * 60000,
+            tests_changed=["It deletes the test file `talk.rs`."] * 9000,
+            issues={8: "\U0001f600" * 60000},
+        )
         self.assertLess(len(json.dumps(found["gate"])), 120_000)
 
     def test_an_earlier_review_is_handed_on_and_skips_no_reviewer(self):
         blocked = start.decide.comment("Blocked", ["Calls get lost"], [], [], "abc", "run")
         found = self.judge(comments=[{"user": {"login": start.decide.BOT}, "body": blocked}])
         self.assertEqual((found["gate"]["earlier"], found["reviewers"]), (blocked, ["code"]))
+
+    def test_the_text_of_the_issues_it_closes_is_handed_on(self):
+        found = self.judge(issues={7: "for later", 8: "a page", 9: "a button"})
+        self.assertEqual(found["gate"]["closes"], "#8\na page\n\n#9\na button")
+
+    def test_a_closed_issue_that_is_not_open_has_no_text(self):
+        self.assertEqual(self.judge(issues={8: None})["gate"]["closes"], "")
 
     def test_a_blocked_change_gets_no_reviewers(self):
         self.assertEqual(self.judge(blocked=["Too big."])["reviewers"], [])

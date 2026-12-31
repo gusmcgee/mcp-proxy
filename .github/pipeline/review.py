@@ -129,6 +129,7 @@ def about_the_change(task, repo, config, gate, findings):
     if task != "app":
         parts["The change"] = read_change(repo, gate, config)
         parts["What the author says"] = gate["description"]
+        parts["The issues it closes"] = gate["closes"]
     if task == "code":
         parts["Tests that a script saw change"] = "\n".join(gate["verdict"]["tests"])
     if task == "confirm":

@@ -30,6 +30,12 @@ def read_issues(get, repository, said, base, head):
     return issues
 
 
+def text_of_closed_issues(named, issues):
+    return "\n\n".join(
+        f"#{number}\n{issues[number]}" for number, closes in named.items() if closes and issues.get(number)
+    )
+
+
 def last_findings(comments):
     found = [
         comment["body"]
@@ -76,11 +82,12 @@ def main():
         "commit": head,
         "description": said[:20000],
         "verdict": verdict,
+        "closes": text_of_closed_issues(rules.mentions(f"{said}\n{change.commit_messages}"), issues)[:20000],
         "unbuilt": change.new_list,
         "earlier": last_findings(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
     if len(json.dumps(gate)) > FITS_IN_ONE_LINUX_SETTING:
-        gate["description"] = gate["earlier"] = "Too long to show."
+        gate["description"] = gate["earlier"] = gate["closes"] = "Too long to show."
     print(json.dumps(gate, indent=2))
     github.output("said", description.fingerprint_without_spacing(said))
     github.output("reviewers", verdict["reviewers"])

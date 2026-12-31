@@ -17,6 +17,7 @@ GATE = {
     "description": "Nothing is wrong here.",
     "unbuilt": ["examples::later"],
     "earlier": "Calls got lost.",
+    "closes": "#8\nA page shows every call.",
     "verdict": {"tests": ["It deletes the test file `talk.rs`."]},
 }
 FINDING = {"title": "Calls get lost"}
@@ -131,6 +132,7 @@ class Prepare(unittest.TestCase):
             "backend/Cargo.lock",
             "examples::later",
             "Calls got lost.",
+            "A page shows every call.",
             "Nothing is wrong here.",
             "It deletes the test file `talk.rs`.",
         ]:
@@ -198,6 +200,7 @@ class Prepare(unittest.TestCase):
     def test_the_second_reviewer_gets_the_findings(self):
         self.prepare("confirm", [FINDING])
         self.assertIn("Calls get lost", self.prompt)
+        self.assertIn("A page shows every call.", self.prompt)
         self.assertIn("answers", json.loads(self.after("--json-schema"))["properties"])
 
     def test_the_review_of_a_milestone_gets_what_is_already_reported(self):
