@@ -1,0 +1,37 @@
+name: Trial of the reviewer's machine
+on:
+  push:
+    branches: [claude/project-thread-q2ke29]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: Start the ${{ matrix.reviewer }} reviewer without a real token
+    strategy:
+      fail-fast: false
+      matrix:
+        reviewer: [code, app]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    env:
+      GATE: '{"start": "1e5e9cf1358bb72385f6cb087bfb1d8975d0573b", "commit": "a9771c6a17422de28af1bdbb6e6e1ac8475b6b50", "description": "A trial.", "unbuilt": [], "earlier": "", "verdict": {"tests": []}}'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/checkout@v7
+        with:
+          ref: a9771c6a17422de28af1bdbb6e6e1ac8475b6b50
+          path: look/code
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/run-reviewer
+        with:
+          task: ${{ matrix.reviewer }}
+          token: made-up
+      - name: Show how far Claude got
+        if: always()
+        run: |
+          docker version --format '{{.Server.Version}}'
+          cat "$RUNNER_TEMP"/claude-execution-output.json
