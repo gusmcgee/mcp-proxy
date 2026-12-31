@@ -7,11 +7,6 @@
 
 <p align="center">One place for all your MCP servers and their logins.</p>
 
-<p align="center">
-  <a href="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml"><img src="https://github.com/gusmcgee/mcp-proxy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00745d" alt="MIT license"></a>
-</p>
-
 Claude Code, Codex and other AI apps each keep their own list of MCP servers. With mcp-proxy you set the servers up once, group them into profiles, and give each app the profile it should have. It runs on your own machine.
 
 <p align="center">
