@@ -10,6 +10,8 @@ from subprocess import run
 import github
 import rules
 import running_app
+from issues import KINDS
+from sort_issues import MATERIAL
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -56,9 +58,19 @@ PLACES = answer_with_a_list_of(
     title=text(300),
     why=text(1000),
     places={"type": "array", "items": text(300)},
-    kind={"enum": ["bug", "enhancement"]},
+    kind={"enum": KINDS},
+)
+SORTED = answer_with_a_list_of(
+    "findings",
+    number={"type": "integer"},
+    kind={"enum": KINDS},
+    milestone={"type": ["integer", "null"]},
+    waits_for_the_plan={"type": "boolean"},
+    blocked_by={"type": "array", "items": {"type": "integer"}},
+    why=text(500),
 )
 del ANSWERS["properties"]["answers"]["maxItems"]
+del SORTED["properties"]["findings"]["maxItems"]
 
 
 def read_change(repo, gate, config):
@@ -158,7 +170,7 @@ def prepare(task):
         file = Path(look, f"review-check-{secrets.token_hex(4)}")
         file.write_text(word)
         how_to_find_the_word = f"read the file `{file.name}` in the current folder"
-        if task != "whole" and not Path(look, "libraries").exists():
+        if task not in ("whole", "sort") and not Path(look, "libraries").exists():
             fetch_libraries(repo, config, look / "libraries")
     if task == "whole":
         schema, parts = (
@@ -166,6 +178,14 @@ def prepare(task):
             {
                 **{path: Path(repo, path).read_text() for path in [*config["design"], "CLAUDE.md"]},
                 "Already reported": os.environ["KNOWN"],
+            },
+        )
+    elif task == "sort":
+        schema, parts = (
+            SORTED,
+            {
+                **{path: Path(repo, path).read_text() for path in config["design"]},
+                **json.loads(Path(MATERIAL).read_text()),
             },
         )
     else:
