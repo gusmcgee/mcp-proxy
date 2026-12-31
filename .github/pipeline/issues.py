@@ -8,7 +8,7 @@ from decide import BOT, STATUS_NAME
 
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
-HOW_TO_SORT = "Give each a milestone, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
+HOW_TO_SORT = "Give each a milestone and the label `bug` or `enhancement`, or close it. Remove its label `triage`, unless that milestone isn't planned yet."
 
 
 def has_label(issue, name):

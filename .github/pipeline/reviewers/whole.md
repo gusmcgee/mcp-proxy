@@ -14,4 +14,4 @@ Look for:
 
 Report only what is worth changing before the next milestone, at most five, the most important first. Leave out taste and anything already reported. An empty list is a good answer.
 
-`title` says what's wrong. `why` says what it costs and the smallest fix, in at most four plain sentences. `places` lists each place as `path: function or line`.
+`title` says what's wrong. `why` says what it costs and the smallest fix, in at most four plain sentences. `places` lists each place as `path: function or line`. `kind` is `bug` if something doesn't do what the design or a document says, and `enhancement` for everything else.

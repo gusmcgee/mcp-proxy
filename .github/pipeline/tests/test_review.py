@@ -207,6 +207,14 @@ class Prepare(unittest.TestCase):
         for part in ["The design", "Old one", "You review a whole codebase"]:
             self.assertIn(part, self.prompt)
 
+    def test_the_review_of_a_milestone_has_to_say_what_kind_each_finding_is(self):
+        Path("look/code/docs").mkdir()
+        Path("look/code/docs/design.md").write_text("The design")
+        self.prepare("whole")
+        finding = json.loads(self.after("--json-schema"))["properties"]["findings"]["items"]
+        self.assertIn("kind", finding["required"])
+        self.assertEqual(finding["properties"]["kind"]["enum"], ["bug", "enhancement"])
+
 
 if __name__ == "__main__":
     unittest.main()

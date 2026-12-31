@@ -11,13 +11,16 @@ FINDING = {
     "title": "Words are counted in two places",
     "why": "Both split on spaces. @someone",
     "places": ["src/a.rs: fn count", "src/b.rs: fn total"],
+    "kind": "enhancement",
 }
 
 
 class Write(unittest.TestCase):
     def test_a_finding_becomes_an_issue_that_waits_to_be_sorted(self):
         issue = whole_review.write_issue(FINDING, "https://example.com/run")
-        self.assertEqual((issue["title"], issue["labels"]), ("Words are counted in two places", ["triage"]))
+        self.assertEqual(
+            (issue["title"], issue["labels"]), ("Words are counted in two places", ["enhancement", "triage"])
+        )
         for part in ["src/a.rs: fn count", "src/b.rs: fn total", "https://example.com/run"]:
             self.assertIn(part, issue["body"])
         self.assertNotIn("@someone", issue["body"])

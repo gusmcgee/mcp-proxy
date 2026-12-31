@@ -52,7 +52,11 @@ FINDINGS = answer_with_a_list_of(
 )
 ANSWERS = answer_with_a_list_of("answers", number={"type": "integer"}, wanted={"type": "boolean"}, why=text(500))
 PLACES = answer_with_a_list_of(
-    "findings", title=text(300), why=text(1000), places={"type": "array", "items": text(300)}
+    "findings",
+    title=text(300),
+    why=text(1000),
+    places={"type": "array", "items": text(300)},
+    kind={"enum": ["bug", "enhancement"]},
 )
 del ANSWERS["properties"]["answers"]["maxItems"]
 
