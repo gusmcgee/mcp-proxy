@@ -17,7 +17,7 @@ Give one answer for each issue to sort, also for one that already has a mileston
 
 `milestone` is `null` if it needs a decision: another open issue already asks for the same, the design rules it out, no milestone fits, or you can't tell what is wanted. `why` then says which of these it is, names the other issue as `#n`, and asks what has to be decided.
 
-`waits_for_the_plan` only counts in a milestone that isn't planned yet. It is `false` for a bug that somebody runs into today, and for work on the project itself, which is done before the plan is made. It is `true` for everything else.
+`waits_for_the_plan` only counts in a milestone that isn't planned yet, also if someone else chose that milestone. It is `false` for a bug that somebody runs into today, and for work on the project itself, which is done before the plan is made. It is `true` for everything else.
 
 `blocked_by` lists open issues that have to be done first, because this one can't be built or tested without them. They have to be in the same milestone or an earlier one. Touching the same files or being more important is no reason. It is nearly always empty.
 

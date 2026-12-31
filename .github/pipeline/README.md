@@ -45,7 +45,7 @@ Neither waits for the other, so failed tests don't stop a review. With automatic
 
 ## How issues get sorted
 
-An issue is sorted once it has a milestone and the label `bug` or `enhancement`. `triage` means that it waits for its milestone's plan, so that label goes when the milestone's description links one.
+A new issue has the label `triage` until it's sorted. Then it has a milestone and the label `bug` or `enhancement`. `waits for plan` means that nobody starts on it before its milestone has a plan, so that label goes when the milestone's description links one.
 
 - **Nothing gets lost.** Each run takes every issue that isn't sorted, so it also makes up for a run that failed. Until then `issues.py` lists them.
 - **What someone chose stays.** Claude only fills in what is missing.
