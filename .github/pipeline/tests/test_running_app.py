@@ -180,6 +180,11 @@ class Contained(unittest.TestCase):
         kept = self.contain(service)["services"]["dashboard"]
         self.assertEqual({name: kept[name] for name in service}, service)
 
+    def test_a_service_may_only_share_the_network_of_another_one(self):
+        shares = {"image": "x", "network_mode": "service:dashboard"}
+        kept = self.contain(services={"dashboard": {"image": "x"}, "beside": shares})
+        self.assertEqual(kept["services"]["beside"], shares)
+
     def test_an_image_that_is_already_built_is_not_built_again_at_the_start(self):
         self.assertNotIn("pull_policy", self.contain({"pull_policy": "build"})["services"]["dashboard"])
 
@@ -187,6 +192,9 @@ class Contained(unittest.TestCase):
         for service in [
             {"privileged": True},
             {"network_mode": "host"},
+            {"network_mode": "bridge"},
+            {"network_mode": "container:runner"},
+            {"network_mode": "service:the-check"},
             {"pid": "host"},
             {"cap_add": ["SYS_ADMIN"]},
             {"devices": ["/dev/sda"]},

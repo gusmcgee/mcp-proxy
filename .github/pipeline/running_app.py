@@ -26,6 +26,7 @@ OPTIONS_A_SERVICE_MAY_SET = {
     "healthcheck",
     "image",
     "init",
+    "network_mode",
     "networks",
     "read_only",
     "restart",
@@ -97,6 +98,10 @@ def contain(app, repo):
             or not Path(build["context"]).resolve().is_relative_to(Path(repo).resolve())
         ):
             refused.append("a `build` with more than a folder of the repository and `args`")
+        if "network_mode" in service and service["network_mode"] not in {
+            f"service:{other}" for other in app["services"]
+        }:
+            refused.append("a `network_mode` other than another service's")
         if any(volume["type"] != "volume" for volume in service.get("volumes") or []):
             refused.append("a folder of the machine under `volumes`")
         if set(service.get("security_opt") or []) - {"no-new-privileges", "no-new-privileges:true"}:
