@@ -36,12 +36,20 @@ Review's jobs, in order:
 
 Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
-`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then waits until CI passed on `main`'s newest commit, and publishes that one:
+`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then:
+
+1. raises `version` in `backend/Cargo.toml`, and with it in `Cargo.lock`, in a pull request, unless `main` already has the new number. The app tells servers and apps that number.
+2. waits until CI passed on `main`'s newest commit, and publishes that one:
 
 ```
-gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name=v0.1.0 -f target_commitish=COMMIT \
-  -f name='v0.1.0: Add servers on a dashboard' -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
+git fetch origin main
+commit=$(git rev-parse origin/main)
+version=$(git show "$commit:backend/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+gh api -X POST repos/gusmcgee/mcp-proxy/releases -f tag_name="v$version" -f target_commitish="$commit" \
+  -f name="v$version: Add servers on a dashboard" -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
 ```
+
+The tag comes from the app's own number, so the two can't differ. If nobody raised it, GitHub refuses the release, because that tag already has one.
 
 GitHub puts the list of merged pull requests under that text.
 

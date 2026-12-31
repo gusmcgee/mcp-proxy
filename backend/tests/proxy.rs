@@ -191,8 +191,12 @@ async fn web_pages_are_refused() {
     assert_eq!(server.record().await, before);
 }
 
+fn running_version() -> Value {
+    json!({ "name": "mcp-proxy", "version": env!("CARGO_PKG_VERSION") })
+}
+
 #[tokio::test]
-async fn an_app_sees_whose_proxy_it_is() {
+async fn an_app_sees_which_version_of_the_proxy_it_uses() {
     let server = TestServer::start(&["work"]).await;
     let proxy = Proxy::start_with(&setup(&[("work", &server.url())])).await;
 
@@ -201,8 +205,39 @@ async fn an_app_sees_whose_proxy_it_is() {
 
     let result = &reply.message["result"];
     let info = &result["_meta"]["io.modelcontextprotocol/serverInfo"];
-    assert_eq!(info["name"], "mcp-proxy", "{reply:?}");
+    assert_eq!(*info, running_version(), "{reply:?}");
     assert_eq!(result["capabilities"], json!({ "tools": {} }), "{reply:?}");
+}
+
+#[tokio::test]
+async fn a_server_sees_which_version_of_the_proxy_calls_it() {
+    let seen: Texts = Arc::default();
+    let knows_no_method = async |State(seen): State<Texts>, Json(message): Json<Value>| {
+        let error = json!({ "code": -32601, "message": "Method not found" });
+        let answer = json!({ "jsonrpc": "2.0", "id": message["id"], "error": error });
+        seen.lock().unwrap().push(message);
+        Json(answer)
+    };
+    let router = Router::new()
+        .route("/mcp", post(knows_no_method))
+        .with_state(Arc::clone(&seen));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async { axum::serve(listener, router).await });
+
+    let proxy = Proxy::start_with(&setup(&[("work", &url)])).await;
+    assert_eq!(proxy.tools().await, [""; 0]);
+
+    let seen = seen.lock().unwrap();
+    let sent = |method| seen.iter().find(|message| message["method"] == method);
+    let new = &sent("server/discover").unwrap()["params"]["_meta"];
+    assert_eq!(
+        new["io.modelcontextprotocol/clientInfo"],
+        running_version(),
+        "{seen:?}"
+    );
+    let old = &sent("initialize").unwrap()["params"];
+    assert_eq!(old["clientInfo"], running_version(), "{seen:?}");
 }
 
 #[tokio::test]
