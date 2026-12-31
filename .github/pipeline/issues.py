@@ -1,5 +1,6 @@
 #!/usr/bin/env -S uv run --script
 import os
+import urllib.error
 from datetime import UTC, datetime, timedelta
 
 import github
@@ -8,6 +9,7 @@ from decide import BOT, STATUS_NAME
 
 LIMIT_OF_THE_CLAUDE_PLAN = timedelta(hours=5)
 ABANDONED_AFTER = LIMIT_OF_THE_CLAUDE_PLAN + timedelta(hours=1)
+RENEWED_BEFORE_IT_ENDS = timedelta(days=30)
 PLANS = "docs/superpowers/plans/"
 KINDS = ["bug", "enhancement"]
 HOW_TO_SORT = 'The workflow "Sort new issues" does it. Start that if its last run failed. What has the label `question` or comes from a stranger waits for you: give it a milestone and the label `bug` or `enhancement`, and remove `triage` unless it has to wait for that milestone\'s plan. Or close it.'
@@ -157,6 +159,22 @@ def unreported_failures_after_merging(repository, issues):
     ]
 
 
+def comments_need_a_new_limit(limit, now):
+    return (
+        limit.get("limit") != "collaborators_only"
+        or datetime.fromisoformat(limit["expires_at"]) - now < RENEWED_BEFORE_IT_ENDS
+    )
+
+
+def read_limit_on_comments(repository):
+    try:
+        return github.get(f"repos/{repository}/interaction-limits")
+    except urllib.error.HTTPError as error:
+        if error.code == 403:
+            return None
+        raise
+
+
 def main():
     repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
     now = datetime.now(UTC)
@@ -168,6 +186,12 @@ def main():
             continue
         if need := stuck(github.get(f"repos/{repository}/commits/{pull['head']['sha']}/status")["statuses"]):
             print(f"First: pull request #{pull['number']}, {pull['title']}. Nobody has touched it for hours: {need}.")
+
+    limit = read_limit_on_comments(repository)
+    if limit is not None and comments_need_a_new_limit(limit, now):
+        print(
+            "First: ask the maintainer to renew the limit on who can comment, or strangers can write to agents. In the repository's settings under Moderation, Interaction limits: disable \"Limit to repository collaborators\" if it's on, then enable it for 6 months."
+        )
 
     if due:
         print(f"First: {due}")

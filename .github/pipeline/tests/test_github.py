@@ -40,27 +40,5 @@ class Call(unittest.TestCase):
         self.assertEqual(self.call("GET", [404, 200]), (1, "failed"))
 
 
-class Comment(unittest.TestCase):
-    def comment(self, fails=False):
-        calls: list[tuple[str, str] | str] = []
-
-        def call(method, path, data=None, safe_to_repeat=False):
-            calls.append((method, path.split("/")[-1]))
-            if fails and method == "POST":
-                raise OSError("GitHub is down")
-
-        with mock.patch.object(github, "call", call):
-            try:
-                github.comment("me/app", 4, "text")
-            except OSError:
-                calls.append("failed")
-        return calls
-
-    def test_the_lock_against_strangers_is_off_only_while_the_comment_is_posted(self):
-        steps = [("DELETE", "lock"), ("POST", "comments"), ("PUT", "lock")]
-        self.assertEqual(self.comment(), steps)
-        self.assertEqual(self.comment(fails=True), [*steps, "failed"])
-
-
 if __name__ == "__main__":
     unittest.main()

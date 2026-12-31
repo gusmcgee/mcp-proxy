@@ -2,9 +2,11 @@ import contextlib
 import io
 import sys
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import issues
@@ -174,7 +176,7 @@ class Stuck(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def say(self, pulls, found, milestones=(), tests=("success",), releases=()):
+    def say(self, pulls, found, milestones=(), tests=("success",), releases=(), limit=None):
         lists, said = {"pulls?state=open": pulls, "issues?state=all": found, "releases": list(releases)}, io.StringIO()
         for state in ("open", "closed"):
             lists[f"milestones?state={state}"] = [each for each in milestones if each["state"] == state]
@@ -185,6 +187,7 @@ class Main(unittest.TestCase):
             },
             "repos/me/app": {"default_branch": "main"},
             "repos/me/app/commits/abc/status": {"statuses": []},
+            "repos/me/app/interaction-limits": limit,
         }
         with (
             mock.patch.object(issues.github, "get", answers.get),
@@ -306,6 +309,23 @@ class Main(unittest.TestCase):
         }
         said = self.say([stranger, {**stranger, "head": {**stranger["head"], "repo": None}}], [issue(7)])
         self.assertEqual(said, "Ready:\n#7, Issue 7\n")
+
+    def test_the_limit_on_who_can_comment_is_renewed_before_it_ends(self):
+        def says_it(limit):
+            return "renew the limit on who can comment" in self.say([], [issue(1)], [milestone(1)], limit=limit)
+
+        def limit(days, who="collaborators_only"):
+            return {"limit": who, "expires_at": (datetime.now(UTC) + timedelta(days=days)).isoformat()}
+
+        self.assertTrue(says_it({}))
+        self.assertTrue(says_it(limit(29)))
+        self.assertTrue(says_it(limit(100, "contributors_only")))
+        self.assertFalse(says_it(limit(31)))
+
+    def test_whoever_may_not_see_the_limit_on_who_can_comment_still_gets_the_list(self):
+        refused = HTTPError("x", 403, "no", Message(), None)
+        with mock.patch.object(issues.github, "get", side_effect=refused):
+            self.assertIsNone(issues.read_limit_on_comments("me/app"))
 
 
 if __name__ == "__main__":

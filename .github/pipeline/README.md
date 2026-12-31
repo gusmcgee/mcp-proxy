@@ -39,7 +39,7 @@ Neither waits for the other, so failed tests don't stop a review. With automatic
 
 **A review that will be skipped has a concurrency group of its own.** Otherwise a fork's branch with the same name as one here could cancel a real review.
 
-**Text by strangers could give orders to agents.** So the review of the whole app leaves out strangers' issues, `issues.py` gives only their numbers and leaves out pull requests from copies, and a pull request that the pipeline comments on is locked, except while it posts.
+**Text by strangers could give orders to agents.** So the review of the whole app leaves out strangers' issues, `issues.py` gives only their numbers and leaves out pull requests from copies, and only collaborators can comment.
 
 **Where to see a run:** the comment on the pull request says the result, and the line "Claude's review" in its list of checks says what it's doing now and links to the run. That's the only line where Claude works. The ones that start with "CI" are scripts.
 
@@ -135,6 +135,7 @@ These aren't in the code. Whoever changes one updates this list.
 - **Actions:** workflows can only read unless they ask for more. They are allowed to create pull requests, which Update Superpowers needs.
 - **Releases** can't be changed once they're published. A bad one is followed by a new PATCH.
 - **Pull requests and issues** are limited to collaborators.
+- **Comments** are limited to collaborators too, under Moderation, Interaction limits. GitHub allows that for six months at most and ends it without a word. `issues.py` asks for a new one from 30 days before. The workflows can still comment.
 - **Security holes** can be reported privately, by anyone with a GitHub account.
 - **Secret scanning and push protection** are on, so GitHub refuses a push that holds a kind of key it knows.
 - **Code scanning** (CodeQL) is off, because it mostly reports made-up passwords in tests.
