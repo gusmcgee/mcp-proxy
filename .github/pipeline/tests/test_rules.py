@@ -566,6 +566,16 @@ class LoadFromGit(unittest.TestCase):
         self.assertNotIn("PNG", text)
         self.assertEqual(pictures.splitlines()[1:], ["docs/home.png", "docs/old.png"])
 
+    def test_reviewers_see_the_text_of_a_file_that_is_renamed_to_a_picture(self):
+        text = "".join(f"check number {number}\n" for number in range(50))
+        self.write("checks.toml", text)
+        self.base = self.commit()
+        (self.repo / "checks.toml").unlink()
+        self.picture("docs/home.png", PNG + text.encode())
+        head = self.commit()
+        self.assertTrue(self.git("diff", "--name-status", self.base, head).startswith("R"))
+        self.assertIn("-check number 7\n", review.read_change(self.repo, {"start": self.base, "commit": head}, CONFIG))
+
     def test_names_are_never_patterns_and_may_be_any_bytes(self):
         self.write("src/*.rs", "x\n")
         self.write("src/b.rs", "x\n" * 9)

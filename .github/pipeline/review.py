@@ -58,9 +58,8 @@ del ANSWERS["properties"]["answers"]["maxItems"]
 
 
 def read_change(repo, gate, config):
-    names = [
-        name for name in rules.git(repo, "diff", "--name-only", "-z", gate["start"], gate["commit"]).split("\0") if name
-    ]
+    changed = rules.git(repo, "diff", "--name-only", "--no-renames", "-z", gate["start"], gate["commit"])
+    names = [name for name in changed.split("\0") if name]
     hidden = [name for name in names if rules.matches(name, config["generated"])]
     pictures = [
         name for name in names if name not in hidden and rules.is_picture(repo, [gate["start"], gate["commit"]], [name])
