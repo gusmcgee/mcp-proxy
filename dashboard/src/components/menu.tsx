@@ -36,7 +36,7 @@ export function Menu({ label, children }: { label: string; children: ReactNode }
         role="menu"
         tabIndex={-1}
         aria-label={label}
-        onToggle={(event) => event.newState === "open" && items(event.currentTarget)[0]?.focus()}
+        onBeforeToggle={(event) => items(event.currentTarget)[0]?.setAttribute("autofocus", "")}
         onKeyDown={move}
         className="inset-auto my-1.5 min-w-36 rounded-lg border border-control bg-card p-1 text-foreground shadow-lg [position-area:bottom_span-left] [position-try-fallbacks:flip-block]"
       >
