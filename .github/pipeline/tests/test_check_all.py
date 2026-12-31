@@ -1,5 +1,4 @@
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -55,14 +54,6 @@ class CheckAll(unittest.TestCase):
     def test_an_unknown_name_fails(self):
         done = self.run_with([{"name": "a", "run": PASS}], "typo")
         self.assertNotEqual(done.returncode, 0)
-
-    def test_github_runs_every_check_once(self):
-        root = SCRIPT.parents[2]
-        jobs = re.findall(r"checks: '(.+)'", (root / ".github/workflows/ci.yml").read_text())
-        run = [name for job in jobs for name in re.findall(r'"(.+?)"', job)]
-        self.assertCountEqual(
-            run, [check["name"] for check in json.loads((root / ".github/pipeline/checks.json").read_text())]
-        )
 
 
 if __name__ == "__main__":

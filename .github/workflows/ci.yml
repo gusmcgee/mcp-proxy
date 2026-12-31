@@ -11,23 +11,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
+  choose:
+    name: Choose the checks this change needs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.choose.outputs.jobs }}
+    steps:
+      - name: Get what is tested and the commit before it
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/uv
+      - id: choose
+        run: uv run .github/pipeline/needed_checks.py ${{ github.event_name != 'workflow_dispatch' && 'HEAD^' || '' }}
+
   check:
+    needs: choose
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Backend tests, checks: '"backend tests"' }
-          - { name: Backend tests catch planted bugs, checks: '"planted bugs"' }
-          - { name: Backend formatting and linting, checks: '"backend format" "backend lint"' }
-          - { name: Python and TypeScript style, checks: '"Python and TypeScript style" "Python types"' }
-          - { name: Dashboard build and tests, checks: '"dashboard"' }
-          - { name: Start commands and test servers, checks: '"starting the app" "test servers"' }
-          - { name: Review and merge automation, checks: '"pipeline" "workflows"' }
-          - { name: Vulnerable packages and leaked keys, checks: '"known security holes" "forgotten keys"' }
+        include: ${{ fromJSON(needs.choose.outputs.jobs) }}
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -60,3 +69,17 @@ jobs:
         with:
           path: *built
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  passed:
+    name: Tests passed
+    needs: [choose, check]
+    # GitHub counts a skipped job as passed.
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every check that was needed passed
+        run: test "$CHOOSE $CHECK" = "success success"
+        env:
+          CHOOSE: ${{ needs.choose.result }}
+          CHECK: ${{ needs.check.result }}
