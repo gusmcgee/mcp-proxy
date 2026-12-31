@@ -1,6 +1,6 @@
 # Contributing
 
-Issues and pull requests are limited to collaborators, so ask the [maintainer](https://github.com/gusmcgee) for access first.
+Issues, pull requests and comments are limited to collaborators, so ask the [maintainer](https://github.com/gusmcgee) for access first.
 
 Everyone can read this repository, its issues and its pull requests. Never put anything about real accounts, devices, networks or servers in them.
 
