@@ -9,7 +9,7 @@ from pathlib import Path
 from started import PASSWORD, ROOT, Copy, docker, run
 
 APP = Copy("mcp-proxy-test", "compose.yaml", 8820, ["backend", "dashboard"], DASHBOARD_PORT="8820", APP_PORT="8821")
-POSTGRES = re.search(r"postgres:\S+@sha256:\w+", (ROOT / "compose.yaml").read_text())[0]
+POSTGRES = re.findall(r"postgres:\S+@sha256:\w+", (ROOT / "compose.yaml").read_text())[0]
 SECRETS = {"/key/key": ("400", "65532", 32), "/passwords/postgres-password": ("400", "70", 64), "/passwords/backend-pgpass": ("400", "65532", 78)}
 
 

@@ -13,7 +13,7 @@ CERTIFICATE = os.environ.get("NODE_EXTRA_CA_CERTS")
 def run(*command, folder=ROOT, typed="", **environment):
     done = subprocess.run(
         command, cwd=folder, env={**os.environ, **environment}, input=typed,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
     )
     return done.returncode, done.stdout
 
