@@ -8,7 +8,7 @@ Work happens on short-lived branches, one for each pull request, and merges into
 
 | | Starts when | Does |
 |---|---|---|
-| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Runs every check in `checks.json` with `check_all.py`, in eight jobs side by side. It runs the pull request's own code, so it holds no secrets and can only read. |
+| **CI** (`ci.yml`) | A pull request is opened, pushed to, or its description or target is edited. Also after every merge. If it fails there, `issues.py` asks for an issue about it. | Chooses with `needed_checks.py` which checks in `checks.json` the change needs, and runs them with `check_all.py`, in up to eight jobs side by side. Its last job, "Tests passed", fails unless all of them passed. It runs the pull request's own code, so it holds no secrets and can only read. |
 | **Review** (`review.yml`) | CI ended on a pull request. | Judges the change, with the scripts and instructions on `main`, never the pull request's copies. The pull request's own code never runs in a job that can write. |
 
 Review's jobs, in order:
@@ -19,6 +19,8 @@ Review's jobs, in order:
 4. **Accept the maintainer's approval** runs only after the maintainer presses the button on a pull request that says **Waits for the maintainer**.
 
 **What makes the status "Claude's review" green:** only `decide.py`, when every reviewer that was needed gave a whole answer and nothing stands, or after the maintainer's button. A rule on the branch requires that status, so nothing merges without it. A crash, a limit or half an answer says "Couldn't be judged". It's only given to pull requests into `main`. It belongs to one commit, so a new push needs a new one. With automatic merging switched on, GitHub then merges by itself.
+
+**Which checks run** depends on the files that changed. A check in `checks.json` runs if one of its `only_for` patterns fits a changed file, and always if it has no `only_for`. A file that is neither a document nor in one of the `parts` in `config.json` runs everything, and so does a run started by hand. All of `.github/` except its documents is such a file, so a change to these rules is tested with all checks. A change to documents alone is searched for forgotten keys and reviewed, and needs no issue. Whoever makes a check look at another folder adds that folder to its `only_for`.
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for an issue about it.
 

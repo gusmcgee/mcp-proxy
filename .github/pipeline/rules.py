@@ -130,7 +130,7 @@ def coverage(change, config):
     if left:
         yield (
             "blocked",
-            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, and its name to a job in `.github/workflows/ci.yml`, in this pull request.",
+            f"No check covers {', '.join(map(quote, left[:5]))}, so nothing would test it. Add a check that runs its folder's tests to `{config['checks']}`, in this pull request.",
         )
 
 
@@ -244,8 +244,10 @@ def judge(change, config):
         config["protected"] + config["generated"] + config["examples"] + [config["not_built_yet"]] + config["docs"]
     )
     without_issue_or_limit = config["plans"] + (without_app_code if verdict["ask"] else [])
-    if not all(matches(path, without_issue_or_limit) for f in change.files for path in f.paths):
+    paths = [path for f in change.files for path in f.paths]
+    if not all(matches(path, without_issue_or_limit) for path in paths):
         apply(size)
+    if not all(matches(path, without_issue_or_limit + config["docs"]) for path in paths):
         apply(issue)
     return verdict
 

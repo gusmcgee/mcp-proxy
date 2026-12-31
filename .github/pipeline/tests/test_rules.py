@@ -120,7 +120,14 @@ class Size(Case):
         files = [File("app/DESIGN.md", added=["x"] * 900), File("README.md", added=["x"])]
         self.assert_asks(self.judge(*files, body="The design"), "app/DESIGN.md")
         self.assert_blocked(self.judge(*files, File(APP, added=["x"]), body="The design"), "names no issue")
-        self.assert_blocked(self.judge(File("README.md", added=["x"]), body=""), "names no issue")
+
+    def test_documents_alone_need_no_issue_but_have_the_limit(self):
+        self.assert_clean(self.judge(File("README.md", added=["x"] * 500), body=""))
+        verdict = self.judge(File("README.md", added=["x"] * 501), body="")
+        self.assert_blocked(verdict, "501 changed lines")
+        self.assertNotIn("names no issue", " / ".join(verdict["blocked"]))
+        self.assert_blocked(self.judge(File("README.md", added=["x"]), File(APP), body=""), "names no issue")
+        self.assert_blocked(self.judge(File("README.md", old_path=APP, status="R"), body=""), "names no issue")
 
     def test_tests_and_lockfiles_do_not_count(self):
         verdict = self.judge(
@@ -185,10 +192,8 @@ class Coverage(Case):
             with self.subTest(path):
                 self.assert_blocked(self.judge(File(path, added=["x"], status="A")), "No check covers")
 
-    def test_the_message_names_every_file_that_a_new_check_needs(self):
-        verdict = self.judge(File("server/src/lib.rs", added=["x"], status="A"))
-        for path in (CONFIG["checks"], ".github/workflows/ci.yml"):
-            self.assert_blocked(verdict, f"`{path}`")
+    def test_the_message_names_the_file_that_a_new_check_goes_into(self):
+        self.assert_blocked(self.judge(File("server/src/lib.rs", added=["x"], status="A")), f"`{CONFIG['checks']}`")
 
     def test_a_check_added_with_the_code_covers_it(self):
         for check in (
