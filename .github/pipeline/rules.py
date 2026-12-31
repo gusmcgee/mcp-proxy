@@ -195,8 +195,8 @@ def tests(change, config):
 ALLOWED = re.compile(r"^\s*#!\[allow\(")
 SQL_COMMENT = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/")
 DELETES_DATA = re.compile(
-    r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+\w+\s*=\s*null\b"
-    r"|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|index|default|not|identity|expression)\b)\w",
+    r"\bdrop\s+(?:table|column|schema|database)\b|\btruncate\b|\bdelete\s+from\b|\bset\s+[\"\w]+\s*=\s*null\b"
+    r"|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|index|default|not|identity|expression)\b)[\"\w]",
     re.IGNORECASE,
 )
 DELETES_DATA_IN_CODE = re.compile(

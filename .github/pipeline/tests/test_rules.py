@@ -384,8 +384,11 @@ class StoredData(Case):
             ["ALTER TABLE a DROP b;"],
             ["ALTER TABLE a DROP notes;"],
             ["ALTER TABLE a DROP default_profile;"],
+            ['ALTER TABLE a DROP "notes";'],
+            ['ALTER TABLE a DROP "default";'],
             ["DROP", "TABLE a;"],
             ["UPDATE a SET token = NULL;"],
+            ['UPDATE a SET "token" = NULL;'],
         ]:
             with self.subTest(lines):
                 self.assert_asks(self.judge(File(self.PATH, status="A", added=lines)), "deletes stored data")
