@@ -56,7 +56,7 @@ jobs:
           path: &built |
             ~/.cargo/registry
             */target
-          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock') }}
+          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock') }}
           restore-keys: ${{ matrix.name }}-
       - run: uv run .github/pipeline/check_all.py ${{ matrix.checks }}
         # GitHub reports a job that reaches its own limit as cancelled, not as failed.
