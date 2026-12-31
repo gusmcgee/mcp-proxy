@@ -47,13 +47,7 @@ def pages(path):
 
 
 def comment(repository, number, text):
-    issue = f"repos/{repository}/issues/{number}"
-    # GitHub refuses even a workflow's own comment on a locked conversation.
-    call("DELETE", f"{issue}/lock", safe_to_repeat=True)
-    try:
-        call("POST", f"{issue}/comments", {"body": text})
-    finally:
-        call("PUT", f"{issue}/lock", {}, safe_to_repeat=True)
+    call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
 
 
 def output(name, value):
