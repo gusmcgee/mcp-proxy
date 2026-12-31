@@ -6,14 +6,14 @@ Everyone can read this repository, its issues and its pull requests. Never put a
 
 ## Asking for something
 
-Open an issue that says what you want to do and can't. It gets sorted before the next milestone.
+Open an issue that says what you want to do and can't. It then gets a milestone, or is closed with the reason.
 
 ## Building
 
 AI agents write and review the code here, and no person reads it. So the tests and reviews have to be able to stop a mistake: each milestone starts with examples that become tests before the code exists, and Claude reviewers try to break every pull request. What passes merges by itself.
 
 1. Read [docs/design.md](docs/design.md), which says what the app does and why, and [CLAUDE.md](CLAUDE.md), the rules for whoever writes the code, person or agent. Claude Code reads the second one by itself.
-2. Ask what's next. With the [GitHub command line tool](https://cli.github.com) signed in, this lists the issues that are ready:
+2. Ask what's next. With the [GitHub command line tool](https://cli.github.com) signed in, this lists the issues that are ready, and then the ones that aren't sorted yet:
 
    ```sh
    GH_TOKEN=$(gh auth token) uv run .github/pipeline/issues.py

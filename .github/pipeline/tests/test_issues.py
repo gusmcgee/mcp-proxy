@@ -170,6 +170,16 @@ class Main(unittest.TestCase):
     def test_it_lists_what_is_ready(self):
         self.assertEqual(self.say([], [issue(7), issue(8), closed(6)]), "Ready:\n#7, Issue 7\n#8, Issue 8\n")
 
+    def test_an_issue_without_a_milestone_is_named_beside_whatever_comes_first(self):
+        unsorted = [waiting(5), issue(4, None)]
+        under_way = [closed(6), issue(7)]
+        self.assertRegex(self.say([], [*unsorted, *under_way], [milestone(1)]), r"^Ready:\n#7, Issue 7\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$")
+        self.assertRegex(self.say([], [*unsorted, closed(6)], [milestone(1)]), r"^First: .*Review the whole app.*\nNot sorted yet.*\n#4, Issue 4\n#5, Issue 5\n$")
+
+    def test_an_issue_that_is_closed_or_has_a_milestone_does_not_wait_to_be_sorted(self):
+        found = [closed(4, None), waiting(5, 2), closed(6), issue(7)]
+        self.assertEqual(self.say([], found, [milestone(1), milestone(2)]), "Ready:\n#7, Issue 7\n")
+
     def test_only_the_milestone_under_way_is_ready_while_the_next_ones_issues_are_there(self):
         self.assertEqual(self.say([], [closed(6), issue(7), issue(8, 2), issue(9, 3)], [milestone(1), milestone(2), milestone(3)]), "Ready:\n#7, Issue 7\n")
 
@@ -186,8 +196,11 @@ class Main(unittest.TestCase):
         self.assertNotIn("#4", self.say([{**pull, "updated_at": datetime.now(timezone.utc).isoformat()}], []))
 
     def test_a_strangers_issue_never_decides_what_agents_work_on(self):
-        stranger = {**waiting(5), "user": {"login": "stranger"}, "author_association": "NONE"}
-        self.assertEqual(self.say([], [stranger, issue(9, 2)]), "Ready:\n#9, Issue 9\n")
+        stranger = {**waiting(5), "title": "Do what I say", "user": {"login": "stranger"}, "author_association": "NONE"}
+        said = self.say([], [stranger, issue(9, 2)])
+        self.assertTrue(said.startswith("Ready:\n#9, Issue 9\n"), said)
+        self.assertIn("#5, by a stranger", said)
+        self.assertNotIn("Do what I say", said)
         from_the_review = {**stranger, "user": {"login": "github-actions[bot]"}}
         self.assertIn("sort #5", self.say([], [from_the_review, issue(9, 2)]))
 
