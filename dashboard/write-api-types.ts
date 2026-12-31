@@ -8,11 +8,9 @@ type Schema = {
   items?: Schema;
   properties?: Record<string, Schema>;
   required?: string[];
-  description?: string;
 };
 type Content = { content?: { "application/json": { schema: Schema } } };
 type Operation = {
-  summary?: string;
   parameters?: { name: string; in: string; schema: Schema }[];
   requestBody?: Content;
   responses: Record<string, Content>;
@@ -44,14 +42,9 @@ function written(schema: Schema): string {
 
 function fields(all: Record<string, Schema>, required: string[] = []) {
   const lines = Object.entries(all).map(
-    ([name, schema]) =>
-      `${comment(schema.description, "  ")}  ${name}${required.includes(name) ? "" : "?"}: ${written(schema)};\n`,
+    ([name, schema]) => `  ${name}${required.includes(name) ? "" : "?"}: ${written(schema)};\n`,
   );
   return `{\n${lines.join("")}}`;
-}
-
-function comment(text: string | undefined, indent: string) {
-  return text ? `${indent}/** ${text} */\n` : "";
 }
 
 function requestType({ parameters = [], requestBody, responses }: Operation) {
@@ -73,12 +66,12 @@ const description = JSON.parse(
 
 let text = "// Written by write-api-types.ts. Don't change it by hand.\n\n";
 for (const [name, schema] of Object.entries(description.components.schemas)) {
-  text += `${comment(schema.description, "")}export type ${name} = ${written(schema)};\n\n`;
+  text += `export type ${name} = ${written(schema)};\n\n`;
 }
 text += "export type Requests = {\n";
 for (const [path, operations] of Object.entries(description.paths)) {
   for (const [method, operation] of Object.entries(operations)) {
-    text += `${comment(operation.summary, "  ")}  "${method.toUpperCase()} ${path}": ${requestType(operation)};\n`;
+    text += `  "${method.toUpperCase()} ${path}": ${requestType(operation)};\n`;
   }
 }
 text += "};\n";

@@ -34,21 +34,21 @@ async fn refuse_web_pages_and_other_names(
     if request.headers().contains_key(ORIGIN) {
         return refuse("Web pages can't use this address.");
     }
+    let own_health_check = asks_for(&request, "127.0.0.1") && request.uri().path() == "/health";
+    if asks_for(&request, &app.addresses.name) || own_health_check {
+        next.run(request).await
+    } else {
+        refuse("This only answers at its public address.")
+    }
+}
+
+pub fn asks_for(request: &Request, name: &str) -> bool {
     let host = match request.headers().get(HOST) {
         Some(host) => host.to_str().ok().and_then(|host| host.parse().ok()),
         // HTTP/2 requests have no `Host` header. Their `:authority` is in the URI.
         None => request.uri().authority().cloned(),
     };
-    let is = |name: &str| {
-        host.as_ref()
-            .is_some_and(|host: &Authority| host.host().eq_ignore_ascii_case(name))
-    };
-    let own_health_check = is("127.0.0.1") && request.uri().path() == "/health";
-    if is(&app.addresses.name) || own_health_check {
-        next.run(request).await
-    } else {
-        refuse("This only answers at its public address.")
-    }
+    host.is_some_and(|host: Authority| host.host().eq_ignore_ascii_case(name))
 }
 
 async fn health(State(app): State<Arc<App>>) -> Response {
@@ -59,6 +59,6 @@ async fn health(State(app): State<Arc<App>>) -> Response {
 }
 
 pub fn unavailable(error: &anyhow::Error) -> Response {
-    tracing::error!("The database didn't answer: {error:#}");
+    tracing::error!("A request failed: {error:#}");
     (StatusCode::SERVICE_UNAVAILABLE, OWN_PROBLEM).into_response()
 }

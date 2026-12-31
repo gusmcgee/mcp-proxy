@@ -81,6 +81,7 @@ async fn a_wrong_code_costs_no_hashing() {
     let mut hashings = Vec::new();
     for _ in 0..10 {
         let request = Request::post("/api/password")
+            .header("host", &app.addresses.name)
             .header("origin", &app.addresses.dashboard)
             .header("content-type", "application/json")
             .body(Body::from(body.clone()));
@@ -116,6 +117,10 @@ async fn another_public_name_than_localhost_works() {
             .header("content-type", "application/json")
             .body(Body::from(hello.to_string()));
         let answer = http::router(app.clone()).oneshot(request.unwrap());
+        assert_eq!(answer.await.unwrap().status(), expected, "{name}");
+
+        let state = Request::get("/api/state").header("host", name);
+        let answer = api::router(app.clone()).oneshot(state.body(Body::empty()).unwrap());
         assert_eq!(answer.await.unwrap().status(), expected, "{name}");
     }
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { fake, SECRET } from "./fake";
 
-test("the stand-in for the backend behaves as the plan says", async ({ page }) => {
+test("the stand-in behaves like the backend", async ({ page }) => {
   const app = { id: "a/1", name: "Claude Code", connected_at: "2026-12-28T06:00:00Z", last_used_at: null };
   const backend = await fake(page, { state: "signed_out", refuse: { "POST /api/session": [429, "Wait a minute."] } });
   await page.goto("/");
@@ -45,11 +45,11 @@ test("the stand-in for the backend behaves as the plan says", async ({ page }) =
     returns_to: "http://localhost:1/",
   };
   expect(await ask("GET", "/api/approval?state=x")).toEqual([200, backend.approval]);
-  expect(await ask("POST", "/api/approval", { query: "?state=x", approve: true })).toEqual([200, { go: backend.go }]);
+  expect(await ask("POST", "/api/approval", { query: "state=x", approve: true })).toEqual([200, { go: backend.go }]);
   expect(backend.requests.at(-1)).toEqual({
     request: "POST /api/approval",
     query: "",
-    body: { query: "?state=x", approve: true },
+    body: { query: "state=x", approve: true },
   });
 
   expect(await ask("DELETE", "/api/session")).toEqual([204, ""]);

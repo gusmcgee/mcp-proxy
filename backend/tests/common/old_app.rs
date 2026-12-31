@@ -1,17 +1,7 @@
-use super::{Call, Proxy, TestServer, key_of};
+use super::{CLIENT_FOR_CALLS_AT_ONCE, Call, Proxy, TestServer, key_of};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use std::sync::{
-    LazyLock,
-    atomic::{AtomicU64, Ordering},
-};
-
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .pool_max_idle_per_host(0)
-        .build()
-        .unwrap()
-});
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct OldApp {
     pub url: String,
@@ -69,7 +59,7 @@ impl OldApp {
     }
 
     pub async fn send(&self, method: Method, body: Option<&Value>) -> Response {
-        let mut request = CLIENT
+        let mut request = CLIENT_FOR_CALLS_AT_ONCE
             .request(method, &self.url)
             .header("authorization", format!("Bearer {}", self.key))
             .header("accept", "application/json, text/event-stream")

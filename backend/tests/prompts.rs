@@ -344,6 +344,7 @@ async fn a_yes_from_before_a_restart_answers_nothing_else() {
 
 #[tokio::test]
 async fn a_session_that_nobody_uses_ends_after_a_week() {
+    const DAY: i64 = 24 * 60 * 60;
     let server = TestServer::start(&["work"]).await;
     let mut proxy = Proxy::start(&server, &logins(&["work"]), &["work"]).await;
     let unused = OldApp::open(&proxy, APP_KEY).await;
@@ -351,13 +352,9 @@ async fn a_session_that_nobody_uses_ends_after_a_week() {
     let list = json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list" });
     let status = async |app: &OldApp| app.send(Method::POST, Some(&list)).await.status();
 
-    for _ in 0..6 * 24 {
-        proxy.wait_an_hour();
-    }
+    proxy.wait(6 * DAY);
     assert_eq!(status(&used).await, StatusCode::OK);
-    for _ in 0..2 * 24 {
-        proxy.wait_an_hour();
-    }
+    proxy.wait(2 * DAY);
     assert_eq!(status(&unused).await, StatusCode::NOT_FOUND);
     assert_eq!(status(&used).await, StatusCode::OK);
 

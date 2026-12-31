@@ -821,7 +821,7 @@ async fn a_used_code_without_its_proof_ends_nothing() {
         let asking = app.ask(&url);
         let code = me.approve(&asking).await;
         let tokens = Tokens::from(&app.swap(&proxy, &code, &asking.verifier).await);
-        let right = "v".repeat(43);
+        let wrong_verifier = "v".repeat(43);
         let b = proxy.profile_url("b");
         let mut fields = vec![("grant_type", "authorization_code"), ("code", &*code)];
         fields.push((
@@ -833,7 +833,7 @@ async fn a_used_code_without_its_proof_ends_nothing() {
             },
         ));
         let verifier = if wrong == "the proof" {
-            &right
+            &wrong_verifier
         } else {
             &asking.verifier
         };
@@ -1227,18 +1227,11 @@ async fn a_database_that_is_down_ends_nothing() {
 async fn an_app_without_a_visible_name_isnt_shown() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
-    let mut shown = Vec::new();
-    for name in ["   "] {
-        let details = json!({ "client_name": name, "redirect_uris": [RETURNS_TO] });
-        let registered = proxy.register(&details).await.status.as_u16();
-        let asking = SmallApp::forged(&details).ask(&proxy.profile_url("a"));
-        let path = format!("/api/approval?{}", asking.query);
-        let asked = me.api("GET", &path, &Value::Null).await.status.as_u16();
-        if asked != 422 {
-            shown.push((name, registered, asked));
-        }
-    }
-    assert_eq!(shown, []);
+    let details = json!({ "client_name": "   ", "redirect_uris": [RETURNS_TO] });
+    let asking = SmallApp::forged(&details).ask(&proxy.profile_url("a"));
+    let path = format!("/api/approval?{}", asking.query);
+    let asked = me.api("GET", &path, &Value::Null).await;
+    assert_eq!(asked.status, 422, "{asked:?}");
 }
 
 #[tokio::test]

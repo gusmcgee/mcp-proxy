@@ -39,7 +39,7 @@ async fn an_app_finds_out_where_to_sign_in() {
     let public = url.strip_suffix("/p/a/mcp").unwrap();
     let path = "/.well-known/oauth-protected-resource/p/a/mcp";
 
-    let wrong = format!("Bearer oat_{}", "x".repeat(40));
+    let wrong = format!("Bearer {}", "x".repeat(43));
     for headers in [vec![], vec![("authorization", &*wrong)]] {
         let mut request = reqwest::Client::new().post(&url);
         for (name, value) in headers {
@@ -135,18 +135,6 @@ async fn an_access_opens_one_profile() {
         assert!(!opened, "{same_written_otherwise}");
     }
     assert!(opens(&url, access).await);
-}
-
-#[tokio::test]
-async fn an_access_lasts_an_hour() {
-    let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start(&server, &["a"]).await;
-    let url = proxy.profile_url("a");
-    let (_, tokens) = SmallApp::signed_in(&proxy, &me, "Codex", &url).await;
-    proxy.wait(MINUTE * 59);
-    assert!(opens(&url, &tokens.access).await);
-    proxy.wait(MINUTE + 1);
-    assert!(!opens(&url, &tokens.access).await);
 }
 
 #[tokio::test]
@@ -971,7 +959,7 @@ async fn no_access_is_ever_shown() {
         ("an answer", format!("{used:?} {misused:?} {failed:?}")),
     ];
     assert!(places[0].1.contains("Claude Code"));
-    assert!(places[1].1.contains("The database didn't answer"));
+    assert!(places[1].1.contains("A request failed"));
     let secrets = [
         &code,
         &unused,

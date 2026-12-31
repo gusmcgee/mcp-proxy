@@ -1,5 +1,4 @@
 use super::*;
-use std::thread;
 
 const OPENED_IN_THE_BROWSER: &str = "/tmp/opened";
 

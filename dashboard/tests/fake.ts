@@ -68,7 +68,7 @@ export async function fake(page: Page, start: Partial<Backend>) {
       case "POST /api/approval":
         return [200, { go: backend.go } satisfies Api.Next];
     }
-    throw new Error(`nothing in the plan answers ${request}`);
+    throw new Error(`the stand-in doesn't know ${request}`);
   }
 
   await page.route("/api/**", async (route) => {

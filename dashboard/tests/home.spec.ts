@@ -105,8 +105,8 @@ for (const { where, profiles } of [
   { where: "the dialog", profiles: [made("general")] },
 ]) {
   test(`in ${where}, a profile that was refused keeps its name and says why`, async ({ page }) => {
-    const sentence = "There's already a profile with that name.";
-    const backend = await fake(page, { profiles, refuse: { "POST /api/profiles": [409, sentence] } });
+    const sentence = "There's already a profile with this name.";
+    const backend = await fake(page, { profiles, refuse: { "POST /api/profiles": [422, sentence] } });
     await page.goto("/");
     if (profiles.length > 0) await button(page, "New profile").click();
     await field(page, "Profile name").fill("trip");
@@ -194,7 +194,7 @@ test("removing an app asks first, and takes away only that one", async ({ page }
 test("an app that couldn't be removed is still there, and the dialog says why", async ({ page }) => {
   await fake(page, {
     profiles: [{ ...made("general"), apps: [connected("Codex")] }],
-    refuse: { "DELETE /api/apps/{id}": [500, "That didn't work."] },
+    refuse: { "DELETE /api/apps/{id}": [503, "That didn't work."] },
   });
   await page.goto("/");
   const dialog = await askToRemove(page, "Codex");
@@ -242,7 +242,7 @@ test("Sign out shows the sign-in and none of the profiles", async ({ page }) => 
 test("profiles that can't be loaded say so, and can be asked for again", async ({ page }) => {
   const backend = await fake(page, {
     profiles: [made("general")],
-    refuse: { "GET /api/profiles": [500, "Something went wrong."] },
+    refuse: { "GET /api/profiles": [503, "Something went wrong."] },
   });
   await page.goto("/");
   await expect(page.getByRole("alert")).toHaveText("The profiles couldn't be loaded. Something went wrong.");

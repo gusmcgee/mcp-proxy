@@ -67,6 +67,25 @@ async fn a_web_page_cant_reach_it_even_under_a_name_of_its_own() {
 }
 
 #[test]
+fn a_missing_setting_stops_the_start() {
+    let settings = [
+        ("LISTEN", "127.0.0.1:0"),
+        ("LISTEN_DASHBOARD", "127.0.0.1:0"),
+        ("PUBLIC_ADDRESS", "https://machine.example"),
+        ("DASHBOARD_PORT", "8443"),
+    ];
+    for (missing, _) in settings {
+        let done = Command::new(env!("CARGO_BIN_EXE_backend"))
+            .env_clear()
+            .envs(settings.into_iter().filter(|(name, _)| *name != missing))
+            .output()
+            .unwrap();
+        let error = String::from_utf8(done.stderr).unwrap();
+        assert!(error.contains(&format!("{missing} isn't set")), "{error}");
+    }
+}
+
+#[test]
 fn a_wrong_address_stops_the_start() {
     let start = |address: &str, port: &str| {
         let done = Command::new(env!("CARGO_BIN_EXE_backend"))
