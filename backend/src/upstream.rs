@@ -15,7 +15,7 @@ use rmcp::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
@@ -38,13 +38,14 @@ pub async fn tools(
     url: &str,
     key: Option<&SecretString>,
 ) -> Result<Vec<Tool>, Failure> {
+    let deadline = Instant::now() + PATIENCE;
     let list = async {
         let connection = open(clients, url, key).await?;
         Ok(connection.list_all_tools().await?)
     };
-    let mut tools = match timeout(PATIENCE, list).await {
+    let mut tools = match timeout_at(deadline, list).await {
         Ok(Ok(tools)) => tools,
-        Ok(Err(failure)) => return Err(look_closer(clients, url, failure).await),
+        Ok(Err(failure)) => return Err(look_closer(clients, url, failure, deadline).await),
         Err(_) => return Err(Failure::Unreachable),
     };
     tools.retain(|tool| Store::can_hold(&tool.name));
@@ -65,21 +66,22 @@ pub async fn connect_for_one_call(
     clients: &Clients,
     login: &Login,
 ) -> Result<Connection, ErrorData> {
+    let deadline = Instant::now() + PATIENCE;
     match open(clients, &login.url, login.key.as_ref()).await {
         Ok(connection) => Ok(connection),
         Err(failure) => {
-            let failure = look_closer(clients, &login.url, failure).await;
+            let failure = look_closer(clients, &login.url, failure, deadline).await;
             Err(explain_failure(login, &failure))
         }
     }
 }
 
 // rmcp passes on no header of a 502, and a server can answer 502 itself.
-async fn look_closer(clients: &Clients, url: &str, failure: Failure) -> Failure {
+async fn look_closer(clients: &Clients, url: &str, failure: Failure, deadline: Instant) -> Failure {
     let (Failure::BadGateway, Ok(url)) = (&failure, Url::parse(url)) else {
         return failure;
     };
-    match timeout(PATIENCE, clients.silent_port_on_localhost(&url)).await {
+    match timeout_at(deadline, clients.silent_port_on_localhost(&url)).await {
         Ok(Some(port)) => Failure::NothingOnLocalhost { port },
         _ => failure,
     }

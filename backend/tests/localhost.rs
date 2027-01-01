@@ -1,11 +1,23 @@
 use crate::common;
 
-use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
-use backend::upstream::Clients;
+use axum::{
+    Router,
+    extract::ConnectInfo,
+    http::{Method, StatusCode},
+    routing::get,
+};
+use backend::{
+    store::Login,
+    upstream::{self, Clients},
+};
 use common::*;
 use serde_json::json;
-use std::net::SocketAddr;
-use tokio::net::TcpListener;
+use std::{future::pending, net::SocketAddr, time::Duration};
+use tokio::{
+    join,
+    net::TcpListener,
+    time::{Instant, sleep},
+};
 use url::Url;
 
 #[tokio::test]
@@ -96,4 +108,38 @@ async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
     let message =
         "This server can't be reached. Check the address, and that the server is running.";
     assert_eq!(refused.message["error"], message, "{refused:?}");
+}
+
+#[tokio::test]
+async fn finding_out_if_anything_is_there_takes_no_extra_time() {
+    let forwarder = Forwarder::start().await;
+    let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let slow_then_silent = async |method: Method| {
+        if method == Method::HEAD {
+            pending::<()>().await;
+        }
+        sleep(Duration::from_secs(3)).await;
+        StatusCode::BAD_GATEWAY
+    };
+    let server = Router::new().fallback(slow_then_silent);
+    tokio::spawn(async { axum::serve(listener, server).await });
+    let login = Login {
+        id: 1,
+        label: "work".into(),
+        url: url.clone(),
+        key: None,
+        tools_read: true,
+    };
+
+    let started = Instant::now();
+    let (listed, connected) = join!(
+        upstream::tools(&clients, &url, None),
+        upstream::connect_for_one_call(&clients, &login),
+    );
+    assert!(listed.is_err());
+    assert!(connected.is_err());
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(11), "{took:?}");
 }
