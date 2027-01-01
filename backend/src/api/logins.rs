@@ -1,6 +1,17 @@
-use super::{App, Problem, Refusal, Shared};
-use crate::{store::Effect, tools};
-use axum::{Json, extract::State};
+use super::{App, Body, Problem, Refusal, Shared, refused};
+use crate::{
+    check,
+    store::{Credential, Effect, NewLogin as Saved, NotAdded, Store, listed},
+    tools,
+    upstream::{self, Failure},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderName, HeaderValue, StatusCode},
+};
+use rmcp::model;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -11,7 +22,16 @@ pub struct Login {
     pub id: i64,
     pub name: String,
     pub server: String,
+    pub kind: Kind,
+    pub note: String,
     pub tools: Vec<Tool>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Open,
+    Key,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -21,12 +41,220 @@ pub struct Tool {
     pub effect: Effect,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct Address {
+    url: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Checked {
+    url: String,
+    needs: Needs,
+    #[schema(required)]
+    tools: Option<Vec<Tool>>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Needs {
+    Nothing,
+    Key,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewLogin {
+    pub(super) url: String,
+    pub(super) name: String,
+    pub(super) note: String,
+    pub(super) profiles: Vec<String>,
+    #[schema(value_type = Option<String>)]
+    pub(super) key: Option<SecretString>,
+    pub(super) key_header: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ChangedLogin {
+    note: Option<String>,
+    #[schema(value_type = Option<String>)]
+    key: Option<SecretString>,
+}
+
 pub fn routes() -> OpenApiRouter<Arc<App>> {
-    OpenApiRouter::new().routes(routes!(logins))
+    OpenApiRouter::new()
+        .routes(routes!(logins, add_login))
+        .routes(routes!(check_server))
+        .routes(routes!(change_login, delete_login))
 }
 
 #[utoipa::path(get, path = "/api/logins", responses((status = OK, body = Vec<Login>), (status = "default", body = Refusal)))]
 async fn logins(State(app): Shared) -> Result<Json<Vec<Login>>, Problem> {
     tools::refresh_old_lists(&app).await?;
-    Ok(Json(app.store.all_logins().await?))
+    Ok(Json(app.store.shown_logins(None).await?))
+}
+
+#[utoipa::path(post, path = "/api/logins/check", request_body = Address, responses((status = OK, body = Checked), (status = "default", body = Refusal)))]
+async fn check_server(
+    State(app): Shared,
+    Body(asked): Body<Address>,
+) -> Result<Json<Checked>, Problem> {
+    let url = check::address(&app.addresses, &asked.url).map_err(refused)?;
+    let (needs, tools) = match upstream::tools(&app.clients, &url, &Credential::Open).await {
+        Ok(tools) => (Needs::Nothing, Some(shown(&tools)?)),
+        Err(Failure::SignIn) => (Needs::Key, None),
+        Err(failure) => {
+            let why = check::why_not(&app.clients, &url, &Credential::Open, &failure);
+            return Err(refused(why));
+        }
+    };
+    Ok(Json(Checked {
+        url: url.into(),
+        needs,
+        tools,
+    }))
+}
+
+fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
+    let listed = listed(tools)?.into_iter();
+    let shown = listed.map(|(name, tool)| Tool {
+        name: name.to_owned(),
+        description: tool.description().to_owned(),
+        effect: tool.effect,
+    });
+    Ok(shown.collect())
+}
+
+#[utoipa::path(post, path = "/api/logins", request_body = NewLogin, responses((status = CREATED, body = Login), (status = "default", body = Refusal)))]
+async fn add_login(
+    State(app): Shared,
+    Body(new): Body<NewLogin>,
+) -> Result<(StatusCode, Json<Login>), Problem> {
+    Ok((StatusCode::CREATED, Json(add(&app, new).await?)))
+}
+
+pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
+    if !Store::is_label(&new.name) {
+        return Err(refused(
+            "A login's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
+        ));
+    }
+    let new = Saved {
+        credential: credential(new.key, new.key_header)?,
+        note: note(&new.note)?,
+        url: check::address(&app.addresses, &new.url).map_err(refused)?,
+        label: new.name,
+        profiles: new.profiles,
+    };
+    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
+    let tools = tools.map_err(refused)?;
+    let id = app.store.add_login(&new).await?.map_err(|why| {
+        refused(match why {
+            NotAdded::NameTaken => "There's already a login with this name.",
+            NotAdded::ProfileGone => "This profile is gone. Reload the page.",
+        })
+    })?;
+    save_tools(app, id, &tools).await;
+    shown_login(app, id).await
+}
+
+#[utoipa::path(patch, path = "/api/logins/{id}", params(("id" = i64, Path)), request_body = ChangedLogin, responses((status = OK, body = Login), (status = "default", body = Refusal)))]
+async fn change_login(
+    State(app): Shared,
+    Path(id): Path<i64>,
+    Body(change): Body<ChangedLogin>,
+) -> Result<Json<Login>, Problem> {
+    let note = change.note.as_deref().map(note).transpose()?;
+    let login = app.store.saved_login(id).await?.ok_or_else(gone)?;
+    let key = change.key.map(usable_key).transpose()?;
+    let mut tools = None;
+    if let Some(key) = &key {
+        let header = match login.credential {
+            Credential::Open => None,
+            Credential::Key { header, .. } => header,
+        };
+        let key = key.clone();
+        let changed = Credential::Key { header, key };
+        let found = check::tools(&app.clients, &login.url, &changed).await;
+        tools = Some(found.map_err(refused)?);
+    }
+    let changed = app.store.change_login(id, note.as_deref(), key.as_ref());
+    if !changed.await? {
+        return Err(gone());
+    }
+    if let Some(tools) = tools {
+        save_tools(&app, id, &tools).await;
+    }
+    Ok(Json(shown_login(&app, id).await?))
+}
+
+#[utoipa::path(delete, path = "/api/logins/{id}", params(("id" = i64, Path)), responses((status = NO_CONTENT), (status = "default", body = Refusal)))]
+async fn delete_login(State(app): Shared, Path(id): Path<i64>) -> Result<StatusCode, Problem> {
+    if app.store.delete_login(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(gone())
+    }
+}
+
+async fn save_tools(app: &App, login: i64, tools: &[model::Tool]) {
+    if let Err(error) = app.store.save_tools(login, tools).await {
+        tracing::warn!(
+            "The tools of a login can't be saved, so the first call reads them: {error:#}"
+        );
+    }
+}
+
+async fn shown_login(app: &App, id: i64) -> Result<Login, Problem> {
+    let mut found = app.store.shown_logins(Some(id)).await?;
+    found.pop().ok_or_else(gone)
+}
+
+fn gone() -> Problem {
+    refused("This login is gone. Reload the page.")
+}
+
+fn note(text: &str) -> Result<String, Problem> {
+    let text = text.trim();
+    if text.chars().count() > 200 || text.contains(char::is_control) {
+        return Err(refused(
+            "A note can have up to 200 characters, all on one line.",
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+fn credential(key: Option<SecretString>, header: Option<String>) -> Result<Credential, Problem> {
+    if key.is_none() && header.is_none() {
+        return Ok(Credential::Open);
+    }
+    Ok(Credential::Key {
+        key: usable_key(key.unwrap_or_default())?,
+        header: header.as_deref().map(header_for_a_key).transpose()?,
+    })
+}
+
+fn usable_key(key: SecretString) -> Result<SecretString, Problem> {
+    let key = key.expose_secret().trim();
+    if key.is_empty() {
+        return Err(refused("Enter the key."));
+    }
+    if HeaderValue::from_str(key).is_err() {
+        return Err(refused(
+            "This key can't be sent, because it has a line break or a special character in it. Copy it again.",
+        ));
+    }
+    Ok(key.into())
+}
+
+fn header_for_a_key(name: &str) -> Result<HeaderName, Problem> {
+    const TAKEN: &str = "accept connection content-length content-type cookie expect host keep-alive last-event-id \
+                         origin te trailer transfer-encoding upgrade";
+    let header = HeaderName::try_from(name.trim()).ok().filter(|header| {
+        let name = header.as_str();
+        TAKEN.split(' ').all(|taken| name != taken)
+            && !name.starts_with("mcp-")
+            && !name.starts_with("proxy-")
+    });
+    header.ok_or_else(|| {
+        refused("This header can't hold a key. Use the name that the server's instructions give.")
+    })
 }

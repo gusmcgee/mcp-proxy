@@ -145,6 +145,8 @@ for (const width of [1280, 1024, 390]) {
       server: `https://${"maps".repeat(15)}${id}.example`,
       tools: [],
       account: `${"sam".repeat(30)}@maps.example`,
+      kind: "key" as const,
+      note: "",
       problem: "client_id" as const,
     }));
     const inside = logins.map(({ id }) => ({ login: id, tools_on: [] }));

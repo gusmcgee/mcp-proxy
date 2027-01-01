@@ -5,6 +5,7 @@ use crate::{
     prompts,
     store::{Credential, Login, Store},
 };
+use reqwest::header::HeaderValue;
 use rmcp::{
     ErrorData, RoleClient,
     model::{ClientConfig, Implementation, ProtocolVersion, Tool},
@@ -14,7 +15,7 @@ use rmcp::{
     },
 };
 use secrecy::ExposeSecret;
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
@@ -97,8 +98,16 @@ async fn open(
         .max_sse_event_size(MAX_MESSAGE)
         // rmcp would send a call again when the server has ended the session.
         .reinit_on_expired_session(false);
-    if let Credential::Key { key } = credential {
-        config = config.auth_header(key.expose_secret());
+    match credential {
+        Credential::Open => {}
+        Credential::Key { header: None, key } => config = config.auth_header(key.expose_secret()),
+        Credential::Key {
+            header: Some(header),
+            key,
+        } => {
+            let key = HeaderValue::from_str(key.expose_secret()).map_err(|_| Failure::Unusable)?;
+            config = config.custom_headers(HashMap::from([(header.clone(), key)]));
+        }
     }
     let client = clients
         .for_server(url)

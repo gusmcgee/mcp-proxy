@@ -3,6 +3,7 @@ use super::{
     logins::{Login, LoginRow},
 };
 use crate::clock;
+use anyhow::Context;
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,39 +61,49 @@ impl Effect {
     }
 }
 
-struct Listed {
+pub struct Listed {
     definition: Value,
     wants_headers: bool,
-    effect: Effect,
+    pub effect: Effect,
+}
+
+impl Listed {
+    pub fn description(&self) -> &str {
+        self.definition["description"].as_str().unwrap_or_default()
+    }
+}
+
+pub fn listed(tools: &[Tool]) -> anyhow::Result<BTreeMap<&str, Listed>> {
+    let mut listed = BTreeMap::new();
+    for tool in tools.iter().filter(|tool| Store::can_hold(&tool.name)) {
+        let definition = serde_json::to_value(tool)?;
+        if holds_a_zero(&definition) {
+            continue;
+        }
+        let wants_headers = mentions_headers(&definition["inputSchema"]);
+        let effect = Effect::of(tool);
+        listed
+            .entry(&*tool.name)
+            .and_modify(|same_name: &mut Listed| {
+                same_name.wants_headers |= wants_headers;
+                same_name.effect = same_name.effect.max(effect);
+            })
+            .or_insert(Listed {
+                definition,
+                wants_headers,
+                effect,
+            });
+    }
+    Ok(listed)
 }
 
 impl Store {
     pub async fn save_tools(&self, login: i64, tools: &[Tool]) -> anyhow::Result<()> {
-        let mut listed = BTreeMap::new();
-        for tool in tools.iter().filter(|tool| Self::can_hold(&tool.name)) {
-            let definition = serde_json::to_value(tool)?;
-            if holds_a_zero(&definition) {
-                continue;
-            }
-            let wants_headers = mentions_headers(&definition["inputSchema"]);
-            let effect = Effect::of(tool);
-            listed
-                .entry(&*tool.name)
-                .and_modify(|same_name: &mut Listed| {
-                    same_name.wants_headers |= wants_headers;
-                    same_name.effect = same_name.effect.max(effect);
-                })
-                .or_insert(Listed {
-                    definition,
-                    wants_headers,
-                    effect,
-                });
-        }
         let mut names = Vec::new();
         let mut definitions = Vec::new();
         let mut wants = Vec::new();
         let mut effects = Vec::new();
-        for (name, tool) in listed {
+        for (name, tool) in listed(tools)? {
             names.push(name);
             definitions.push(tool.definition);
             wants.push(tool.wants_headers);
@@ -100,7 +111,10 @@ impl Store {
         }
 
         let mut change = self.pool.begin().await?;
-        lock_switches(&mut change, login).await?;
+        let was_deleted_meanwhile = lock_switches(&mut change, login).await?.is_none();
+        if was_deleted_meanwhile {
+            return Ok(());
+        }
         sqlx::query("update logins set tools_read = true, tools_read_at = $2 where id = $1")
             .bind(login)
             .bind(clock::now())
@@ -160,6 +174,7 @@ impl Store {
         login: i64,
     ) -> anyhow::Result<()> {
         let has_a_list = lock_switches(change, login).await?;
+        let has_a_list = has_a_list.context("the login is gone")?;
         sqlx::query(
             "insert into profile_logins (profile_id, login_id) values ($1, $2)
              on conflict do nothing",
@@ -254,7 +269,7 @@ impl Store {
             return Ok(None);
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted,
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
                     tools_read_at is not null as tools_read, name, wants_headers, tool is not null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
@@ -317,11 +332,11 @@ impl Store {
     }
 }
 
-async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<bool> {
+async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<Option<bool>> {
     let has_a_list =
         sqlx::query_scalar("select tools_read_at is not null from logins where id = $1 for update")
             .bind(login)
-            .fetch_one(&mut **change)
+            .fetch_optional(&mut **change)
             .await?;
     Ok(has_a_list)
 }

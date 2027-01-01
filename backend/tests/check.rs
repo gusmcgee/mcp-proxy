@@ -8,7 +8,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::post,
 };
-use backend::{check, settings::Addresses, upstream::Clients};
+use backend::{check, settings::Addresses, store::Credential, upstream::Clients};
 use common::*;
 use futures_util::{future::join_all, stream};
 use rmcp::model::Tool;
@@ -23,7 +23,7 @@ use url::Url;
 async fn usable(clients: &Clients, url: &str) -> Result<(Url, Vec<Tool>), String> {
     let own = Addresses::new("http://localhost:8801", 8800).unwrap();
     let url = check::address(&own, url)?;
-    let tools = check::tools(clients, &url).await?;
+    let tools = check::tools(clients, &url, &Credential::Open).await?;
     Ok((url, tools))
 }
 

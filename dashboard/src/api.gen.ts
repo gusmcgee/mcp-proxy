@@ -1,5 +1,9 @@
 // Written by write-api-types.ts. Don't change it by hand.
 
+export type Address = {
+  url: string;
+};
+
 export type Answer = {
   approve: boolean;
   name?: string;
@@ -15,6 +19,17 @@ export type Approval = {
   says: string;
 };
 
+export type ChangedLogin = {
+  key?: string | null;
+  note?: string | null;
+};
+
+export type Checked = {
+  needs: Needs;
+  tools: Array<Tool> | null;
+  url: string;
+};
+
 export type ConnectedApp = {
   connected_at: string;
   id: string;
@@ -24,9 +39,13 @@ export type ConnectedApp = {
 
 export type Effect = "read" | "change" | "delete";
 
+export type Kind = "open" | "key";
+
 export type Login = {
   id: number;
+  kind: Kind;
   name: string;
+  note: string;
   server: string;
   tools: Array<Tool>;
 };
@@ -38,6 +57,17 @@ export type LoginInProfile = {
 
 export type LoginsOfProfile = {
   logins: Array<number>;
+};
+
+export type Needs = "nothing" | "key";
+
+export type NewLogin = {
+  key?: string | null;
+  key_header?: string | null;
+  name: string;
+  note: string;
+  profiles: Array<string>;
+  url: string;
 };
 
 export type NewPassword = {
@@ -104,6 +134,10 @@ export type Requests = {
   "POST /api/approval": { body: Answer; answer: Next };
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
   "GET /api/logins": { answer: Array<Login> };
+  "POST /api/logins": { body: NewLogin; answer: Login };
+  "POST /api/logins/check": { body: Address; answer: Checked };
+  "DELETE /api/logins/{id}": { path: { id: number }; answer: undefined };
+  "PATCH /api/logins/{id}": { path: { id: number }; body: ChangedLogin; answer: Login };
   "POST /api/password": { body: NewPassword; answer: Session };
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };

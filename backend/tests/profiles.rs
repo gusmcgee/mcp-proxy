@@ -468,11 +468,11 @@ async fn every_login_shows_its_tools() {
     };
     assert_eq!(
         *home,
-        json!({ "id": home["id"], "name": "home", "server": server,   "tools": [] })
+        json!({ "id": home["id"], "name": "home", "server": server, "kind": "key", "note": "", "tools": [] })
     );
     assert_eq!(
         *work_again,
-        json!({ "id": work, "name": "work", "server": server,   "tools": tools })
+        json!({ "id": work, "name": "work", "server": server, "kind": "key", "note": "", "tools": tools })
     );
 }
 
@@ -611,6 +611,41 @@ async fn many_changes_at_once_dont_block_each_other() {
         }
         let now = store.profile(profile).await.unwrap().unwrap().logins;
         assert_eq!(now.len(), 1, "the later change replaces the other: {now:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logins_that_come_and_go_block_nothing() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let stays = add_login(&store, "stays").await;
+    let [one, other] = ["One", "Other"].map(|name| store.make_profile(name, &[]));
+    let [one, other] = [one.await, other.await].map(|made| made.unwrap().unwrap().id);
+    let new = |label: &str, profiles: [&String; 2]| NewLogin {
+        profiles: profiles.map(String::clone).into(),
+        ..new_login(label)
+    };
+    let list: Vec<Tool> = Vec::new();
+    for _ in 0..30 {
+        let goes = store.add_login(&new("goes", [&one, &other])).await;
+        let goes = goes.unwrap().unwrap();
+        let comes = new("comes", [&other, &one]);
+        let both = [goes, stays];
+        let (deleted, added, saved, first, second) = tokio::join!(
+            store.delete_login(goes),
+            store.add_login(&comes),
+            store.save_tools(goes, &list),
+            store.set_logins(&one, &both),
+            store.set_logins(&other, &both),
+        );
+        assert!(deleted.unwrap());
+        saved.unwrap();
+        for changed in [first, second] {
+            changed.unwrap();
+        }
+        assert!(store.saved_login(goes).await.unwrap().is_none());
+        assert!(!store.set_logins(&one, &both).await.unwrap());
+        assert!(store.delete_login(added.unwrap().unwrap()).await.unwrap());
     }
 }
 

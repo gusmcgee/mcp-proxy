@@ -1,6 +1,7 @@
 use super::Store;
 use crate::api::logins;
 use anyhow::Context;
+use reqwest::header::HeaderName;
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
@@ -18,12 +19,16 @@ pub struct Login {
 #[derive(Clone)]
 pub enum Credential {
     Open,
-    Key { key: SecretString },
+    Key {
+        header: Option<HeaderName>,
+        key: SecretString,
+    },
 }
 
 pub struct NewLogin {
     pub label: String,
     pub url: Url,
+    pub note: String,
     pub credential: Credential,
     pub profiles: Vec<String>,
 }
@@ -41,22 +46,35 @@ pub(super) struct LoginRow {
     url: String,
     url_encrypted: Option<Vec<u8>>,
     key_encrypted: Vec<u8>,
+    key_header: Option<String>,
     tools_read: bool,
+}
+
+#[derive(FromRow)]
+struct ShownRow {
+    id: i64,
+    label: String,
+    url: String,
+    key_encrypted: Vec<u8>,
+    note: String,
+    tools: Vec<Json<logins::Tool>>,
 }
 
 impl Store {
     pub async fn add_login(&self, new: &NewLogin) -> anyhow::Result<Result<i64, NotAdded>> {
-        let key = match &new.credential {
-            Credential::Open => "",
-            Credential::Key { key } => key.expose_secret(),
+        let (header, key) = match &new.credential {
+            Credential::Open => (None, ""),
+            Credential::Key { header, key } => (header.as_ref(), key.expose_secret()),
         };
         let mut change = self.pool.begin().await?;
         let id: Option<i64> = sqlx::query_scalar(
-            "insert into logins (label, url, key_encrypted) values ($1, $2, '')
-             on conflict (label) do nothing returning id",
+            "insert into logins (label, url, key_encrypted, key_header, note)
+             values ($1, $2, '', $3, $4) on conflict (label) do nothing returning id",
         )
         .bind(&new.label)
         .bind(new.url.origin().ascii_serialization())
+        .bind(header.map(HeaderName::as_str))
+        .bind(&new.note)
         .fetch_optional(&mut *change)
         .await?;
         let Some(id) = id else {
@@ -83,9 +101,48 @@ impl Store {
         Ok(Ok(id))
     }
 
+    pub async fn change_login(
+        &self,
+        id: i64,
+        note: Option<&str>,
+        key: Option<&SecretString>,
+    ) -> anyhow::Result<bool> {
+        let key = key.map(|key| self.encrypt_for(id, key.expose_secret()));
+        let changed = sqlx::query(
+            "update logins set note = coalesce($2, note), key_encrypted = coalesce($3, key_encrypted)
+             where id = $1",
+        )
+        .bind(id)
+        .bind(note)
+        .bind(key.transpose()?)
+        .execute(&self.pool)
+        .await?;
+        Ok(changed.rows_affected() == 1)
+    }
+
+    pub async fn delete_login(&self, id: i64) -> anyhow::Result<bool> {
+        let deleted = sqlx::query("delete from logins where id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(deleted.rows_affected() == 1)
+    }
+
+    pub async fn saved_login(&self, id: i64) -> anyhow::Result<Option<Login>> {
+        let row: Option<LoginRow> = sqlx::query_as(
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
+                    tools_read_at is not null as tools_read
+             from logins where id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|row| self.login(row)).transpose()
+    }
+
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted,
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
                     tools_read_at is not null as tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
@@ -103,7 +160,7 @@ impl Store {
         end: OffsetDateTime,
     ) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted,
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
                     tools_read_at is not null as tools_read
              from logins
              where (tools_read_at between $2 and $3) is not true
@@ -117,27 +174,34 @@ impl Store {
         rows.into_iter().map(|row| self.login(row)).collect()
     }
 
-    pub async fn all_logins(&self) -> anyhow::Result<Vec<logins::Login>> {
-        let rows: Vec<(i64, String, String, Vec<Json<logins::Tool>>)> = sqlx::query_as(
-            "select id, label, url,
+    pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
+        let rows: Vec<ShownRow> = sqlx::query_as(
+            "select id, label, url, key_encrypted, note,
                array(select jsonb_build_object(
                        'name', name,
                        'description', coalesce(definition ->> 'description', ''),
                        'effect', effect)
-                     from tools where login_id = id and listed order by name)
-             from logins order by label",
+                     from tools where login_id = id and listed order by name) as tools
+             from logins where $1 is null or id = $1 order by label",
         )
+        .bind(only)
         .fetch_all(&self.pool)
         .await?;
-        let logins = rows
-            .into_iter()
-            .map(|(id, name, url, tools)| logins::Login {
-                id,
-                name,
-                server: origin(&url),
-                tools: tools.into_iter().map(|Json(tool)| tool).collect(),
-            });
-        Ok(logins.collect())
+        let show = |row: ShownRow| {
+            let key = self.open_part(row.id, &row.label, &row.key_encrypted)?;
+            Ok(logins::Login {
+                id: row.id,
+                name: row.label,
+                server: origin(&row.url),
+                kind: match key.expose_secret() {
+                    "" => logins::Kind::Open,
+                    _ => logins::Kind::Key,
+                },
+                note: row.note,
+                tools: row.tools.into_iter().map(|Json(tool)| tool).collect(),
+            })
+        };
+        rows.into_iter().map(show).collect()
     }
 
     fn open_part(&self, id: i64, label: &str, stored: &[u8]) -> anyhow::Result<SecretString> {
@@ -154,7 +218,8 @@ impl Store {
         let credential = if key.expose_secret().is_empty() {
             Credential::Open
         } else {
-            Credential::Key { key }
+            let header = row.key_header.map(|name| name.parse()).transpose()?;
+            Credential::Key { header, key }
         };
         Ok(Login {
             id: row.id,
