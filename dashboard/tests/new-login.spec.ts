@@ -162,6 +162,30 @@ test("a key typed for one address isn't kept for another", async ({ page }) => {
   await expect(field(page, "Header")).toHaveValue("");
 });
 
+test("what was wrong with one address isn't said about another", async ({ page }) => {
+  const backend = await fake(page, {
+    ...PROFILES(),
+    refuse: { "POST /api/logins": [422, "This server needs a sign-in, so it can't be added without one."] },
+  });
+  await page.goto("/new-login");
+  await check(page);
+  await field(page, "Name").fill("maps");
+  await button(page, "Add login").click();
+  await expect(page.getByRole("alert")).toHaveText(/needs a sign-in/);
+
+  backend.refuse = { "POST /api/logins/check": [422, "Nothing answers there."] };
+  await field(page, "Server URL").fill("https://elsewhere.example/mcp");
+  await button(page, "Check").click();
+  await expect(page.getByRole("alert")).toHaveText("Nothing answers there.");
+
+  backend.refuse = {};
+  await field(page, "Server URL").fill("https://third.example/mcp");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await button(page, "Check").click();
+  await expect(button(page, "Add login")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 for (const { found, says } of [
   {
     found: { needs: "nothing", tools: login("mail_home").tools },

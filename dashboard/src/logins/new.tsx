@@ -48,6 +48,12 @@ export function NewLogin({ profiles, from }: { profiles: Api.Profile[]; from?: s
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.querySelector("input")?.focus(), []);
 
+  function changeUrl(url: string) {
+    setUrl(url);
+    check.forget();
+    add.forget();
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     if (isChecked) add.send();
@@ -68,7 +74,7 @@ export function NewLogin({ profiles, from }: { profiles: Api.Profile[]; from?: s
               'If this address has a key in it, it\'s safer under "With a key" instead.'
             }
             value={url}
-            onValue={setUrl}
+            onValue={changeUrl}
             readOnly={check.isPending || add.isPending}
           />
           {isChecked ? (
