@@ -218,9 +218,9 @@ for (const { kind, can, title, asks, hidden, typed, sends } of [
 ] as const) {
   test(`a login of the kind "${kind}" that needs sign-in has the button "${can}"`, async ({ page }) => {
     const needsSignIn = { ...login("mail_work"), kind, problem: "sign_in" as const };
-    const backend = await fake(page, { ...SAMPLE, logins: [needsSignIn, login("mail_home")] });
+    const backend = await fake(page, { ...SAMPLE, logins: [needsSignIn, login("mail_home"), login("desktop")] });
     await page.goto("/logins");
-    await expect(row(page, "mail_home").getByRole("button")).toHaveCount(1);
+    for (const name of ["mail_home", "desktop"]) await expect(row(page, name).getByRole("button")).toHaveCount(1);
     await button(page, can).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toHaveAccessibleName(title);
