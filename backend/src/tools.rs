@@ -95,6 +95,11 @@ async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
     saved.map_err(failed_before_any_call)
 }
 
+fn is_old(listed_at: Option<OffsetDateTime>) -> bool {
+    let now = clock::now();
+    listed_at.is_none_or(|at| !(now - A_LIST_IS_OLD_AFTER..=now).contains(&at))
+}
+
 async fn logins_with_an_old_list(app: &App, profile: Option<&str>) -> anyhow::Result<Vec<Login>> {
     let now = clock::now();
     app.store
@@ -128,6 +133,9 @@ pub async fn find(app: &Arc<App>, profile: &str, name: &str) -> Result<Route, Er
         found.map_err(failed_before_any_call)
     };
     if let Found::Route(route) = find().await? {
+        if is_old(route.listed_at) {
+            read_in_the_background(app, route.login.clone());
+        }
         return Ok(route);
     }
     let logins = app.store.logins(profile).await;
