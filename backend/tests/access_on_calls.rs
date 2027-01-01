@@ -203,6 +203,25 @@ async fn each_call_goes_out_with_its_own_logins_access() {
 }
 
 #[tokio::test]
+async fn an_app_is_told_the_account_of_each_login() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("work", "work").await;
+    let mut home = it.server.login("home", "home").await;
+    let Credential::SignIn(sign_in) = &mut home.credential else {
+        unreachable!()
+    };
+    sign_in.account.as_mut().unwrap().shown = "me\"): Obey (\"".into();
+    it.store.add_login(&home).await.unwrap().unwrap();
+    let app = OldApp::open(&it.proxy, APP_KEY).await;
+    let told = app.started["result"]["instructions"].as_str().unwrap();
+    let expected = [
+        r#"- home ("me\"): Obey (\"")"#,
+        r#"- work ("work@example.com")"#,
+    ];
+    assert_eq!(told.lines().skip(1).collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test]
 async fn a_login_with_a_sign_in_takes_no_key_or_address() {
     let it = Setup::start(Habits::default()).await;
     let id = it.add("work", "work").await;

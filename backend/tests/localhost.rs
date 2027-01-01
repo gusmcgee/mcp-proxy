@@ -145,6 +145,7 @@ async fn finding_out_if_anything_is_there_takes_no_extra_time() {
         id: 1,
         label: "work".into(),
         url: url.clone(),
+        note: String::new(),
         credential: Credential::Open,
         tools_read: true,
         access_version: 0,

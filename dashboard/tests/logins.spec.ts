@@ -125,6 +125,7 @@ test("a note is shown, and can be changed and taken away", async ({ page }) => {
   await expect(dialog).toHaveAccessibleName("Change the note of mail_home");
   await expect(field(page, "Note to apps")).toBeFocused();
   await expect(field(page, "Note to apps")).toHaveValue("Family and bills");
+  await expect(field(page, "Note to apps")).toHaveAccessibleDescription(/Apps read it when they start/);
   await field(page, "Note to apps").fill("Never send from here");
   await button(page, "Change note").click();
   await expect(dialog).toBeHidden();

@@ -1,4 +1,4 @@
-use crate::{api::App, callers::Profile, prompts, tools, upstream};
+use crate::{api::App, callers::Profile, instructions, prompts, tools, upstream};
 use axum::http::request::Parts;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -10,8 +10,6 @@ use rmcp::{
     service::RequestContext,
 };
 use std::sync::Arc;
-
-const MOST_LOGINS_BEFORE_CLAUDE_CODE_CUTS_AT_2_KB: usize = 100;
 
 #[derive(Clone)]
 pub struct Proxy {
@@ -29,22 +27,7 @@ impl Proxy {
     ) -> Result<Option<String>, ErrorData> {
         let logins = self.app.store.logins(profile(context)?).await;
         let logins = logins.map_err(failed_before_any_call)?;
-        if logins.is_empty() {
-            return Ok(None);
-        }
-        let shown: Vec<_> = logins
-            .iter()
-            .take(MOST_LOGINS_BEFORE_CLAUDE_CODE_CUTS_AT_2_KB)
-            .map(|login| &*login.label)
-            .collect();
-        let more = match logins.len() - shown.len() {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        Ok(Some(format!(
-            "Every tool's name starts with the login that it uses. The logins here are {}{more}.",
-            shown.join(", ")
-        )))
+        Ok((!logins.is_empty()).then(|| instructions::about(&logins)))
     }
 }
 

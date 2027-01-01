@@ -10,7 +10,7 @@ import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { reload } from "../home/logins";
 import { useSend } from "../send";
-import { HeaderField, KeyField, UrlField } from "./fields";
+import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
 import { asOwnClient, NO_CLIENT, OptionalSettings, OwnClient } from "./own-client";
 
 const WAYS = [
@@ -183,14 +183,7 @@ function Details({
         autoComplete="off"
         required
       />
-      <Field
-        labelBeside
-        label="Note to apps"
-        value={note}
-        onValue={(note) => onTyped({ note })}
-        readOnly={readOnly}
-        autoComplete="off"
-      />
+      <NoteField labelBeside value={note} onValue={(note) => onTyped({ note })} readOnly={readOnly} />
       {profiles.length > 0 && (
         <Beside id={`${id}-profiles`} label="Profiles">
           <fieldset
