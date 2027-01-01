@@ -417,7 +417,7 @@ for (const { width, columns } of [
   { width: 390, columns: 1 },
   { width: 768, columns: 3 },
   { width: 1440, columns: 5 },
-  { width: 1920, columns: 7 },
+  { width: 1700, columns: 7 },
 ]) {
   test(`tools fill ${columns} columns in a window ${width} pixels wide, and every name is whole`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -435,16 +435,17 @@ for (const { width, columns } of [
   });
 }
 
-test("a column that wouldn't make the list shorter is left out", async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 900 });
-  await fake(page, {
-    logins: [login("desktop_old")],
-    profiles: [made("general", [inProfile("desktop_old")])],
-  });
+test("seven columns are enough where nine fit, because more wouldn't make the list shorter", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await fake(page, { logins: [login("calendar_home")], profiles: [made("general", [inProfile("calendar_home")])] });
   await page.goto("/");
-  await button(page, "desktop_old").click();
-  await expect(page.getByRole("switch")).toHaveCount(1);
-  expect(await columnsOfTools(page)).toBe(1);
+  await button(page, "calendar_home").click();
+  await expect(page.getByRole("switch")).toHaveCount(12);
+  const lengths = async (name: string) =>
+    group(page, name).evaluateAll((lists) => lists.map((list) => list.children.length));
+  expect(await lengths("Read")).toEqual([2, 2, 1]);
+  expect(await lengths("Change")).toEqual([2, 2]);
+  expect(await lengths("Delete or overwrite")).toEqual([2, 1]);
 });
 
 test.describe("on a phone", () => {
