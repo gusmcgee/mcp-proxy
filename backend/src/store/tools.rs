@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgTransaction, types::Json};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 pub struct Route {
     pub login: Login,
     pub name_on_server: String,
     pub wants_headers: bool,
+    pub listed_at: Option<OffsetDateTime>,
 }
 
 pub enum Found {
@@ -30,6 +32,7 @@ struct FoundRow {
     name: String,
     wants_headers: bool,
     switched_on: bool,
+    tools_read_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
@@ -270,7 +273,8 @@ impl Store {
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header,
-                    tools_read_at is not null as tools_read, name, wants_headers, tool is not null as switched_on
+                    tools_read_at is not null as tools_read, tools_read_at, name, wants_headers,
+                    tool is not null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
@@ -290,6 +294,7 @@ impl Store {
             login: self.login(row.login)?,
             name_on_server: row.name,
             wants_headers: row.wants_headers,
+            listed_at: row.tools_read_at,
         })
     }
 
