@@ -1,6 +1,10 @@
 use super::{App, Body, Problem, Refusal, Shared, refused};
 use crate::{
     check,
+    signin::{
+        flow,
+        oauth::{Wrong, discover},
+    },
     store::{Credential, Effect, LoginProblem, NewLogin as Saved, NotAdded, Store},
     tools,
     upstream::{self, Failure},
@@ -23,6 +27,9 @@ pub struct Login {
     pub name: String,
     pub server: String,
     pub kind: Kind,
+    #[schema(required)]
+    pub account: Option<String>,
+    pub own_client: bool,
     pub note: String,
     #[schema(required)]
     pub problem: Option<LoginProblem>,
@@ -55,14 +62,28 @@ pub struct Checked {
     url: String,
     needs: Needs,
     #[schema(required)]
+    why_no_page: Option<String>,
+    callback: String,
+    #[schema(required)]
+    help: Option<String>,
+    reusable: Vec<Reusable>,
+    #[schema(required)]
     tools: Option<Vec<Tool>>,
 }
 
 #[derive(Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
+pub struct Reusable {
+    login: i64,
+    name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Needs {
     Nothing,
     Key,
+    Browser,
+    OwnClient,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -103,22 +124,48 @@ async fn check_server(
     Body(asked): Body<Address>,
 ) -> Result<Json<Checked>, Problem> {
     let url = check::address(&app.addresses, &asked.url).map_err(refused)?;
-    let (needs, tools) = match upstream::tools(&app.clients, &url, &Credential::Open).await {
-        Ok(tools) => (Needs::Nothing, Some(shown(&tools)?)),
-        Err(Failure::SignIn | Failure::NeedsMoreAccess) => (Needs::Key, None),
-        Err(failure) => {
-            let why = check::why_not(&app.clients, &url, &Credential::Open, &failure);
+    let (page, tools) = tokio::join!(
+        discover(&app.clients, &url),
+        upstream::tools(&app.clients, &url, &Credential::Open)
+    );
+    let (needs, why_no_page) = match (&page, &tools) {
+        (Ok(Some(page)), _) if page.register.is_some() => (Needs::Browser, None),
+        (Ok(Some(_)), _) => (Needs::OwnClient, None),
+        (_, Ok(_)) => (Needs::Nothing, None),
+        (_, Err(Failure::SignIn | Failure::NeedsMoreAccess)) => match &page {
+            Err(Wrong::NoAnswer) => return Err(refused(flow::explain(&Wrong::NoAnswer))),
+            Err(wrong) => (Needs::Key, Some(flow::explain(wrong).to_owned())),
+            Ok(_) => (Needs::Key, None),
+        },
+        (_, Err(failure)) => {
+            let why = check::why_not(&app.clients, &url, &Credential::Open, failure);
             return Err(refused(why));
         }
     };
+    let page = page.ok().flatten();
+    let mut reusable = Vec::new();
+    if let Some(page) = &page {
+        for login in app.store.every_login().await? {
+            if (login.own_client()).is_some_and(|client| client.issuer == page.issuer) {
+                reusable.push(Reusable {
+                    login: login.id,
+                    name: login.label,
+                });
+            }
+        }
+    }
     Ok(Json(Checked {
         url: url.into(),
         needs,
-        tools,
+        why_no_page,
+        callback: flow::return_address(&app),
+        help: page.and_then(|page| page.help).map(Into::into),
+        reusable,
+        tools: tools.ok().as_deref().map(shown).transpose()?,
     }))
 }
 
-fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
+pub(super) fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
     let listed = Store::listed(tools)?.into_iter();
     let shown = listed.map(|(name, tool)| Tool {
         name: name.to_owned(),
@@ -137,28 +184,44 @@ async fn add_login(
 }
 
 pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
+    let new = described(app, new)?;
+    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
+    let id = save_new(app, &new, Some(&tools.map_err(refused)?)).await?;
+    shown_login(app, id).await
+}
+
+pub(super) fn described(app: &App, new: NewLogin) -> Result<Saved, Problem> {
     if !Store::is_label(&new.name) {
         return Err(refused(
             "A login's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
         ));
     }
-    let new = Saved {
+    Ok(Saved {
         credential: credential(new.key, new.key_header)?,
         note: note(&new.note)?,
         url: check::address(&app.addresses, &new.url).map_err(refused)?,
         label: new.name,
         profiles: new.profiles,
-    };
-    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
-    let tools = tools.map_err(refused)?;
-    let id = app.store.add_login(&new).await?.map_err(|why| {
-        refused(match why {
-            NotAdded::NameTaken => "There's already a login with this name.",
-            NotAdded::ProfileGone => "This profile is gone. Reload the page.",
-        })
+    })
+}
+
+pub(crate) async fn save_new(
+    app: &App,
+    new: &Saved,
+    tools: Option<&[model::Tool]>,
+) -> Result<i64, Problem> {
+    let id = app.store.add_login(new).await?.map_err(|why| match why {
+        NotAdded::NameTaken => name_taken(),
+        NotAdded::ProfileGone => refused("This profile is gone. Reload the page."),
     })?;
-    save_tools(app, id, 0, &tools).await;
-    shown_login(app, id).await
+    if let Some(tools) = tools {
+        save_tools(app, id, 0, tools).await;
+    }
+    Ok(id)
+}
+
+pub(super) fn name_taken() -> Problem {
+    refused("There's already a login with this name.")
 }
 
 #[utoipa::path(patch, path = "/api/logins/{id}", params(("id" = i64, Path)), request_body = ChangedLogin, responses((status = OK, body = Login), (status = "default", body = Refusal)))]
@@ -212,7 +275,7 @@ async fn delete_login(State(app): Shared, Path(id): Path<i64>) -> Result<StatusC
     }
 }
 
-async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::Tool]) {
+pub(crate) async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::Tool]) {
     if let Err(error) = app.store.save_tools(login, access_version, tools).await {
         tracing::warn!(
             "The tools of a login can't be saved, so the first call reads them: {error:#}"
@@ -220,12 +283,12 @@ async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::
     }
 }
 
-async fn shown_login(app: &App, id: i64) -> Result<Login, Problem> {
+pub(super) async fn shown_login(app: &App, id: i64) -> Result<Login, Problem> {
     let mut found = app.store.shown_logins(Some(id)).await?;
     found.pop().ok_or_else(gone)
 }
 
-fn gone() -> Problem {
+pub(crate) fn gone() -> Problem {
     refused("This login is gone. Reload the page.")
 }
 

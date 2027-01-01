@@ -16,6 +16,7 @@ use backend::{
     callers::{Caller, Profile, check},
     http,
     settings::{Addresses, Settings},
+    signin::flow::SignIns,
     store::Store,
     tools::ToolLists,
     upstream::Clients,
@@ -43,6 +44,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
         addresses,
         store,
         lists: ToolLists::default(),
+        sign_ins: SignIns::default(),
     })
 }
 

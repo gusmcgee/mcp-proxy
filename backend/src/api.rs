@@ -2,11 +2,13 @@ pub mod apps;
 pub mod logins;
 pub mod password;
 mod profiles;
+mod sign_ins;
 mod tools;
 
 use crate::{
     http::asks_for,
     settings::Addresses,
+    signin::flow::SignIns,
     store::{Login, LoginProblem, Store},
     tools::ToolLists,
     upstream::Clients,
@@ -35,6 +37,7 @@ pub struct App {
     pub addresses: Addresses,
     pub password: password::Password,
     pub lists: ToolLists,
+    pub sign_ins: SignIns,
 }
 
 impl App {
@@ -80,7 +83,7 @@ impl From<JsonRejection> for Problem {
     }
 }
 
-fn refused(reason: impl Into<String>) -> Problem {
+pub(crate) fn refused(reason: impl Into<String>) -> Problem {
     Problem(StatusCode::UNPROCESSABLE_ENTITY, reason.into())
 }
 
@@ -90,6 +93,7 @@ fn routes(protect: impl FnOnce(Routes) -> Routes) -> Routes {
     let behind_the_password = profiles::routes()
         .merge(tools::routes())
         .merge(logins::routes())
+        .merge(sign_ins::routes())
         .merge(apps::routes());
     password::routes().merge(protect(behind_the_password))
 }

@@ -468,11 +468,11 @@ async fn every_login_shows_its_tools() {
     };
     assert_eq!(
         *home,
-        json!({ "id": home["id"], "name": "home", "server": server, "kind": "key", "note": "", "problem": null, "tools": [] })
+        json!({ "id": home["id"], "name": "home", "server": server, "kind": "key", "account": null, "own_client": false, "note": "", "problem": null, "tools": [] })
     );
     assert_eq!(
         *work_again,
-        json!({ "id": work, "name": "work", "server": server, "kind": "key", "note": "", "problem": null, "tools": tools })
+        json!({ "id": work, "name": "work", "server": server, "kind": "key", "account": null, "own_client": false, "note": "", "problem": null, "tools": tools })
     );
 }
 

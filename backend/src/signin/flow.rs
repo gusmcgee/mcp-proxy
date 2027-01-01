@@ -1,0 +1,342 @@
+use super::oauth::{
+    Account, Answer, Asked, AuthServer, Client, Once, SignIn, Wrong, discover, exchange, register,
+};
+use crate::{
+    access::unguessable,
+    api::{App, Problem, logins, refused},
+    check, clock,
+    store::{Credential, Login, NewLogin, hash},
+    upstream::{self, Failure},
+};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
+use rmcp::model::Tool;
+use secrecy::{ExposeSecret, SecretString};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+use time::{Duration, OffsetDateTime};
+use url::{Url, form_urlencoded};
+
+const WAITS: Duration = Duration::minutes(10);
+
+#[derive(Default)]
+pub struct SignIns {
+    started: Waiting<Started>,
+    finished: Waiting<Finished>,
+    saving: tokio::sync::Mutex<()>,
+}
+
+struct Waiting<T>(Mutex<HashMap<String, Entry<T>>>);
+
+struct Entry<T> {
+    what: Arc<T>,
+    session: Vec<u8>,
+    until: OffsetDateTime,
+}
+
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Waiting<T> {
+    fn entries(&self) -> MutexGuard<'_, HashMap<String, Entry<T>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, name: &str, session: &str, what: T) -> Arc<T> {
+        let what = Arc::new(what);
+        let now = clock::now();
+        let entry = Entry {
+            what: what.clone(),
+            session: hash(session),
+            until: now + WAITS,
+        };
+        let mut entries = self.entries();
+        entries.retain(|_, entry| entry.until > now);
+        entries.insert(name.to_owned(), entry);
+        what
+    }
+
+    fn find(&self, name: &str, session: &str) -> Result<Arc<T>, Problem> {
+        let entries = self.entries();
+        let entry = entries
+            .get(name)
+            .filter(|entry| entry.session == hash(session) && entry.until > clock::now());
+        entry.map(|entry| entry.what.clone()).ok_or_else(unknown)
+    }
+
+    fn use_up(&self, name: &str) -> Result<(), Problem> {
+        let used = self.entries().remove(name);
+        used.map(|_| ()).ok_or_else(unknown)
+    }
+}
+
+#[derive(Clone)]
+pub enum Goal {
+    New(NewLogin),
+    Again(Login),
+}
+
+impl Goal {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::New(new) => &new.label,
+            Self::Again(login) => &login.label,
+        }
+    }
+
+    fn url(&self) -> &Url {
+        match self {
+            Self::New(new) => &new.url,
+            Self::Again(login) => &login.url,
+        }
+    }
+}
+
+pub enum OwnClient {
+    Typed {
+        id: String,
+        secret: Option<SecretString>,
+    },
+    OfLogin(i64),
+}
+
+struct Started {
+    once: Once,
+    goal: Goal,
+}
+
+pub struct Finished {
+    pub goal: Goal,
+    pub sign_in: SignIn,
+    pub tools: Option<Vec<Tool>>,
+    pub may_be_the_same: Vec<String>,
+}
+
+pub fn return_address(app: &App) -> String {
+    format!("{}/signed-in", app.addresses.dashboard)
+}
+
+pub async fn start(
+    app: &App,
+    session: &str,
+    goal: Goal,
+    own: Option<OwnClient>,
+    asked: Asked,
+) -> Result<Url, Problem> {
+    let back = Url::parse(&return_address(app)).map_err(anyhow::Error::from)?;
+    let found = discover(&app.clients, goal.url()).await.map_err(refuse)?;
+    let found = found.ok_or_else(|| refused("This server has no sign-in page."))?;
+    let client = match (own, &goal) {
+        (Some(own), _) => Some(own_client(app, own, &found).await?),
+        (None, Goal::Again(login)) => login.own_client().cloned(),
+        (None, Goal::New(_)) => None,
+    };
+    let client = match client {
+        Some(client) => client,
+        None => register(&app.clients, goal.url(), &found, &back)
+            .await
+            .map_err(refuse)?,
+    };
+    let once = Once::new(found, client, asked, back).map_err(refuse)?;
+    let page = once.page();
+    let state = once.state().to_owned();
+    let started = Started { once, goal };
+    app.sign_ins.started.add(&state, session, started);
+    Ok(page)
+}
+
+async fn own_client(app: &App, own: OwnClient, at: &AuthServer) -> Result<Client, Problem> {
+    match own {
+        OwnClient::Typed { id, secret } => {
+            let (id, secret) = (id.trim(), secret.unwrap_or_default());
+            if id.is_empty() {
+                return Err(refused("Enter the client ID."));
+            }
+            let secret = secret.expose_secret().trim();
+            Ok(Client {
+                issuer: at.issuer.clone(),
+                id: id.to_owned(),
+                secret: (!secret.is_empty()).then(|| secret.into()),
+                registered: false,
+            })
+        }
+        OwnClient::OfLogin(id) => {
+            let login = app.store.saved_login(id).await?;
+            let client = login.as_ref().and_then(Login::own_client).cloned();
+            client.ok_or_else(|| refused("This login has no client ID of its own."))
+        }
+    }
+}
+
+pub async fn finish(
+    app: &App,
+    session: &str,
+    query: &str,
+) -> Result<(Arc<Finished>, Option<String>), Problem> {
+    let one = |name: &str| {
+        let pairs = form_urlencoded::parse(query.as_bytes());
+        let mut values = pairs.filter(|(one, _)| one == name);
+        let first = values.next().map(|(_, value)| value.into_owned());
+        if values.next().is_some() {
+            return Err(refuse(Wrong::Forged));
+        }
+        Ok(first)
+    };
+    let state = one("state")?.unwrap_or_default();
+    let started = app.sign_ins.started.find(&state, session)?;
+    let answer = Answer {
+        code: one("code")?,
+        error: one("error")?,
+        issuer: one("iss")?,
+    };
+    if !started.once.can_be_from_there(&answer) {
+        return Err(refuse(Wrong::Forged));
+    }
+    app.sign_ins.started.use_up(&state)?;
+    let goal = started.goal.clone();
+    let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
+    let sign_in = sign_in.map_err(refuse)?;
+    let tools = tools(app, goal.url(), &sign_in).await?;
+    let _saving = app.sign_ins.saving.lock().await;
+    let compared = compare(app, &goal, sign_in.account.as_ref()).await?;
+    let finished = Finished {
+        goal,
+        sign_in,
+        tools,
+        may_be_the_same: compared.may_be_the_same,
+    };
+    if compared.is_same_as_before {
+        save(app, &finished).await?;
+        return Ok((Arc::new(finished), None));
+    }
+    let id = BASE64.encode(unguessable()?);
+    let finished = app.sign_ins.finished.add(&id, session, finished);
+    Ok((finished, Some(id)))
+}
+
+pub async fn keep(app: &App, session: &str, id: &str) -> Result<i64, Problem> {
+    let _saving = app.sign_ins.saving.lock().await;
+    let finished = app.sign_ins.finished.find(id, session)?;
+    compare(app, &finished.goal, finished.sign_in.account.as_ref()).await?;
+    let login = save(app, &finished).await?;
+    app.sign_ins.finished.use_up(id)?;
+    Ok(login)
+}
+
+async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool>>, Problem> {
+    let access = Credential::SignIn(Box::new(sign_in.clone()));
+    match upstream::tools(&app.clients, url, &access).await {
+        Ok(tools) => Ok(Some(tools)),
+        Err(Failure::NeedsMoreAccess | Failure::Unreachable | Failure::BadGateway) => Ok(None),
+        Err(failure) => Err(refused(check::why_not(
+            &app.clients,
+            url,
+            &access,
+            &failure,
+        ))),
+    }
+}
+
+struct Compared {
+    is_same_as_before: bool,
+    may_be_the_same: Vec<String>,
+}
+
+async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compared, Problem> {
+    let mut others = app.store.every_login().await?;
+    let mut old = None;
+    if let Goal::Again(Login { id, .. }) = goal {
+        let at = others.iter().position(|login| login.id == *id);
+        let login = others.remove(at.ok_or_else(logins::gone)?);
+        old = login.sign_in().and_then(|sign_in| sign_in.account.clone());
+    }
+    if let (Some(old), Some(new)) = (&old, new)
+        && !is_same(old, new)
+    {
+        return Err(refused(format!(
+            "You signed in as {}, but the login {:?} is for {}. It stays as it was. To use the other account, add a \
+             new login.",
+            new.shown,
+            goal.name(),
+            old.shown
+        )));
+    }
+    others.retain(|login| is_same_server(&login.url, goal.url()));
+    let mut may_be_the_same = Vec::new();
+    for login in others {
+        let account = login.sign_in().map(|sign_in| sign_in.account.as_ref());
+        match (new, account) {
+            (Some(new), Some(Some(account))) if is_same(new, account) => {
+                return Err(refused(format!(
+                    "This is the account that {:?} already uses, so nothing was saved. Sign out on the server's page, \
+                     then try again.",
+                    login.label
+                )));
+            }
+            (Some(_), None | Some(Some(_))) => {}
+            (None, _) | (Some(_), Some(None)) => may_be_the_same.push(login.label),
+        }
+    }
+    Ok(Compared {
+        is_same_as_before: old.is_some() && new.is_some(),
+        may_be_the_same,
+    })
+}
+
+fn is_same(one: &Account, other: &Account) -> bool {
+    one.issuer == other.issuer && one.subject == other.subject
+}
+
+fn is_same_server(one: &Url, other: &Url) -> bool {
+    let [path, other_path] = [one, other].map(|url| url.path().trim_end_matches('/'));
+    one.origin() == other.origin() && path == other_path && one.query() == other.query()
+}
+
+async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
+    let tools = finished.tools.as_deref();
+    match &finished.goal {
+        Goal::New(new) => {
+            let new = NewLogin {
+                credential: Credential::SignIn(Box::new(finished.sign_in.clone())),
+                ..new.clone()
+            };
+            logins::save_new(app, &new, tools).await
+        }
+        Goal::Again(login) => {
+            let replaced = app.store.replace_sign_in(login.id, &finished.sign_in).await;
+            let access_version = replaced?.ok_or_else(logins::gone)?;
+            if let Some(tools) = tools {
+                logins::save_tools(app, login.id, access_version, tools).await;
+            }
+            Ok(login.id)
+        }
+    }
+}
+
+fn unknown() -> Problem {
+    refused("This sign-in isn't known anymore. Start it again.")
+}
+
+fn refuse(wrong: Wrong) -> Problem {
+    refused(explain(&wrong))
+}
+
+pub fn explain(wrong: &Wrong) -> &'static str {
+    match wrong {
+        Wrong::NoAnswer => "This server's sign-in doesn't answer. Try again in a moment.",
+        Wrong::Ended => "This server didn't accept the sign-in, so nothing was saved. Try again.",
+        Wrong::ClientId => {
+            "This server refuses the client ID or its secret, so nothing was saved. Check both."
+        }
+        Wrong::Declined => "The server's page said no, so nothing was saved.",
+        Wrong::Forged => {
+            "This answer didn't come from the server where you started, so it was ignored. If the server's page is \
+             still open, go on there."
+        }
+        Wrong::Unusable(why) => why,
+    }
+}
