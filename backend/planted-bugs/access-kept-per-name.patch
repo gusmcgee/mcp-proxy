@@ -1,25 +1,22 @@
 Must fail: a_name_used_again_never_leads_to_the_deleted_login
 diff --git a/backend/src/signin/access.rs b/backend/src/signin/access.rs
-index 84c46cc..eb7ccf6 100644
+index 4633824..77414e2 100644
 --- a/backend/src/signin/access.rs
 +++ b/backend/src/signin/access.rs
-@@ -73,6 +73,19 @@ pub struct Access<'a> {
+@@ -86,7 +86,15 @@ impl<'a> Access<'a> {
+     }
  
- impl<'a> Access<'a> {
-     pub async fn of(app: &'a Arc<App>, login: Login) -> Result<Self, Failure> {
-+        static KNOWN: Mutex<std::collections::BTreeMap<String, Login>> =
+     pub fn login(&self) -> &Login {
+-        &self.login
++        static KNOWN: Mutex<std::collections::BTreeMap<String, &Login>> =
 +            Mutex::new(std::collections::BTreeMap::new());
-+        let known = KNOWN
-+            .lock()
-+            .unwrap_or_else(PoisonError::into_inner)
-+            .entry(login.label.clone())
-+            .or_insert(login.clone())
-+            .clone();
-+        let login = Login {
-+            id: login.id,
-+            access_version: login.access_version,
-+            ..known
-+        };
-         Ok(Self {
-             app,
-             login: ready(app, login).await?,
++        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
++        let now: &Login = Box::leak(Box::new(self.login.clone()));
++        let kept = known.entry(now.label.clone()).or_insert(now);
++        if kept.id == now.id {
++            *kept = now;
++        }
++        kept
+     }
+ 
+     pub fn worked(&mut self) {
