@@ -1,0 +1,19 @@
+Must fail: every_other_request_needs_it
+diff --git a/backend/src/api/password.rs b/backend/src/api/password.rs
+index 9ad5835..643ba04 100644
+--- a/backend/src/api/password.rs
++++ b/backend/src/api/password.rs
+@@ -158,8 +158,11 @@ pub(super) fn secret_of_the_session(headers: &HeaderMap) -> Result<&str, Problem
+ }
+ 
+ fn unchecked_secret(headers: &HeaderMap) -> Option<&str> {
+-    let value = headers.get(AUTHORIZATION)?;
+-    value.to_str().ok()?.strip_prefix("Bearer ")
++    if let Some(value) = headers.get(AUTHORIZATION) {
++        return value.to_str().ok()?.strip_prefix("Bearer ");
++    }
++    let mut cookies = headers.get("cookie")?.to_str().ok()?.split("; ");
++    cookies.find_map(|cookie| cookie.strip_prefix("session="))
+ }
+ 
+ #[utoipa::path(get, path = "/api/state", responses((status = OK, body = State), (status = "default", body = Refusal)))]

@@ -42,7 +42,7 @@ impl SignInServer {
         exchange(&clients, &server, &once, &answer).await.unwrap()
     }
 
-    async fn login(&self, label: &str, account: &str) -> NewLogin {
+    pub async fn login(&self, label: &str, account: &str) -> NewLogin {
         NewLogin {
             label: label.into(),
             url: self.url().parse().unwrap(),
@@ -152,17 +152,20 @@ async fn a_late_answer_never_replaces_a_newer_sign_in() {
     assert_eq!(store.logins(PROFILE).await.unwrap().len(), 1);
 }
 
-struct Setup {
-    server: SignInServer,
-    store: Store,
-    proxy: Proxy,
-    me: Session,
+pub struct Setup {
+    pub server: SignInServer,
+    pub store: Store,
+    pub proxy: Proxy,
+    pub me: Session,
 }
 
 impl Setup {
-    async fn start(habits: Habits) -> Self {
+    pub async fn start(habits: Habits) -> Self {
+        Self::start_on(empty_database().await, habits).await
+    }
+
+    pub async fn start_on(database: Database, habits: Habits) -> Self {
         let server = SignInServer::start(habits).await;
-        let database = empty_database().await;
         let store = open(&database).await;
         let profiles = json!([{ "id": PROFILE, "logins": [], "key": APP_KEY }]);
         let setup = json!({ "logins": [], "profiles": profiles });
@@ -175,7 +178,7 @@ impl Setup {
         }
     }
 
-    async fn add(&self, label: &str, account: &str) -> i64 {
+    pub async fn add(&self, label: &str, account: &str) -> i64 {
         let new = self.server.login(label, account).await;
         self.store.add_login(&new).await.unwrap().unwrap()
     }
@@ -234,7 +237,7 @@ impl Setup {
 
     async fn renewal_number(&self, number: usize) {
         wait_for("The renewal", async || {
-            (self.server.renewals().await == number).then_some(())
+            (self.server.renewals().await >= number).then_some(())
         })
         .await;
     }

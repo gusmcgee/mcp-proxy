@@ -8,6 +8,7 @@ mod check;
 mod common;
 mod examples;
 mod forward;
+mod hard;
 mod localhost;
 mod logins;
 mod oauth;

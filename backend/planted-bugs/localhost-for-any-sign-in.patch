@@ -1,0 +1,17 @@
+Must fail: a_server_only_leads_where_it_may_to_sign_in
+diff --git a/backend/src/upstream/clients.rs b/backend/src/upstream/clients.rs
+index 84b20e5..778e295 100644
+--- a/backend/src/upstream/clients.rs
++++ b/backend/src/upstream/clients.rs
+@@ -104,10 +104,9 @@ impl Clients {
+         address: &Url,
+     ) -> Result<&reqwest::Client, NotAllowed> {
+         let same_host = address.host().is_some() && address.host() == server.host();
+-        let both_on_localhost = is_localhost(server) && is_localhost(address);
+         match address.scheme() {
+             "https" => {}
+-            "http" if server.scheme() == "http" && both_on_localhost => {
++            "http" if is_localhost(address) => {
+                 let localhost = self.localhost.as_ref().ok_or(NotAllowed)?;
+                 return Ok(&localhost.sign_ins);
+             }
