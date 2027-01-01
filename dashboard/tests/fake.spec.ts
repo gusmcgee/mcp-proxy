@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fake, SECRET } from "./fake";
+import { login, LOGINS } from "./sample";
 
 test("the stand-in behaves like the backend", async ({ page }) => {
   const app = { id: "a/1", name: "Claude Code", connected_at: "2026-12-28T06:00:00Z", last_used_at: null };
@@ -27,14 +28,34 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   secret = SECRET;
   expect(await ask("GET", "/api/state")).toEqual([200, { state: "signed_in" }]);
 
-  const [status, made] = await ask("POST", "/api/profiles", { name: "trip" });
+  const [status, made] = await ask("POST", "/api/profiles", { name: "trip", logins: [] });
   expect(status).toBe(201);
   const server = { name: "maps", url: "https://maps.example/mcp" };
   expect(await ask("POST", "/api/servers", { ...server, profile: made.id })).toEqual([201, ""]);
   backend.profiles[0]!.apps.push(app);
-  expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", servers: [server], apps: [app] }]]);
+  const logins = [{ login: 1, tools_on: [] }];
+  expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
+  expect(await ask("GET", "/api/logins")).toEqual([
+    200,
+    [{ id: 1, name: "maps", server: "https://maps.example", tools: [] }],
+  ]);
   expect(await ask("DELETE", "/api/apps/a%2F1")).toEqual([204, ""]);
   expect(backend.profiles[0]!.apps).toEqual([]);
+
+  backend.logins = structuredClone(LOGINS.slice(3));
+  const [calendar_home, calendar_work] = [login("calendar_home").id, login("calendar_work").id];
+  const reads = ["find_free_time", "get_event", "list_calendars", "list_events", "search_events"];
+  expect(await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_home] })).toEqual([
+    200,
+    { ...made, logins: [{ login: calendar_home, tools_on: reads }] },
+  ]);
+  const switches = { on: ["invite"], off: reads.slice(1) };
+  expect(await ask("PUT", `/api/profiles/trip/logins/${calendar_home}/tools`, switches)).toEqual([204, ""]);
+  await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_work, calendar_home] });
+  expect(backend.profiles[0]!.logins).toEqual([
+    { login: calendar_work, tools_on: reads },
+    { login: calendar_home, tools_on: ["find_free_time", "invite"] },
+  ]);
 
   expect((await ask("GET", "/api/approval?state=x"))[0]).toBe(422);
   backend.approval = {

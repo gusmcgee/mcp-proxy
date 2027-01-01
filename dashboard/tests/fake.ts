@@ -1,56 +1,100 @@
 import type { Page } from "@playwright/test";
 import type * as Api from "../src/api.gen";
+import type { Login } from "../src/home/logins";
 
 export const SECRET = "made-up-secret";
+
+const WITH_A_PATH = [
+  "DELETE /api/apps/{id}",
+  "PUT /api/profiles/{id}/logins",
+  "PUT /api/profiles/{id}/logins/{login}/tools",
+] as const;
+
+function understand(request: string): { name: keyof Api.Requests; path: string[] } {
+  for (const name of WITH_A_PATH) {
+    const found = new RegExp(`^${name.replaceAll(/{\w+}/g, "([^/]+)")}$`).exec(request);
+    if (found) return { name, path: found.slice(1).map(decodeURIComponent) };
+  }
+  return { name: request as keyof Api.Requests, path: [] };
+}
 
 type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
+  logins: Login[];
   approval?: Api.Approval;
   go: string;
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
 };
 
-export async function fake(page: Page, start: Partial<Backend>) {
-  const backend: Backend = { state: "signed_in", profiles: [], go: "http://localhost:4173/", refuse: {}, ...start };
+export async function fake(page: Page, given: Partial<Backend>) {
+  const backend: Backend = {
+    state: "signed_in",
+    profiles: [],
+    logins: [],
+    go: "http://localhost:4173/",
+    refuse: {},
+    ...structuredClone(given),
+  };
   const requests: { request: string; query: string; body: unknown }[] = [];
   if (backend.state === "signed_in") {
     const localStorage = [{ name: "session", value: SECRET }];
     await page.context().setStorageState({ cookies: [], origins: [{ origin: "http://localhost:4173", localStorage }] });
   }
 
+  function start(id: number): Api.LoginInProfile {
+    const { tools } = backend.logins.find((login) => login.id === id)!;
+    return { login: id, tools_on: tools.filter(({ effect }) => effect === "read").map(({ name }) => name) };
+  }
+
   function answer(request: string, body: any, authorization?: string): [status: number, answer?: unknown] {
-    const id = /^DELETE \/api\/apps\/([^/]+)$/.exec(request)?.[1];
-    const refused = backend.refuse[id ? "DELETE /api/apps/{id}" : (request as keyof Backend["refuse"])];
+    const {
+      name: known,
+      path: [id, login],
+    } = understand(request);
+    const refused = backend.refuse[known];
     if (refused) return [refused[0], { error: refused[1] } satisfies Api.Refusal];
     const signedIn = backend.state === "signed_in" && authorization === `Bearer ${SECRET}`;
-    if (request === "GET /api/state") {
+    if (known === "GET /api/state") {
       const state = backend.state === "signed_in" && !signedIn ? "signed_out" : backend.state;
       return [200, { state } satisfies Api.State];
     }
-    if (request === "POST /api/password" || request === "POST /api/session") {
+    if (known === "POST /api/password" || known === "POST /api/session") {
       backend.state = "signed_in";
       return [200, { secret: SECRET } satisfies Api.Session];
     }
     if (!signedIn) return [401, { error: "Sign in first." }];
-    if (id) {
-      for (const profile of backend.profiles)
-        profile.apps = profile.apps.filter((app) => app.id !== decodeURIComponent(id));
-      return [204];
-    }
-    switch (request) {
+    const profile = backend.profiles.find((profile) => profile.id === id);
+    switch (known) {
+      case "DELETE /api/apps/{id}":
+        for (const profile of backend.profiles) profile.apps = profile.apps.filter((app) => app.id !== id);
+        return [204];
       case "DELETE /api/session":
         backend.state = "signed_out";
         return [204];
       case "GET /api/profiles":
         return [200, backend.profiles];
+      case "GET /api/logins":
+        return [200, backend.logins];
+      case "PUT /api/profiles/{id}/logins": {
+        const { logins } = body as Api.LoginsOfProfile;
+        const before = profile!.logins;
+        profile!.logins = logins.map((id) => before.find(({ login }) => login === id) ?? start(id));
+        return [200, profile];
+      }
+      case "PUT /api/profiles/{id}/logins/{login}/tools": {
+        const { on, off } = body as Api.Switches;
+        const changed = profile!.logins.find((one) => one.login === Number(login))!;
+        changed.tools_on = [...new Set([...changed.tools_on, ...on])].filter((tool) => !off.includes(tool)).sort();
+        return [204];
+      }
       case "POST /api/profiles": {
-        const { name } = body as Api.NewProfile;
+        const { name, logins } = body as Api.NewProfile;
         const made: Api.Profile = {
           id: name,
           name,
           url: `https://machine.example/p/${encodeURIComponent(name)}/mcp`,
-          servers: [],
+          logins: logins.map(start),
           apps: [],
         };
         backend.profiles.push(made);
@@ -58,7 +102,9 @@ export async function fake(page: Page, start: Partial<Backend>) {
       }
       case "POST /api/servers": {
         const { profile, name, url } = body as Api.NewServer;
-        backend.profiles.find(({ id }) => id === profile)!.servers.push({ name, url });
+        const id = Math.max(0, ...backend.logins.map(({ id }) => id)) + 1;
+        backend.logins.push({ id, name, server: new URL(url).origin, tools: [] });
+        backend.profiles.find(({ id }) => id === profile)!.logins.push(start(id));
         return [201];
       }
       case "GET /api/approval":

@@ -33,7 +33,7 @@ export function Switch({
           }`}
         />
       </button>
-      <div className="order-last col-span-full pb-2 empty:hidden">
+      <div className="order-last col-span-full w-0 min-w-full pb-2 empty:hidden">
         <Problem what={`${label} didn't change.`} error={error} />
       </div>
     </>

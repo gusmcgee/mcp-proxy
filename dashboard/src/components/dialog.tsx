@@ -6,11 +6,17 @@ import { Problem } from "./problem";
 type Question = {
   title: string;
   action: string;
+  ready?: boolean;
   change: () => Promise<unknown>;
   children: ReactNode;
 };
 
-export function Dialog({ open, onClose, ...question }: Question & { open: boolean; onClose: () => void }) {
+export function Dialog({
+  open,
+  wide = false,
+  onClose,
+  ...question
+}: Question & { open: boolean; wide?: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const closedByThePerson = useEffectEvent(onClose);
@@ -30,14 +36,14 @@ export function Dialog({ open, onClose, ...question }: Question & { open: boolea
     <dialog
       ref={dialog}
       aria-labelledby={title}
-      className="m-auto w-[calc(100%-24px)] max-w-md panel text-foreground backdrop:bg-backdrop"
+      className={`m-auto w-[calc(100%-24px)] panel text-foreground backdrop:bg-backdrop ${wide ? "max-w-2xl" : "max-w-md"}`}
     >
       {open && <Form id={title} {...question} />}
     </dialog>
   );
 }
 
-function Form({ id, title, action, change, children }: Question & { id: string }) {
+function Form({ id, title, action, ready = true, change, children }: Question & { id: string }) {
   const form = useRef<HTMLFormElement>(null);
   const close = () => form.current?.closest("dialog")?.close();
   const { send, isPending, error } = useSend(change, close);
@@ -58,7 +64,7 @@ function Form({ id, title, action, change, children }: Question & { id: string }
         <Button variant="outline" onClick={close}>
           Cancel
         </Button>
-        <Button type="submit" disabled={isPending}>
+        <Button type="submit" disabled={isPending || !ready}>
           {action}
         </Button>
       </div>

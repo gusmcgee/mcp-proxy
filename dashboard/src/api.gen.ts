@@ -21,12 +21,31 @@ export type ConnectedApp = {
   name: string;
 };
 
+export type Effect = "read" | "change" | "delete";
+
+export type Login = {
+  id: number;
+  name: string;
+  server: string;
+  tools: Array<Tool>;
+};
+
+export type LoginInProfile = {
+  login: number;
+  tools_on: Array<string>;
+};
+
+export type LoginsOfProfile = {
+  logins: Array<number>;
+};
+
 export type NewPassword = {
   code: string;
   password: string;
 };
 
 export type NewProfile = {
+  logins: Array<number>;
   name: string;
 };
 
@@ -43,8 +62,8 @@ export type Next = {
 export type Profile = {
   apps: Array<ConnectedApp>;
   id: string;
+  logins: Array<LoginInProfile>;
   name: string;
-  servers: Array<Server>;
   url: string;
 };
 
@@ -54,11 +73,6 @@ export type ProfileLogin = {
 
 export type Refusal = {
   error: string;
-};
-
-export type Server = {
-  name: string;
-  url: string;
 };
 
 export type Session = {
@@ -73,13 +87,31 @@ export type State = {
   state: "first_visit" | "signed_out" | "signed_in";
 };
 
+export type Switches = {
+  off: Array<string>;
+  on: Array<string>;
+};
+
+export type Tool = {
+  description: string;
+  effect: Effect;
+  name: string;
+};
+
 export type Requests = {
   "GET /api/approval": { answer: Approval };
   "POST /api/approval": { body: Answer; answer: Next };
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
+  "GET /api/logins": { answer: Array<Login> };
   "POST /api/password": { body: NewPassword; answer: Session };
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };
+  "PUT /api/profiles/{id}/logins": { path: { id: string }; body: LoginsOfProfile; answer: Profile };
+  "PUT /api/profiles/{id}/logins/{login}/tools": {
+    path: { id: string; login: number };
+    body: Switches;
+    answer: undefined;
+  };
   "POST /api/servers": { body: NewServer; answer: undefined };
   "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };

@@ -12,7 +12,7 @@ const made = (name: string) => ({
   id: `id-of-${name}`,
   name,
   url: `https://machine.example/p/${name}/mcp`,
-  servers: [],
+  logins: [],
   apps: [],
 });
 const PROFILES = () => ({ profiles: [made("home"), made("work")] });
@@ -50,7 +50,7 @@ test("a new server goes to the profile it was opened from, and shows there", asy
   await expect(field(page, "Server URL")).toBeFocused();
   await fillIn(page);
   await button(page, "Add server").click();
-  await expect(profile(page, "work")).toContainText("maps.example/mcp");
+  await expect(profile(page, "work")).toContainText("mapsmaps.example");
   expect(backend.requests).toContainEqual({
     request: "POST /api/servers",
     query: "",
@@ -58,7 +58,7 @@ test("a new server goes to the profile it was opened from, and shows there", asy
   });
 
   await link(page, "home").click();
-  await expect(profile(page, "home")).toContainText("No servers yet");
+  await expect(profile(page, "home")).toContainText("No logins yet");
 });
 
 test("the rule for a server's name is said before you pick one", async ({ page }) => {
@@ -72,7 +72,7 @@ test("Cancel goes back to the profile and adds nothing", async ({ page }) => {
   await openForWork(page);
   await fillIn(page);
   await link(page, "Cancel").click();
-  await expect(profile(page, "work")).toContainText("No servers yet");
+  await expect(profile(page, "work")).toContainText("No logins yet");
   expect(backend.requests.map(({ request }) => request)).not.toContain("POST /api/servers");
 });
 

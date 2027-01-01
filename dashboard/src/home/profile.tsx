@@ -1,20 +1,23 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
 import { Problem } from "../components/problem";
 import { App } from "./app";
+import { LoginRow } from "./login";
+import { columnsFor, EFFECTS, type Login, type LoginHere, loginsOf, shortAddress, withSharedTools } from "./logins";
+import { Tools } from "./tools";
 
-const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4 mx-px border-b border-border px-3";
-
-export function Profile({ id, name, url, apps, servers }: Api.Profile) {
+export function Profile({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
+  const { id, name, url, apps } = profile;
+  const here = loginsOf(profile, logins);
   return (
     <section aria-label={name}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 py-2 pl-[13px]">
         {apps.length > 0 ? (
           <>
-            <p className="text-muted-foreground max-sm:w-full">These apps get the servers below</p>
+            <p className="text-muted-foreground max-sm:w-full">These apps get the tools below</p>
             <ul aria-label="Apps" className="contents">
               {apps.map((app) => (
                 <App key={app.id} profile={name} {...app} />
@@ -26,32 +29,79 @@ export function Profile({ id, name, url, apps, servers }: Api.Profile) {
         )}
         <CopyUrl url={url} />
       </div>
-      {servers.length > 0 ? (
-        <>
-          <div className={`${COLUMNS} text-muted-foreground max-sm:hidden sm:leading-7`}>
-            <span>Name</span>
-            <span>Server</span>
-          </div>
-          <ul aria-label="Servers">
-            {servers.map((server) => (
-              <li key={server.name} className={`${COLUMNS} items-baseline py-1.5 hover:bg-card sm:pb-[5px]`}>
-                <p className="font-semibold wrap-anywhere">{server.name}</p>
-                <p className="font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground">
-                  {server.url.replace(/^https:\/\//, "")}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </>
+      {here.length > 0 ? (
+        <Logins profile={profile} logins={here} />
       ) : (
         <p className="border-t border-border px-3 mx-px py-1.5">
-          No servers yet.{" "}
+          No logins yet.{" "}
           <Link to="/profiles/$profile/add-server" params={{ profile: id }} className="underline">
             Add one
           </Link>
         </p>
       )}
     </section>
+  );
+}
+
+function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[] }) {
+  const [opened, setOpened] = useState<number[]>([]);
+  const columns = columnsFor(logins);
+  const heads = [
+    ["Login", "minmax(0,3fr)"],
+    ["Server", "minmax(0,4fr)"],
+    ...(columns.account ? [["Account", "minmax(0,4fr)"]] : []),
+    ...(columns.problem ? [["Problem", "minmax(150px,2fr)"]] : []),
+    ...EFFECTS.map(({ title }) => [title, "max-content"]),
+    ["", "max-content"],
+  ];
+  return (
+    <div className="lg:grid lg:gap-x-4" style={{ gridTemplateColumns: heads.map(([, width]) => width).join(" ") }}>
+      <div className="mx-px grid-cols-subgrid border-b border-border pr-9 pl-3 leading-7 text-muted-foreground max-lg:hidden lg:col-span-full lg:grid">
+        {heads.map(([head]) => (
+          <span key={head}>{head}</span>
+        ))}
+      </div>
+      {withSharedTools(logins).map((group) => {
+        const ids = group.map(({ id }) => id);
+        const open = opened.some((id) => ids.includes(id));
+        const openOrClose = () => setOpened(open ? opened.filter((id) => !ids.includes(id)) : [...opened, ...ids]);
+        return (
+          <div
+            key={ids[0]}
+            className={`lg:col-span-full lg:grid lg:grid-cols-subgrid ${open ? "my-2 panel" : "mx-px border-b border-border hover:bg-card"}`}
+          >
+            <div className="relative lg:col-span-full lg:grid lg:grid-cols-subgrid">
+              <ul
+                aria-label={`Logins on ${shortAddress(group[0]!.server)}`}
+                className="lg:col-span-full lg:grid lg:grid-cols-subgrid"
+              >
+                {group.map((login) => (
+                  <LoginRow key={login.id} {...{ login, profile, open, columns }} onOpen={openOrClose} />
+                ))}
+              </ul>
+              {group[0]!.tools.length > 0 && <Chevron open={open} />}
+            </div>
+            {open && (
+              <div className="min-w-0 lg:col-span-full">
+                <Tools profile={profile.id} logins={group} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 fill-none stroke-muted-foreground stroke-[1.6]"
+    >
+      <path d={open ? "M3 9l4-4 4 4" : "M3 5l4 4 4-4"} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
