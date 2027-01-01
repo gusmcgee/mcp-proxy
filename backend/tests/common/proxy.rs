@@ -136,6 +136,22 @@ impl Proxy {
         self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
     }
 
+    pub fn ask_to_stop(&self) {
+        let pid = self.backend.id().to_string();
+        run(Command::new("kill").args(["-TERM", &pid]));
+    }
+
+    pub async fn stopped(&mut self) {
+        wait_for("The end of the backend", async || {
+            self.backend.try_wait().unwrap()
+        })
+        .await;
+    }
+
+    pub async fn start_again(&mut self) {
+        self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
+    }
+
     pub fn wait_an_hour(&self) {
         self.wait(3601);
     }
@@ -162,6 +178,13 @@ impl Proxy {
 
     pub fn sql(&self, statement: &str) {
         self.database.sql(statement);
+    }
+
+    pub fn sql_in_the_background(&self, statement: &str) -> tokio::task::JoinHandle<()> {
+        let mut psql = self.database.psql(statement);
+        tokio::task::spawn_blocking(move || {
+            run(&mut psql);
+        })
     }
 
     pub fn turn_on(&self, tool: &str) {

@@ -51,7 +51,8 @@ export function signInPages(setting: Setting) {
 
   const visits: { path: string; grant: string | null }[] = [];
   let later = 0;
-  let lie: { header?: string; moved?: string; resource?: Json; server?: Json } = {};
+  let refusesAnyAccess = false;
+  let lie: { challenge?: false; header?: string; moved?: string; resource?: Json; server?: Json } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
   const now = () => Math.floor(Date.now() / 1000) + later;
@@ -230,7 +231,7 @@ export function signInPages(setting: Setting) {
 
   function signInOf(token: string) {
     const found = access.get(token);
-    return found && !found.signIn.ended && found.until > now() ? found.signIn : undefined;
+    return found && !refusesAnyAccess && !found.signIn.ended && found.until > now() ? found.signIn : undefined;
   }
 
   const server = createServer(async (request, response) => {
@@ -290,9 +291,12 @@ export function signInPages(setting: Setting) {
       bearer_methods_supported: ["header"],
       ...lie.resource,
     }),
-    challenge: (missing?: string) => ({
-      "www-authenticate": `Bearer resource_metadata="${lie.header ?? metadata}"${missing ? `, error="insufficient_scope", scope="${missing}"` : ""}`,
-    }),
+    challenge: (missing?: string) =>
+      lie.challenge === false
+        ? undefined
+        : {
+            "www-authenticate": `Bearer resource_metadata="${lie.header ?? metadata}"${missing ? `, error="insufficient_scope", scope="${missing}"` : ""}`,
+          },
     missing: (signIn: SignIn, tool?: string) =>
       tool === "send" && setting.scopeForSend && !signIn.scopes.includes(setting.scopeForSend)
         ? setting.scopeForSend
@@ -302,6 +306,7 @@ export function signInPages(setting: Setting) {
       "/enter-app": ({ id, secret, callback }: { id: string; secret: string; callback: string }) =>
         void apps.set(id, { secret, callbacks: [callback] }),
       "/wait": (seconds: number) => void (later += seconds),
+      "/refuse": (refuse: boolean) => void (refusesAnyAccess = refuse),
       "/end": (account: string) =>
         all.forEach((signIn) => {
           signIn.ended ||= signIn.account === account;

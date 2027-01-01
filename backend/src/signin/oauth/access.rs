@@ -1,5 +1,6 @@
 use super::{
-    Account, AuthServer, Client, SecretIn, Wrong, account::who_signed_in, allowed, ask, text,
+    Account, AuthServer, Client, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN, SecretIn, Wrong,
+    account::who_signed_in, allowed, ask_and_wait, text,
 };
 use crate::{access::unguessable, clock, upstream::Clients};
 use axum::http::{
@@ -236,7 +237,7 @@ async fn ask_for_access(
         .await?
         .post(at.token.clone());
     let request = with_client(request, at, client, fields);
-    let (status, answer) = ask(request).await?;
+    let (status, answer) = ask_and_wait(request, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN).await?;
     let refuses = [
         StatusCode::BAD_REQUEST,
         StatusCode::UNAUTHORIZED,

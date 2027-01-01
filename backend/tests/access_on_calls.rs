@@ -8,12 +8,15 @@ use backend::{
     store::{Credential, NewLogin, Store},
     upstream::Clients,
 };
-use common::*;
+use common::{old_app::OldApp, *};
 use futures_util::future::join_all;
 use reqwest::{header::LOCATION, redirect::Policy};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use url::Url;
 
 impl SignInServer {
@@ -152,6 +155,7 @@ struct Setup {
     server: SignInServer,
     store: Store,
     proxy: Proxy,
+    me: Session,
 }
 
 impl Setup {
@@ -165,6 +169,7 @@ impl Setup {
         Self {
             server,
             store,
+            me: proxy.signed_in().await,
             proxy,
         }
     }
@@ -197,59 +202,526 @@ async fn each_call_goes_out_with_its_own_logins_access() {
 async fn a_login_with_a_sign_in_takes_no_key_or_address() {
     let it = Setup::start(Habits::default()).await;
     let id = it.add("work", "work").await;
-    let me = it.proxy.signed_in().await;
-    let logins = me.api("GET", "/api/logins", &Value::Null).await;
+    let logins = it.me.api("GET", "/api/logins", &Value::Null).await;
     assert_eq!(logins.message[0]["kind"], "sign_in", "{logins:?}");
     assert_eq!(secrets_in(&logins.text), [""; 0]);
 
     let path = format!("/api/logins/{id}");
     let elsewhere = format!("{}?tenant=other", it.server.url());
     for change in [json!({ "key": key_of("new") }), json!({ "url": elsewhere })] {
-        let reply = me.api("PATCH", &path, &change).await;
+        let reply = it.me.api("PATCH", &path, &change).await;
         assert_eq!(reply.status, 422, "{reply:?}");
         let error = reply.message["error"].as_str().unwrap();
         assert!(error.contains("no key"), "{error}");
     }
-    let changed = me.api("PATCH", &path, &json!({ "note": "new" })).await;
+    let changed = it.me.api("PATCH", &path, &json!({ "note": "new" })).await;
     assert_eq!(changed.message["kind"], "sign_in", "{changed:?}");
     let call = Call::new("work", "search", "after");
     assert!(it.proxy.call(&call).await.worked());
 }
 
-#[tokio::test]
-async fn a_login_with_ended_access_says_to_sign_in_again() {
-    let it = Setup::start(Habits::default()).await;
-    it.add("home", "home").await;
-    it.add("work", "work").await;
-    let call = Call::new("work", "search", "a");
-    assert!(it.proxy.call(&call).await.worked());
-    it.server.end_access("work").await;
-    let reply = it.proxy.call(&call).await;
-    let expected = format!(
-        "The server of the login \"work\" refuses its access. Sign in again in the dashboard, at {}.",
-        it.proxy.dashboard()
-    );
-    assert_eq!(reply.message["error"]["message"], expected, "{reply:?}");
-    let marked = "array(select label from logins where problem = 'sign_in') = '{work}'";
-    assert!(it.proxy.holds(marked));
+const DATABASE_THAT_REFUSES_NEW_ACCESS: &str = "
+    create function refuse() returns trigger language plpgsql as $$ begin raise exception 'no'; end $$;
+    create trigger refuse before update of sign_in_encrypted on logins
+      for each row execute function refuse()";
+
+impl Setup {
+    async fn both_wait_an_hour(&self) {
+        self.server.wait(3601).await;
+        self.proxy.wait(3601);
+    }
+
+    async fn renewal_number(&self, number: usize) {
+        wait_for("The renewal", async || {
+            (self.server.renewals().await == number).then_some(())
+        })
+        .await;
+    }
+
+    async fn search(&self, login: &str, text: &str) -> Reply {
+        self.proxy.call(&Call::new(login, "search", text)).await
+    }
+
+    async fn access_of(&self, login: i64) -> String {
+        access(&saved(&self.store, login).await).to_owned()
+    }
+
+    async fn new_access_of(&self, login: i64, before: &str) -> String {
+        wait_for("The new access", async || {
+            Some(self.access_of(login).await).filter(|now| now != before)
+        })
+        .await
+    }
+
+    async fn problem_of(&self, login: &str) -> Value {
+        let logins = self
+            .me
+            .api("GET", "/api/logins", &Value::Null)
+            .await
+            .message;
+        let mut logins = logins.as_array().unwrap().iter();
+        let login = logins.find(|it| it["name"] == login).unwrap();
+        login["problem"].clone()
+    }
+}
+
+fn why(reply: &Reply) -> &str {
+    let why = reply.message["error"]["message"].as_str();
+    let why = why.unwrap_or_else(|| panic!("it worked: {reply:?}"));
+    assert_eq!(secrets_in(why), [""; 0]);
+    why
+}
+
+fn says_to_sign_in(reply: &Reply, login: &str) -> bool {
+    let why = why(reply);
+    assert!(why.contains(&format!("{login:?}")), "{why}");
+    why.to_lowercase().contains("sign in again")
 }
 
 #[tokio::test]
-async fn a_login_that_needs_more_access_says_to_sign_in_again_and_stays_as_it_is() {
+async fn calls_at_once_renew_once() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("home", "home").await;
+    it.add("work", "work").await;
+    let mut random = random();
+    let mut calls = Vec::new();
+    for (round, proxy_knows) in [(1, true), (2, false)] {
+        it.server.wait(3601).await;
+        if proxy_knows {
+            it.proxy.wait(3601);
+        }
+        it.server.hold_renewals().await;
+        let now: Vec<_> = (0..30)
+            .map(|number| {
+                let login = ["home", "work"][number % 2];
+                Call::new(login, "search", &format!("{:x}", random.u64(..)))
+            })
+            .collect();
+        let replies = join_all(now.iter().map(|call| it.proxy.call(call)));
+        let release = async {
+            it.renewal_number(2 * round).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            it.server.release_renewals().await;
+        };
+        for reply in tokio::join!(replies, release).0 {
+            assert!(reply.worked(), "{reply:?}");
+        }
+        assert_eq!(it.server.renewals().await, 2 * round);
+        calls.extend(now);
+    }
+    let mut arrived = it.server.calls().await;
+    arrived.retain(|call| call.account.is_some());
+    assert_eq!(mistakes(&calls, &arrived), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_renewal_finishes_when_its_call_is_cancelled() {
     let it = Setup::start(Habits {
-        scope_for_send: Some("send"),
+        anyone_lists_tools: true,
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    let before = it.access_of(work).await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    tokio::select! {
+        reply = it.search("work", "cancelled") => panic!("{reply:?}"),
+        () = it.renewal_number(1) => {}
+    }
+    it.server.release_renewals().await;
+    it.new_access_of(work, &before).await;
+    let next = Call::new("work", "search", "next");
+    assert!(it.proxy.call(&next).await.worked());
+    assert_eq!(it.server.renewals().await, 1);
+    assert_eq!(mistakes(&[next], &it.server.calls().await), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_sign_in_server_that_is_down_costs_one_wait_and_ends_nothing() {
+    let it = Setup::start(Habits {
+        renewal_works_once: false,
         ..Habits::default()
     })
     .await;
     it.add("work", "work").await;
-    it.proxy.tools().await;
+    assert!(it.search("work", "before").await.worked());
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    let texts: Vec<_> = (0..10).map(|number| number.to_string()).collect();
+    let replies = join_all(texts.iter().map(|text| it.search("work", text)));
+    let goes_down = async {
+        it.renewal_number(1).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        it.server.mcp.go_down();
+        it.server.mcp.come_back();
+    };
+    for reply in tokio::join!(replies, goes_down).0 {
+        assert!(!says_to_sign_in(&reply, "work"));
+        assert!(why(&reply).contains("can't be reached"), "{reply:?}");
+    }
+    assert_eq!(it.server.renewals().await, 1);
+    assert_eq!(it.problem_of("work").await, "no_answer");
+    assert_eq!(it.server.calls().await.len(), 1);
+    it.server.release_renewals().await;
+    assert!(it.search("work", "after").await.worked());
+    assert_eq!(it.problem_of("work").await, Value::Null);
+}
+
+#[tokio::test]
+async fn only_the_login_that_ended_needs_a_new_sign_in() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("home", "home").await;
+    let work = it.add("work", "work").await;
+    assert!(it.search("work", "before").await.worked());
+    it.server.end_access("work").await;
+
+    let ended = it.search("work", "ended").await;
+    assert!(says_to_sign_in(&ended, "work"), "{ended:?}");
+    assert!(why(&ended).contains(&it.proxy.dashboard()), "{ended:?}");
+    assert_eq!(it.server.renewals().await, 1);
+    assert_eq!(it.problem_of("work").await, "sign_in");
+    assert!(it.search("home", "meanwhile").await.worked());
+    assert_eq!(it.problem_of("home").await, Value::Null);
+
+    let (_, version) = it.store.sign_in(work).await.unwrap().unwrap();
+    let again = it.server.signed_in("work").await;
+    assert!(it.store.save_sign_in(work, version, &again).await.unwrap());
+    assert!(it.search("work", "again").await.worked());
+    assert_eq!(it.problem_of("work").await, Value::Null);
+}
+
+#[tokio::test]
+async fn access_that_cant_be_renewed_is_used_until_the_server_refuses_it() {
+    let it = Setup::start(Habits::default()).await;
+    let mut new = it.server.login("work", "work").await;
+    let Credential::SignIn(sign_in) = &mut new.credential else {
+        unreachable!()
+    };
+    sign_in.tokens.refresh = None;
+    it.store.add_login(&new).await.unwrap().unwrap();
+    it.proxy.wait(3601);
+    let reply = it.search("work", "only our clock says it's over").await;
+    assert!(reply.worked(), "{reply:?}");
+    it.server.wait(3601).await;
+    let over = it.search("work", "over").await;
+    assert!(says_to_sign_in(&over, "work"), "{over:?}");
+    assert_eq!(it.server.renewals().await, 0);
+}
+
+#[tokio::test]
+async fn a_late_renewal_brings_nothing_back() {
+    let it = Setup::start(Habits::default()).await;
+    for (round, (is_deleted, is_refused)) in
+        [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .enumerate()
+    {
+        let label = format!("work-{round}");
+        let login = it.add(&label, "work").await;
+        assert!(it.search(&label, "before").await.worked());
+        it.server.wait(3601).await;
+        it.server.hold_renewals().await;
+        let meanwhile = async {
+            it.renewal_number(round + 1).await;
+            let again = it.server.signed_in("home").await;
+            if is_deleted {
+                assert!(it.store.delete_login(login).await.unwrap());
+            } else {
+                let (_, version) = it.store.sign_in(login).await.unwrap().unwrap();
+                let saved = it.store.save_sign_in(login, version, &again).await;
+                assert!(saved.unwrap());
+            }
+            if is_refused {
+                it.server.end_access("work").await;
+            }
+            it.server.release_renewals().await;
+            again
+        };
+        let (reply, again) = tokio::join!(it.search(&label, &label), meanwhile);
+        let now = it.store.sign_in(login).await.unwrap();
+        if is_deleted {
+            assert!(now.is_none());
+            assert!(why(&reply).contains("was deleted"), "{reply:?}");
+        } else {
+            assert_eq!(text_of(&now.unwrap().0), text_of(&again));
+            assert!(reply.worked(), "{reply:?}");
+            assert_eq!(it.problem_of(&label).await, Value::Null);
+            let arrived = it.server.calls().await;
+            let last = arrived.last().unwrap();
+            assert_eq!(last.account.as_deref(), Some("home"), "the newest sign-in");
+        }
+    }
+}
+
+#[tokio::test]
+async fn new_access_is_kept_until_it_can_be_saved() {
+    let mut it = Setup::start(Habits {
+        anyone_lists_tools: true,
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    let before = it.access_of(work).await;
+    it.proxy.sql(DATABASE_THAT_REFUSES_NEW_ACCESS);
+    for round in 1..=3 {
+        it.both_wait_an_hour().await;
+        for number in 0..2 {
+            let reply = it.search("work", &format!("{round}-{number}")).await;
+            assert!(reply.worked(), "{reply:?}\n{}", it.proxy.logs());
+        }
+        assert_eq!(it.server.renewals().await, round);
+        assert_eq!(it.access_of(work).await, before);
+    }
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    let meanwhile = async {
+        it.renewal_number(4).await;
+        it.proxy.sql("drop trigger refuse on logins");
+        let third = it.new_access_of(work, &before).await;
+        it.server.release_renewals().await;
+        third
+    };
+    let (reply, third) = tokio::join!(it.search("work", "meanwhile"), meanwhile);
+    assert!(reply.worked(), "{reply:?}");
+    it.new_access_of(work, &third).await;
+    it.proxy.ask_to_stop();
+    it.proxy.stopped().await;
+    it.proxy.start_again().await;
+    it.both_wait_an_hour().await;
+    assert!(it.search("work", "after").await.worked());
+    assert_eq!(it.server.renewals().await, 5);
+    let arrived = it.server.calls().await;
+    assert!(arrived.iter().all(|call| call.account.is_some()));
+    assert_eq!(secrets_in(&it.proxy.logs()), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_renewal() {
+    let mut it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let before = it.access_of(work).await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    tokio::select! {
+        reply = it.search("work", "cut off") => panic!("{reply:?}"),
+        () = it.renewal_number(1) => {}
+    }
+    it.proxy.ask_to_stop();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    it.server.release_renewals().await;
+    it.proxy.stopped().await;
+    assert_ne!(it.access_of(work).await, before);
+    it.proxy.start_again().await;
+    assert!(it.search("work", "after").await.worked());
+    assert_eq!(it.server.renewals().await, 1);
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_new_access_too_is_asked_twice() {
+    for anyone_lists_tools in [false, true] {
+        let it = Setup::start(Habits {
+            anyone_lists_tools,
+            ..Habits::default()
+        })
+        .await;
+        it.add("work", "work").await;
+        assert!(it.search("work", "before").await.worked());
+        it.server.refuse_any_access(true).await;
+        for number in 1..=2 {
+            let refused = it.search("work", "refused").await;
+            assert!(says_to_sign_in(&refused, "work"), "{refused:?}");
+            assert_eq!(it.server.renewals().await, number);
+        }
+        let mut tried = it.server.calls().await;
+        tried.retain(|call| call.text.as_deref() == Some("refused"));
+        assert!(tried.iter().all(|call| call.account.is_none()));
+        assert_eq!(tried.len(), if anyone_lists_tools { 4 } else { 0 });
+        assert_eq!(it.problem_of("work").await, "sign_in");
+
+        it.server.refuse_any_access(false).await;
+        assert!(it.search("work", "after").await.worked());
+        assert_eq!(it.problem_of("work").await, Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_needs_more_access_ends_nothing() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("send-messages"),
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
     it.proxy.turn_on("send");
-    let reply = it.proxy.call(&Call::new("work", "send", "a")).await;
-    let expected = format!(
-        "The login \"work\" doesn't have enough access for this, so nothing was done. \
-         Sign in again in the dashboard, at {}, to ask for more.",
-        it.proxy.dashboard()
-    );
-    assert_eq!(reply.message["error"]["message"], expected, "{reply:?}");
-    assert!(it.proxy.holds("(select problem from logins) is null"));
+    assert!(it.search("work", "before").await.worked());
+    let before = it.access_of(work).await;
+    for _ in 0..2 {
+        let send = it.proxy.call(&Call::new("work", "send", "more")).await;
+        assert!(why(&send).contains("enough access"), "{send:?}");
+        assert!(says_to_sign_in(&send, "work"), "{send:?}");
+        let now = wait_for("The wanted access", async || {
+            Some(saved(&it.store, work).await).filter(|now| !now.asked.more.is_empty())
+        })
+        .await;
+        assert_eq!(now.asked.more, ["send-messages"]);
+        assert_eq!(access(&now), before);
+    }
+    assert_eq!(it.server.renewals().await, 0);
+    assert_eq!(it.problem_of("work").await, Value::Null);
+    it.both_wait_an_hour().await;
+    assert!(it.search("work", "after").await.worked());
+    let now = saved(&it.store, work).await;
+    assert_ne!(access(&now), before);
+    assert_eq!(now.asked.more, ["send-messages"]);
+}
+
+#[tokio::test]
+async fn a_renewal_keeps_what_else_was_saved_meanwhile() {
+    let it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let before = it.access_of(work).await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    let meanwhile = async {
+        it.renewal_number(1).await;
+        let (mut now, version) = it.store.sign_in(work).await.unwrap().unwrap();
+        now.asked.more.push("send-messages".into());
+        assert!(it.store.save_sign_in(work, version, &now).await.unwrap());
+        it.server.release_renewals().await;
+    };
+    let (reply, ()) = tokio::join!(it.search("work", "first"), meanwhile);
+    assert!(reply.worked(), "{reply:?}");
+    let now = saved(&it.store, work).await;
+    assert_ne!(access(&now), before);
+    assert_eq!(now.asked.more, ["send-messages"]);
+
+    let before = access(&now).to_owned();
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    let at_the_same_moment = async {
+        it.renewal_number(2).await;
+        let other = it.proxy.sql_in_the_background(
+            "update logins set sign_in_version = sign_in_version + 1; select pg_sleep(1)",
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        it.server.release_renewals().await;
+        other.await.unwrap();
+    };
+    let (reply, ()) = tokio::join!(it.search("work", "second"), at_the_same_moment);
+    assert!(reply.worked(), "{reply:?}");
+    assert_ne!(it.access_of(work).await, before);
+}
+
+#[tokio::test]
+async fn an_answer_to_a_question_goes_out_with_new_access() {
+    let it = Setup::start(Habits {
+        asks: true,
+        ..Habits::default()
+    })
+    .await;
+    it.add("work", "work").await;
+    it.proxy.turn_on("delete_all");
+    let app = OldApp::open(&it.proxy, APP_KEY).await;
+    let mut call = app.begin(&Call::new("work", "delete_all", "old")).await;
+    for round in 1..=2 {
+        let question = call.question().await;
+        it.server.wait(3601).await;
+        assert_eq!(it.server.renewals().await, round - 1);
+        app.answer(&question, "accept").await;
+    }
+    let end = call.next().await.unwrap();
+    assert_eq!(end["result"]["isError"], Value::Null, "{end}");
+    assert_eq!(it.server.mcp.deleted().await, ["old"]);
+    assert_eq!(it.server.renewals().await, 2);
+}
+
+#[tokio::test]
+async fn a_slow_renewal_fails_its_call_and_keeps_the_login() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("work", "work").await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    let slow = it.search("work", "slow").await;
+    assert!(why(&slow).contains("can't be reached"), "{slow:?}");
+    it.server.release_renewals().await;
+    let after = it.search("work", "after").await;
+    assert!(after.worked(), "{after:?}");
+    assert_eq!(it.server.renewals().await, 1);
+}
+
+#[tokio::test]
+async fn a_renewal_doesnt_add_to_the_wait_for_a_first_list() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("home", "home").await;
+    let has = async |tool: &str| it.proxy.tools().await.iter().any(|it| it == tool);
+    assert!(has("home__search").await);
+    it.add("work", "work").await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    it.server.mcp.stop_answering().await;
+    let start = Instant::now();
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        it.server.release_renewals().await;
+    };
+    assert!(tokio::join!(has("home__search"), release).0);
+    let waited = start.elapsed();
+    assert!(waited < Duration::from_secs(13), "{waited:?}");
+}
+
+#[tokio::test]
+async fn a_first_list_comes_with_new_access() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("work", "work").await;
+    it.server.wait(3601).await;
+    assert!(it.proxy.tools().await.contains(&"work__search".into()));
+    assert_eq!(it.server.renewals().await, 1);
+}
+
+#[tokio::test]
+async fn a_tool_forbidden_without_a_reason_ends_nothing() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("send-messages"),
+        ..Habits::default()
+    })
+    .await;
+    it.add("work", "work").await;
+    it.proxy.turn_on("send");
+    it.server.lie(json!({ "challenge": false })).await;
+    let send = it.proxy.call(&Call::new("work", "send", "more")).await;
+    assert!(why(&send).contains("enough access"), "{send:?}");
+    assert_eq!(it.server.renewals().await, 0);
+    assert_eq!(it.problem_of("work").await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_server_cant_ask_for_endless_access() {
+    let scopes: Vec<_> = (0..60).map(|number| format!("more-{number}")).collect();
+    let it = Setup::start(Habits {
+        scope_for_send: Some(scopes.join(" ").leak()),
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    it.proxy.turn_on("send");
+    let send = it.proxy.call(&Call::new("work", "send", "more")).await;
+    assert!(why(&send).contains("enough access"), "{send:?}");
+    assert_eq!(saved(&it.store, work).await.asked.more, scopes[..50]);
+}
+
+#[tokio::test]
+async fn a_refused_client_id_says_so() {
+    let it = Setup::start(Habits::default()).await;
+    let mut new = it.server.login("work", "work").await;
+    let Credential::SignIn(sign_in) = &mut new.credential else {
+        unreachable!()
+    };
+    sign_in.client.registered = false;
+    sign_in.client.id = "unknown".into();
+    it.store.add_login(&new).await.unwrap().unwrap();
+    it.both_wait_an_hour().await;
+    let refused = it.search("work", "refused").await;
+    assert!(why(&refused).contains("client ID"), "{refused:?}");
+    assert_eq!(it.problem_of("work").await, "client_id");
 }

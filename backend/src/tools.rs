@@ -2,8 +2,9 @@ use crate::{
     api::App,
     clock,
     proxy::failed_before_any_call,
+    signin::access::Access,
     store::{Found, Login, Route},
-    upstream::{self, explain_failure},
+    upstream::{self, PATIENCE, explain_failure},
 };
 use futures_util::{
     FutureExt,
@@ -15,7 +16,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 use time::{Duration, OffsetDateTime};
-use tokio::task::JoinHandle;
+use tokio::{task::JoinHandle, time::timeout};
 
 const A_LIST_IS_OLD_AFTER: Duration = Duration::minutes(1);
 
@@ -90,7 +91,19 @@ fn read_in_the_background(app: &Arc<App>, login: Login) {
 }
 
 async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
-    let tools = match upstream::tools(&app.clients, &login.url, &login.credential).await {
+    let list = async {
+        let mut access = Access::of(&app, login.clone()).await?;
+        loop {
+            let Login {
+                url, credential, ..
+            } = access.login();
+            match upstream::tools(&app.clients, url, credential).await {
+                Ok(tools) => return Ok(tools),
+                Err(failure) => access.allows_another_try(failure).await?,
+            }
+        }
+    };
+    let tools = match list.await {
         Ok(tools) => tools,
         Err(failure) => return Err(explain_failure(&app, &login, &failure).await),
     };
@@ -129,7 +142,12 @@ pub async fn offered(app: &Arc<App>, profile: &str) -> anyhow::Result<Vec<Tool>>
             read_in_the_background(app, login);
         }
     }
-    join_all(first_lists).await;
+    let in_time = timeout(PATIENCE, join_all(first_lists)).await;
+    if in_time.is_err() {
+        tracing::info!(
+            "A list of tools goes out without the ones of a server that is still silent."
+        );
+    }
     app.store.offered(profile).await
 }
 
