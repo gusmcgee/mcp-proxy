@@ -22,7 +22,7 @@ mod tests {
 
     #[test]
     fn the_file_is_read_at_every_use() {
-        let file = env::temp_dir().join(format!("mcp-proxy-clock-{}", process::id()));
+        let file = env::temp_dir().join(format!("mcp-trunk-clock-{}", process::id()));
         let moved = || (now_plus_seconds_in(&file) - OffsetDateTime::now_utc()).whole_seconds();
         assert!((-1..=0).contains(&moved()));
         for hours in [1, 2] {

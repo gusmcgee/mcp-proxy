@@ -1,4 +1,4 @@
-# mcp-proxy design
+# MCP Trunk design
 
 What the app does, why, and how it is tested. Code is judged against this file.
 

@@ -41,7 +41,7 @@ struct SharedPostgres {
 
 static SHARED: LazyLock<SharedPostgres> = LazyLock::new(|| {
     let port = port_that_stays_free();
-    let container = format!("mcp-proxy-tests-{}", std::process::id());
+    let container = format!("mcp-trunk-tests-{}", std::process::id());
     let name = format!("--name={container}");
     let options = Postgres::options(port);
     let mut arguments = vec![

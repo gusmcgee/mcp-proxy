@@ -1,13 +1,13 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-    <img src="docs/images/logo-light.svg" alt="mcp-proxy" height="44">
+    <img src="docs/images/logo-light.svg" alt="MCP Trunk" height="44">
   </picture>
 </h1>
 
 <p align="center">One place for all your MCP servers and their logins.</p>
 
-Claude Code, Codex and other AI apps each keep their own list of MCP servers. With mcp-proxy you set the servers up once, group them into profiles, and give each app the profile it should have. It runs on your own machine.
+Claude Code, Codex and other AI apps each keep their own list of MCP servers. With MCP Trunk you set the servers up once, group them into profiles, and give each app the profile it should have. It runs on your own machine.
 
 <p align="center">
   <picture>
@@ -61,12 +61,12 @@ The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/
 
 ## How it works
 
-Your app talks only to mcp-proxy, which checks every call against the app's profile and passes it on. If a server asks for your approval, the question goes to the app that made the call.
+Your app talks only to MCP Trunk, which checks every call against the app's profile and passes it on. If a server asks for your approval, the question goes to the app that made the call.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/a-call-dark.svg">
-    <img src="docs/images/a-call-light.svg" width="560" alt="Your app calls a tool, and mcp-proxy passes the call to the server. The server needs approval, so mcp-proxy asks you in your app. You approve, the server gets the approval, and the result comes back to your app.">
+    <img src="docs/images/a-call-light.svg" width="560" alt="Your app calls a tool, and MCP Trunk passes the call to the server. The server needs approval, so MCP Trunk asks you in your app. You approve, the server gets the approval, and the result comes back to your app.">
   </picture>
 </p>
 
