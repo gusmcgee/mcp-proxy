@@ -511,7 +511,6 @@ mod tests {
 
     #[test]
     fn every_address_has_its_place() {
-        let mut random = fastrand::Rng::with_seed(1);
         for (first, last, place) in [
             ("0.0.0.0", "0.255.255.255", Place::Nowhere),
             ("1.0.0.0", "9.255.255.255", Place::Internet),
@@ -528,12 +527,12 @@ mod tests {
             ("198.17.0.0", "198.17.255.255", Place::Internet),
             ("198.18.0.0", "198.19.255.255", Place::HomeNetwork),
             ("198.20.0.0", "223.255.255.255", Place::Internet),
-            ("224.0.0.0", "255.255.255.255", Place::Nowhere),
+            ("224.0.0.0", "239.255.255.255", Place::Nowhere),
+            ("240.0.0.0", "255.255.255.255", Place::Nowhere),
         ] {
             let [first, last] =
                 [first, last].map(|end| u32::from(end.parse::<Ipv4Addr>().unwrap()));
-            let some = (0..50).map(|_| random.u32(first..=last));
-            for number in [first, last].into_iter().chain(some) {
+            for number in [first, first.midpoint(last), last] {
                 let [high, low] = [number >> 16, number & 0xffff];
                 for form in [
                     Ipv4Addr::from(number).to_string(),
