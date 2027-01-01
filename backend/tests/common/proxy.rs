@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 pub(super) static CLIENT_FOR_CALLS_AT_ONCE: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -193,6 +194,15 @@ impl Proxy {
 
     pub fn stored(&self) -> String {
         self.database.stored()
+    }
+
+    pub fn sealed(&self) -> BTreeSet<String> {
+        let stored = self.stored();
+        let words = stored.split_whitespace();
+        words
+            .filter_map(|word| word.strip_prefix(r"\\x"))
+            .map(str::to_owned)
+            .collect()
     }
 
     pub async fn send(

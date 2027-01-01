@@ -7,6 +7,11 @@ const browser = await chromium.launch({ channel: "chromium" });
 const page = await browser.newPage();
 page.setDefaultTimeout(10_000);
 
+const received: Promise<string>[] = [];
+page.on("response", (response) => received.push(response.text().catch(() => "")));
+
+const alert = () => page.getByRole("alert").filter({ hasText: /./ }).first();
+
 function within(page: Page, { section, item }: Instruction): Page | Locator {
   if (!section) return page;
   const region = page.getByRole("region", { name: section, exact: true });
@@ -28,10 +33,22 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
   gone: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor({ state: "detached" }),
   error: async () => {
-    const alert = page.getByRole("alert").filter({ hasText: /./ }).first();
-    await alert.waitFor();
-    return alert.innerText();
+    await alert().waitFor();
+    return alert().innerText();
   },
+  offers: async ({ name }) => {
+    const offer = page.getByLabel(name!, { exact: true }).or(page.getByRole("button", { name, exact: true }));
+    await offer.or(alert()).first().waitFor();
+    return (await alert().isVisible()) ? alert().innerText() : null;
+  },
+  leave: async (instruction) => {
+    await within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).waitFor();
+    const before = page.url();
+    await actions.press(instruction);
+    await Promise.any([alert().waitFor(), page.waitForURL((url) => url.href !== before)]);
+    return page.url() === before ? alert().innerText() : null;
+  },
+  received: async () => (await Promise.all(received)).join("\n") + (await page.content()),
   text: async (instruction) => {
     const place = within(page, instruction);
     return "goto" in place ? place.locator("body").innerText() : place.innerText();

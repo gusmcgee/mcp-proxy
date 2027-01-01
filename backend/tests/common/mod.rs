@@ -16,7 +16,9 @@ mod pages {
 }
 mod proxy;
 mod session;
+mod sign_in;
 mod test_server;
+mod trap;
 
 pub use app::*;
 pub use browser::*;
@@ -25,7 +27,9 @@ pub use database::*;
 pub use oauth::*;
 pub use proxy::*;
 pub use session::*;
+pub use sign_in::*;
 pub use test_server::*;
+pub use trap::*;
 
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -51,7 +55,20 @@ pub const OTHER_APP_KEY: &str = "made-up-key-other-app";
 const MARKER: &str = "made-up-key-";
 const MARKER_IN_HEX: &str = "6d6164652d75702d6b65792d";
 const MARKER_IN_BASE64: &str = "bWFkZS11cC1rZXkt";
-pub const MARKERS: [&str; 3] = [MARKER, MARKER_IN_HEX, MARKER_IN_BASE64];
+const MARKER_IN_BASE64_AFTER_ONE_BYTE: &str = "1hZGUtdXAta2V5L";
+const MARKER_IN_BASE64_AFTER_TWO_BYTES: &str = "tYWRlLXVwLWtleS";
+pub const MARKERS: [&str; 5] = [
+    MARKER,
+    MARKER_IN_HEX,
+    MARKER_IN_BASE64,
+    MARKER_IN_BASE64_AFTER_ONE_BYTE,
+    MARKER_IN_BASE64_AFTER_TWO_BYTES,
+];
+
+pub fn secrets_in(text: &str) -> Vec<&str> {
+    let marked = |line: &&str| MARKERS.iter().any(|marker| line.contains(marker));
+    text.lines().filter(marked).collect()
+}
 
 pub fn key_of(account: &str) -> String {
     format!("{MARKER}{account}")
