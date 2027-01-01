@@ -1,4 +1,4 @@
-use super::clients::{LeadsHere, is_localhost};
+use super::clients::LeadsHere;
 use crate::store::Login;
 use rmcp::{
     ErrorData,
@@ -6,13 +6,13 @@ use rmcp::{
     transport::{DynamicTransportError, streamable_http_client::StreamableHttpError},
 };
 use std::{error::Error, io, iter::successors};
-use url::Url;
 
 pub enum Failure {
     LeadsToThisMachine,
     InvalidCertificate,
     Unreachable,
     BadGateway,
+    NothingOnLocalhost { port: u16 },
     SignIn,
     LeadsToAnotherServer,
     Unusable,
@@ -100,14 +100,11 @@ pub fn never_connected(error: &DynamicTransportError) -> bool {
     )
 }
 
-pub fn nothing_on_localhost(failure: &Failure, url: &Url) -> Option<String> {
-    let port = url.port_or_known_default()?;
-    (matches!(failure, Failure::BadGateway) && is_localhost(url)).then(|| {
-        format!(
-            "Nothing answers at localhost:{port}. Check that the server is running, and that it listens on 127.0.0.1 \
-             and not only on [::1]."
-        )
-    })
+pub fn nothing_answers(port: u16) -> String {
+    format!(
+        "Nothing answers at localhost:{port}. Check that the server is running, and that it listens on 127.0.0.1 and \
+         not only on [::1]."
+    )
 }
 
 pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
@@ -117,18 +114,20 @@ pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
             login.label
         )),
         Failure::LeadsToThisMachine | Failure::Unreachable | Failure::BadGateway => {
-            let mut message = format!(
-                "The server of the login {:?} can't be reached.",
-                login.label
-            );
-            let url = Url::parse(&login.url).ok();
-            if let Some(why) = url.and_then(|url| nothing_on_localhost(failure, &url)) {
-                message = format!("{message} {why}");
-            }
-            explain(message)
+            explain(unreachable(login))
+        }
+        Failure::NothingOnLocalhost { port } => {
+            explain(format!("{} {}", unreachable(login), nothing_answers(*port)))
         }
         Failure::SignIn | Failure::LeadsToAnotherServer | Failure::Unusable => failed(login),
     }
+}
+
+fn unreachable(login: &Login) -> String {
+    format!(
+        "The server of the login {:?} can't be reached.",
+        login.label
+    )
 }
 
 pub fn failed(login: &Login) -> ErrorData {

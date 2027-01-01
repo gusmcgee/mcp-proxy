@@ -16,6 +16,11 @@ use std::{
 };
 use tokio::net::UnixListener;
 
+pub const NO_CONNECTION: (&str, &str) = (
+    "proxy-status",
+    "mcp-proxy-forwarder; error=connection_refused",
+);
+
 const LOCALHOST: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
 const THIS_COMPUTER: [&str; 3] = ["127.0.0.1", "[::1]", "host.docker.internal"];
@@ -78,7 +83,8 @@ async fn pass_on(State(client): State<Client>, request: Request) -> Response {
             }
         }
     }
-    (StatusCode::BAD_GATEWAY, "Nothing takes the connection.").into_response()
+    let refusal = "Nothing takes the connection.";
+    (StatusCode::BAD_GATEWAY, [NO_CONNECTION], refusal).into_response()
 }
 
 fn port_on_localhost(headers: &HeaderMap) -> Option<u16> {

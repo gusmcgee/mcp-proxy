@@ -1,4 +1,4 @@
-use crate::upstream::{self, Clients, Failure, is_localhost, nothing_on_localhost};
+use crate::upstream::{self, Clients, Failure, is_localhost, nothing_answers};
 use rmcp::model::Tool;
 use url::Url;
 
@@ -11,19 +11,18 @@ pub async fn usable(clients: &Clients, url: &str) -> Result<Usable, String> {
     let url = allowed_address(url)?;
     match upstream::tools(clients, url.as_str(), None).await {
         Ok(tools) => Ok(Usable { url, tools }),
-        Err(failure) => Err(nothing_on_localhost(&failure, &url).unwrap_or_else(|| {
-            match failure {
-                Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
-                Failure::LeadsToThisMachine if is_localhost(&url) => LOCALHOST_WITHOUT_HTTPS,
-                Failure::LeadsToThisMachine => ONLY_LOCALHOST,
-                Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
-                Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
-                Failure::SignIn => SIGN_IN,
-                Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
-                Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
-            }
-            .to_owned()
-        })),
+        Err(failure) => Err(match failure {
+            Failure::NothingOnLocalhost { port } => return Err(nothing_answers(port)),
+            Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
+            Failure::LeadsToThisMachine if is_localhost(&url) => LOCALHOST_WITHOUT_HTTPS,
+            Failure::LeadsToThisMachine => ONLY_LOCALHOST,
+            Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
+            Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
+            Failure::SignIn => SIGN_IN,
+            Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
+            Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
+        }
+        .to_owned()),
     }
 }
 

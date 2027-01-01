@@ -1,3 +1,4 @@
+use crate::forward::NO_CONNECTION;
 use anyhow::Context;
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
@@ -87,6 +88,14 @@ impl Clients {
 
     pub fn reach_localhost(&self) -> bool {
         self.localhost.is_some()
+    }
+
+    pub async fn silent_port_on_localhost(&self, url: &Url) -> Option<u16> {
+        let localhost = self.localhost.as_ref().filter(|_| is_localhost(url))?;
+        let answer = localhost.servers.head(url.clone()).send().await.ok()?;
+        let (name, value) = NO_CONNECTION;
+        let is_silent = answer.headers().get(name).is_some_and(|it| it == value);
+        is_silent.then(|| url.port_or_known_default()).flatten()
     }
 
     pub async fn for_sign_in(

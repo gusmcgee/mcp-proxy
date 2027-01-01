@@ -1,6 +1,6 @@
 use crate::common;
 
-use axum::{Router, extract::ConnectInfo, routing::get};
+use axum::{Router, extract::ConnectInfo, http::StatusCode, routing::get};
 use backend::upstream::Clients;
 use common::*;
 use serde_json::json;
@@ -69,4 +69,31 @@ async fn no_connection_to_localhost_is_used_twice() {
         answer.text().await.unwrap()
     };
     assert_ne!(ask().await, ask().await);
+}
+
+#[tokio::test]
+async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let from_another_gateway = [("proxy-status", "gateway; error=connection_refused")];
+    let server =
+        Router::new().fallback(async move || (StatusCode::BAD_GATEWAY, from_another_gateway));
+    tokio::spawn(async { axum::serve(listener, server).await });
+    let setup = json!({
+        "logins": [{ "label": "work", "url": url, "key": key_of("work") }],
+        "profiles": [{ "id": PROFILE, "logins": ["work"], "key": APP_KEY }],
+    });
+    let proxy = Proxy::start_with(&setup).await;
+
+    let reply = proxy.call(&Call::new("work", "search", "invoice")).await;
+    let message = "No single login has a tool called \"work__search\". \
+                   The server of the login \"work\" can't be reached.";
+    assert_eq!(reply.message["error"]["message"], message, "{reply:?}");
+
+    let again = json!({ "url": url, "name": "again", "profile": PROFILE });
+    let me = proxy.signed_in().await;
+    let refused = me.api("POST", "/api/servers", &again).await;
+    let message =
+        "This server can't be reached. Check the address, and that the server is running.";
+    assert_eq!(refused.message["error"], message, "{refused:?}");
 }

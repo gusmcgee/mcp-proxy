@@ -19,9 +19,7 @@ use tokio::time::timeout;
 use url::Url;
 
 pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
-pub use failure::{
-    Failure, explain_failure, failed, never_connected, nothing_on_localhost, unanswered,
-};
+pub use failure::{Failure, explain_failure, failed, never_connected, nothing_answers, unanswered};
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
@@ -44,9 +42,11 @@ pub async fn tools(
         let connection = open(clients, url, key).await?;
         Ok(connection.list_all_tools().await?)
     };
-    let mut tools = timeout(PATIENCE, list)
-        .await
-        .unwrap_or(Err(Failure::Unreachable))?;
+    let mut tools = match timeout(PATIENCE, list).await {
+        Ok(Ok(tools)) => tools,
+        Ok(Err(failure)) => return Err(look_closer(clients, url, failure).await),
+        Err(_) => return Err(Failure::Unreachable),
+    };
     tools.retain(|tool| Store::can_hold(&tool.name));
     Ok(tools)
 }
@@ -65,9 +65,24 @@ pub async fn connect_for_one_call(
     clients: &Clients,
     login: &Login,
 ) -> Result<Connection, ErrorData> {
-    open(clients, &login.url, login.key.as_ref())
-        .await
-        .map_err(|failure| explain_failure(login, &failure))
+    match open(clients, &login.url, login.key.as_ref()).await {
+        Ok(connection) => Ok(connection),
+        Err(failure) => {
+            let failure = look_closer(clients, &login.url, failure).await;
+            Err(explain_failure(login, &failure))
+        }
+    }
+}
+
+// rmcp passes on no header of a 502, and a server can answer 502 itself.
+async fn look_closer(clients: &Clients, url: &str, failure: Failure) -> Failure {
+    let (Failure::BadGateway, Ok(url)) = (&failure, Url::parse(url)) else {
+        return failure;
+    };
+    match timeout(PATIENCE, clients.silent_port_on_localhost(&url)).await {
+        Ok(Some(port)) => Failure::NothingOnLocalhost { port },
+        _ => failure,
+    }
 }
 
 async fn open(
