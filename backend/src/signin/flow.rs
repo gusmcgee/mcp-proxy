@@ -1,4 +1,4 @@
-use super::access::dont_ask_again;
+use super::access::stop_asking_for_what_was_never_given;
 use super::oauth::{
     Account, Answer, Asked, AuthServer, Client, Once, SignIn, Wrong, discover, exchange, register,
 };
@@ -202,10 +202,11 @@ pub async fn finish(
     let goal = started.goal.clone();
     let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
     if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal)
-        && dont_ask_again(&app.store, login).await?
+        && stop_asking_for_what_was_never_given(&app.store, login).await?
     {
         return Err(refused(
-            "This server refuses a permission that a tool needed. It isn't asked for anymore, so sign in again.",
+            "This server refuses a permission, so nothing was saved. Those it never gave to this login aren't \
+             asked for anymore. Sign in again.",
         ));
     }
     let sign_in = sign_in.map_err(refuse)?;

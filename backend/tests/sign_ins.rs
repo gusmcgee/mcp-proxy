@@ -754,26 +754,23 @@ async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
     let page = go(&it.start_again(&mail, json!({})).await);
     assert!(asked(&page, "scope").unwrap().contains("admin"));
     let refused = it.finish(&press(&page, "work").await).await;
-    assert_refused(&refused, "sign in again");
+    assert_refused(&refused, "Sign in again");
     it.assert_calls_reach(&[("mail", "work")]).await;
     let page = go(&it.start_again(&mail, json!({})).await);
     assert_eq!(scopes_of(&page).await, with_write);
 
-    it.server.lie(json!({ "refusedScope": "write" })).await;
-    let page = go(&it.start_again(&mail, json!({})).await);
-    let refused = it.finish(&press(&page, "work").await).await;
-    assert_refused(&refused, "sign in again");
-    let page = go(&it.start_again(&mail, json!({})).await);
-    assert_eq!(scopes_of(&page).await, "read openid email offline_access");
-
-    it.server.lie(json!({ "refusedScope": "read" })).await;
-    for started in [
-        it.start_at(&it.server, "more", set).await,
-        it.start_again(&mail, json!({})).await,
-    ] {
-        let refused = it.finish(&press(&go(&started), "work").await).await;
+    let new = it.start_at(&it.server, "more", set).await;
+    for known in ["write", "read"] {
+        it.server.lie(json!({ "refusedScope": known })).await;
+        let page = go(&it.start_again(&mail, json!({})).await);
+        let refused = it.finish(&press(&page, "work").await).await;
         assert_refused(&refused, "A new login can ask for others");
     }
+    let refused = it.finish(&press(&go(&new), "work").await).await;
+    assert_refused(&refused, "A new login can ask for others");
+    it.server.lie(json!({})).await;
+    let page = go(&it.start_again(&mail, json!({})).await);
+    assert_eq!(scopes_of(&page).await, with_write);
 }
 
 #[tokio::test]

@@ -120,16 +120,16 @@ async fn ask_for_it_next_time(store: &Store, login: i64, scope: &str) -> anyhow:
     change_what_is_asked(store, login, add).await.map(|_| ())
 }
 
-pub async fn dont_ask_again(store: &Store, login: &Login) -> anyhow::Result<bool> {
+pub async fn stop_asking_for_what_was_never_given(
+    store: &Store,
+    login: &Login,
+) -> anyhow::Result<bool> {
     let Some(SignIn { asked, .. }) = login.sign_in() else {
         return Ok(false);
     };
-    let (known, new): (Vec<_>, Vec<_>) = asked
-        .more
-        .iter()
-        .partition(|scope| asked.accepted.contains(scope));
-    let refused = if new.is_empty() { known } else { new };
-    let leave_out = |more: &mut Vec<String>| more.retain(|scope| !refused.contains(&scope));
+    let never_given =
+        |scope: &String| asked.more.contains(scope) && !asked.accepted.contains(scope);
+    let leave_out = |more: &mut Vec<String>| more.retain(|scope| !never_given(scope));
     change_what_is_asked(store, login.id, leave_out).await
 }
 

@@ -153,3 +153,14 @@ async fn a_saved_sign_in_is_whole_and_says_no_secrets() {
     );
     assert_eq!(format!("{back:?}").matches("made-up-key").count(), 0);
 }
+
+#[tokio::test]
+async fn a_sign_in_from_before_accepted_permissions_were_saved_still_works() {
+    let at = MadeUp::start().await;
+    let mut saved = serde_json::to_value(sign_in(&at).await).unwrap();
+    let asked = saved["asked"].as_object_mut().unwrap();
+    asked.remove("accepted").unwrap();
+    let read: SignIn = serde_json::from_value(saved).unwrap();
+    assert_eq!(read.asked.accepted, [""; 0]);
+    assert_eq!(read.asked.more, ["send"]);
+}
