@@ -1,6 +1,7 @@
 use super::clients::LeadsHere;
 use crate::{
     api::App,
+    proxy::OWN_PROBLEM,
     store::{Credential, Login, LoginProblem},
 };
 use rmcp::{
@@ -10,6 +11,7 @@ use rmcp::{
 };
 use std::{error::Error, io, iter::successors};
 
+#[derive(Clone)]
 pub enum Failure {
     LeadsToThisMachine,
     InvalidCertificate,
@@ -17,7 +19,11 @@ pub enum Failure {
     BadGateway,
     NothingOnLocalhost { port: u16 },
     SignIn,
-    NeedsMoreAccess,
+    Forbidden,
+    ClientId,
+    NeedsMoreAccess { scope: Option<String> },
+    Deleted,
+    OwnProblem,
     LeadsToAnotherServer,
     Unusable,
 }
@@ -60,11 +66,14 @@ impl From<DynamicTransportError> for Failure {
                 Self::Unreachable
             }
             StreamableHttpError::AuthRequired(_) => Self::SignIn,
-            StreamableHttpError::InsufficientScope(_) => Self::NeedsMoreAccess,
+            StreamableHttpError::InsufficientScope(error) => Self::NeedsMoreAccess {
+                scope: error.required_scope.clone(),
+            },
             // rmcp passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
             StreamableHttpError::UnexpectedServerResponse(text) => {
                 match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
-                    Some("401" | "403") => Self::SignIn,
+                    Some("401") => Self::SignIn,
+                    Some("403") => Self::Forbidden,
                     Some(status) if status.starts_with('3') => Self::LeadsToAnotherServer,
                     _ => Self::Unusable,
                 }
@@ -113,13 +122,18 @@ pub fn nothing_answers(port: u16) -> String {
 impl Failure {
     fn problem(&self) -> Option<LoginProblem> {
         match self {
-            Self::SignIn => Some(LoginProblem::SignIn),
+            Self::SignIn | Self::Forbidden => Some(LoginProblem::SignIn),
+            Self::ClientId => Some(LoginProblem::ClientId),
             Self::LeadsToThisMachine
             | Self::InvalidCertificate
             | Self::Unreachable
             | Self::BadGateway
             | Self::NothingOnLocalhost { .. } => Some(LoginProblem::NoAnswer),
-            Self::NeedsMoreAccess | Self::LeadsToAnotherServer | Self::Unusable => None,
+            Self::NeedsMoreAccess { .. }
+            | Self::Deleted
+            | Self::OwnProblem
+            | Self::LeadsToAnotherServer
+            | Self::Unusable => None,
         }
     }
 }
@@ -146,7 +160,7 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
             "The certificate of the login {name:?}'s server isn't valid, so nothing was sent to it. \
              The login works again when the certificate is valid. {state}"
         ),
-        Failure::SignIn => match login.credential {
+        Failure::SignIn | Failure::Forbidden => match login.credential {
             Credential::Key { .. } => format!(
                 "The server of the login {name:?} refuses its key. Change the key in the dashboard, at {dashboard}."
             ),
@@ -162,7 +176,12 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
                 "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {dashboard}."
             ),
         },
-        Failure::NeedsMoreAccess => {
+        Failure::ClientId => format!(
+            "The server of the login {name:?} refuses its client ID or secret. Correct them in the dashboard, at {dashboard}."
+        ),
+        Failure::Deleted => format!("The login {name:?} was deleted, so nothing was done."),
+        Failure::OwnProblem => OWN_PROBLEM.to_owned(),
+        Failure::NeedsMoreAccess { .. } => {
             let what_to_do = match login.credential {
                 Credential::SignIn(_) => {
                     format!("Sign in again in the dashboard, at {dashboard}, to ask for more.")

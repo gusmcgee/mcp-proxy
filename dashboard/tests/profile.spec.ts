@@ -482,8 +482,20 @@ test("in a narrow window, a login takes two lines", async ({ page }) => {
   const first = await top("mail_work");
   const second = await top("sam@work.example");
   expect(Math.abs((await top("Needs sign-in")) - first)).toBeLessThan(4);
-  expect(Math.abs((await top("1 Read, 1 Change, 1 Delete or overwrite")) - second)).toBeLessThan(4);
+  expect(Math.abs((await top("1 Read, 1 Change, 1 Delete")) - second)).toBeLessThan(4);
   expect(second - first).toBeGreaterThan(14);
   await expect(row(page, "mail_home")).toContainText("No tools on");
   await nothingSticksOut(page);
+});
+
+test("in a narrow window, a login with a long address takes two lines too", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const long = { ...login("mail_work"), account: undefined, server: "http://a-server-at-home:8000" };
+  const general = made("general", [inProfile("mail_work", ["get_draft", "reply", "trash_thread"])]);
+  await fake(page, { logins: [long], profiles: [general] });
+  await page.goto("/");
+  const height = async (text: string) => (await row(page, "mail_work").getByText(text).last().boundingBox())!.height;
+  expect(await height(long.server)).toBeLessThan(20);
+  expect(await height("1 Read, 1 Change, 1 Delete")).toBeLessThan(22);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });

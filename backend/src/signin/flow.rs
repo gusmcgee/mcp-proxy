@@ -184,7 +184,8 @@ async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool
     match upstream::tools(&app.clients, url, &access).await {
         Ok(tools) => Ok(Some(tools)),
         Err(
-            Failure::NeedsMoreAccess
+            Failure::Forbidden
+            | Failure::NeedsMoreAccess { .. }
             | Failure::Unreachable
             | Failure::BadGateway
             | Failure::NothingOnLocalhost { .. },

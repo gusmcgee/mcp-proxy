@@ -8,6 +8,10 @@ const SAMPLE = { logins: LOGINS, profiles: PROFILES };
 
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
 const row = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
+const sent = (backend: { requests: { request: string; body: unknown }[] }) =>
+  backend.requests.filter(({ request }) => !request.startsWith("GET")).map(({ request, body }) => [request, body]);
 const pages = (page: Page) => page.getByRole("navigation", { name: "Pages" });
 
 test.afterEach(async ({ page }) => {
@@ -33,7 +37,9 @@ test("every login shows its server, account, problem and profiles, each column i
   await page.setViewportSize({ width: 1440, height: 790 });
   await fake(page, { ...SAMPLE, profiles: [...PROFILES, made("trip", [inProfile("calendar_work")])] });
   await page.goto("/logins");
-  await expect(row(page, "mail_home")).toHaveText(/^\s*mail_home\s*mail\.example\s*sam@home\.example\s*general\s*$/);
+  await expect(row(page, "mail_home")).toHaveText(
+    /^\s*mail_home\s*mail\.example\s*sam@home\.example\s*Family and bills\s*general\s*Change note/,
+  );
   await expect(row(page, "calendar_work")).toContainText("general, work, trip");
   await expect(row(page, "calendar_work")).toContainText("Not known");
   await expect(row(page, "desktop")).toContainText("http://localhost:8931");
@@ -81,20 +87,21 @@ test("logins are in the same order as on a profile's page: those with a problem 
 test("a profile's name leads to that profile, and a login that no profile has says so", async ({ page }) => {
   await fake(page, { logins: LOGINS, profiles: [PROFILES[1]!] });
   await page.goto("/logins");
-  await expect(row(page, "mail_home")).toContainText("None");
-  await expect(row(page, "mail_work")).not.toContainText("None");
+  await expect(row(page, "mail_home")).toContainText("No profiles");
+  await expect(row(page, "mail_work")).not.toContainText("No profiles");
   await row(page, "mail_work").getByRole("link", { name: "work" }).click();
   await expect(page).toHaveURL("/profiles/id-of-work");
   await expect(page.getByRole("region", { name: "work" })).toContainText("calendar_work");
 });
 
-test("accounts and problems that no login has take no column", async ({ page }) => {
-  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: null }] });
+test("accounts, notes and problems that no login has take no column", async ({ page }) => {
+  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: null, note: "" }] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toContainText("mail.example");
   const main = page.getByRole("main");
   await expect(main.getByText("Server", { exact: true })).toBeVisible();
-  for (const column of ["Account", "Problem"]) await expect(main.getByText(column, { exact: true })).toHaveCount(0);
+  for (const column of ["Account", "Note to apps", "Problem"])
+    await expect(main.getByText(column, { exact: true })).toHaveCount(0);
 });
 
 test("without any login, it says so", async ({ page }) => {
@@ -102,6 +109,188 @@ test("without any login, it says so", async ({ page }) => {
   await page.goto("/logins");
   await expect(page.getByRole("main")).toContainText("No logins yet");
   await expect(page.getByText("Server", { exact: true })).toHaveCount(0);
+});
+
+async function pick(page: Page, name: string, what: string) {
+  await button(page, `More for ${name}`).click();
+  await page.getByRole("menuitem", { name: what, exact: true }).click();
+  return page.getByRole("dialog");
+}
+
+test("a note is shown, and can be changed and taken away", async ({ page }) => {
+  const backend = await fake(page, SAMPLE);
+  await page.goto("/logins");
+  await expect(row(page, "mail_home")).toContainText("Family and bills");
+  const dialog = await pick(page, "mail_home", "Change note");
+  await expect(dialog).toHaveAccessibleName("Change the note of mail_home");
+  await expect(field(page, "Note to apps")).toBeFocused();
+  await expect(field(page, "Note to apps")).toHaveValue("Family and bills");
+  await field(page, "Note to apps").fill("Never send from here");
+  await button(page, "Change note").click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "mail_home")).toContainText("Never send from here");
+
+  await pick(page, "mail_home", "Change note");
+  await field(page, "Note to apps").fill("");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "mail_home")).not.toContainText("Never send from here");
+  const request = `PATCH /api/logins/${login("mail_home").id}`;
+  expect(sent(backend)).toEqual([
+    [request, { note: "Never send from here" }],
+    [request, { note: "" }],
+  ]);
+});
+
+test("a note that was typed but not saved is gone the next time", async ({ page }) => {
+  await fake(page, SAMPLE);
+  await page.goto("/logins");
+  await pick(page, "mail_home", "Change note");
+  await field(page, "Note to apps").fill("Never mind");
+  await page.keyboard.press("Escape");
+  await pick(page, "mail_home", "Change note");
+  await expect(field(page, "Note to apps")).toHaveValue("Family and bills");
+});
+
+test("a new key is sent once, and nothing of it stays on the page", async ({ page }) => {
+  const backend = await fake(page, SAMPLE);
+  await page.goto("/logins");
+  const dialog = await pick(page, "mail_home", "Change key");
+  await expect(dialog).toHaveAccessibleName("Change the key of mail_home");
+  await expect(field(page, "New key")).toBeFocused();
+  await expect(field(page, "New key")).toHaveAttribute("type", "password");
+  await expect(field(page, "New key"), "or browsers fill in the dashboard's password").toHaveAttribute(
+    "autocomplete",
+    "new-password",
+  );
+  await dialog.getByRole("button", { name: "Change key" }).click();
+  expect(sent(backend), "an empty key is no key").toEqual([]);
+  await field(page, "New key").fill("made-up-key");
+  await dialog.getByRole("button", { name: "Change key" }).dblclick();
+  await expect(dialog).toBeHidden();
+  expect(sent(backend)).toEqual([[`PATCH /api/logins/${login("mail_home").id}`, { key: "made-up-key" }]]);
+  await pick(page, "mail_home", "Change key");
+  await expect(field(page, "New key")).toHaveValue("");
+});
+
+test("a key that was refused says why, and can be corrected", async ({ page }) => {
+  const sentence = "The server refused this key.";
+  const backend = await fake(page, { ...SAMPLE, refuse: { "PATCH /api/logins/{id}": [422, sentence] } });
+  await page.goto("/logins");
+  const dialog = await pick(page, "mail_home", "Change key");
+  await field(page, "New key").fill("made-up-key-wrong");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(sentence);
+  await expect(field(page, "New key")).toHaveValue("made-up-key-wrong");
+  backend.refuse = {};
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+});
+
+for (const { kind, can, title, asks, hidden, typed, sends } of [
+  {
+    kind: "key",
+    can: "Change key",
+    title: "Change the key of mail_work",
+    asks: "New key",
+    hidden: 1,
+    typed: "made-up-key",
+    sends: { key: "made-up-key" },
+  },
+  {
+    kind: "address",
+    can: "Change address",
+    title: "Change the address of mail_work",
+    asks: "New address",
+    hidden: 0,
+    typed: "https://mail.example/mcp?key=made-up-key",
+    sends: { url: "https://mail.example/mcp?key=made-up-key" },
+  },
+  {
+    kind: "open",
+    can: "Add key",
+    title: "Add a key to mail_work",
+    asks: "Key",
+    hidden: 1,
+    typed: "made-up-key",
+    sends: { key: "made-up-key" },
+  },
+] as const) {
+  test(`a login of the kind "${kind}" that needs sign-in has the button "${can}"`, async ({ page }) => {
+    const needsSignIn = { ...login("mail_work"), kind, problem: "sign_in" as const };
+    const backend = await fake(page, { ...SAMPLE, logins: [needsSignIn, login("mail_home"), login("desktop")] });
+    await page.goto("/logins");
+    for (const name of ["mail_home", "desktop"]) await expect(row(page, name).getByRole("button")).toHaveCount(1);
+    await button(page, can).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName(title);
+    await expect(field(page, asks)).toBeFocused();
+    await expect(dialog.locator("[type=password]")).toHaveCount(hidden);
+    await field(page, asks).fill(typed);
+    await dialog.getByRole("button", { name: can }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent(backend)).toEqual([[`PATCH /api/logins/${needsSignIn.id}`, sends]]);
+  });
+}
+
+for (const { kind, offers } of [
+  { kind: "key", offers: ["Change note", "Change key", "Delete"] },
+  { kind: "address", offers: ["Change note", "Change address", "Delete"] },
+  { kind: "open", offers: ["Change note", "Delete"] },
+  { kind: "sign_in", offers: ["Change note", "Delete"] },
+] as const) {
+  test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
+    await fake(page, { logins: [{ ...login("mail_home"), kind }] });
+    await page.goto("/logins");
+    await button(page, "More for mail_home").click();
+    await expect(page.getByRole("menuitem")).toHaveText([...offers]);
+  });
+}
+
+test("deleting a login asks first, and names the profiles it leaves", async ({ page }) => {
+  const backend = await fake(page, { ...SAMPLE, profiles: [...PROFILES, made("trip", [inProfile("calendar_work")])] });
+  await page.goto("/logins");
+  const dialog = await pick(page, "calendar_work", "Delete");
+  await expect(dialog).toHaveAccessibleName("Delete calendar_work?");
+  await expect(dialog).toContainText("It leaves the profiles general, work and trip. Its key is deleted too.");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "calendar_work")).toBeVisible();
+  expect(sent(backend)).toEqual([]);
+
+  await pick(page, "calendar_work", "Delete");
+  await button(page, "Delete login").dblclick();
+  await expect(row(page, "calendar_work")).toHaveCount(0);
+  await expect(row(page, "calendar_home")).toBeVisible();
+  expect(sent(backend)).toEqual([[`DELETE /api/logins/${login("calendar_work").id}`, null]]);
+  expect(backend.profiles.flatMap(({ logins }) => logins.map((one) => one.login))).not.toContain(
+    login("calendar_work").id,
+  );
+  await expect(row(page, "calendar_home").getByRole("link")).toHaveText(["general"]);
+});
+
+for (const { name, profiles, says } of [
+  { name: "mail_club", profiles: [], says: "No profile has it. Its key is deleted too." },
+  { name: "mail_club", profiles: PROFILES, says: "It leaves the profile general. Its key is deleted too." },
+  { name: "desktop", profiles: PROFILES, says: "It leaves the profile general." },
+  { name: "desktop", profiles: [], says: "No profile has it." },
+]) {
+  test(`before ${name} is deleted from ${profiles.length} profiles, it says what goes`, async ({ page }) => {
+    await fake(page, { logins: LOGINS, profiles });
+    await page.goto("/logins");
+    await expect((await pick(page, name, "Delete")).getByRole("paragraph")).toHaveText(says);
+  });
+}
+
+test("a login that couldn't be deleted is still there, and the dialog says why", async ({ page }) => {
+  await fake(page, { ...SAMPLE, refuse: { "DELETE /api/logins/{id}": [503, "That didn't work."] } });
+  await page.goto("/logins");
+  const dialog = await pick(page, "mail_home", "Delete");
+  await button(page, "Delete login").click();
+  await expect(dialog.getByRole("alert")).toHaveText("That didn't work.");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "mail_home")).toBeVisible();
 });
 
 for (const [request, what] of [
@@ -119,9 +308,7 @@ for (const [request, what] of [
   });
 }
 
-test("in a narrow window, a login takes two lines: its name and problem, then its account and profiles", async ({
-  page,
-}) => {
+test("in a narrow window, a login takes two lines, and a third one for a note", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fake(page, SAMPLE);
   await page.goto("/logins");
@@ -132,7 +319,9 @@ test("in a narrow window, a login takes two lines: its name and problem, then it
   expect(Math.abs((await top("mail_work", "Needs sign-in")) - first)).toBeLessThan(4);
   expect(Math.abs((await top("mail_work", "general")) - second)).toBeLessThan(4);
   expect(second - first).toBeGreaterThan(14);
-  await expect(row(page, "desktop").getByText("http://localhost:8931")).toBeVisible();
+  expect(Math.abs((await top("mail_work", "mail.example")) - second)).toBeLessThan(4);
+  expect(await top("mail_work", "Never send from here")).toBeGreaterThan(second + 14);
+  await expect(row(page, "calendar_work").getByText("Not known")).toBeVisible();
   await nothingSticksOut(page);
 });
 
@@ -146,8 +335,8 @@ for (const width of [1280, 1024, 390]) {
       tools: [],
       account: `${"sam".repeat(30)}@maps.example`,
       kind: "key" as const,
-      note: "",
-      problem: "client_id" as const,
+      note: "note".repeat(50),
+      problem: "sign_in" as const,
     }));
     const inside = logins.map(({ id }) => ({ login: id, tools_on: [] }));
     const profiles = Array.from({ length: 12 }, (_, i) => made(`${i}`.padEnd(60, "W"), inside));

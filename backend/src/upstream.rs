@@ -26,7 +26,7 @@ pub use failure::{
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
-const PATIENCE: Duration = Duration::from_secs(10);
+pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub type Connection = RunningService<RoleClient, ClientConfig>;
 

@@ -5,6 +5,8 @@ import type { Login } from "../src/home/logins";
 export const SECRET = "made-up-secret";
 
 const WITH_A_PATH = [
+  "PATCH /api/logins/{id}",
+  "DELETE /api/logins/{id}",
   "DELETE /api/apps/{id}",
   "PUT /api/profiles/{id}/logins",
   "PUT /api/profiles/{id}/logins/{login}/tools",
@@ -76,6 +78,18 @@ export async function fake(page: Page, given: Partial<Backend>) {
         return [200, backend.profiles];
       case "GET /api/logins":
         return [200, backend.logins];
+      case "PATCH /api/logins/{id}": {
+        const { note, key, url } = body as Api.ChangedLogin;
+        const changed = backend.logins.find((login) => login.id === Number(id))!;
+        if (typeof note === "string") changed.note = note;
+        if (key) changed.kind = "key";
+        if (key || url) changed.problem &&= null;
+        return [200, changed];
+      }
+      case "DELETE /api/logins/{id}":
+        backend.logins = backend.logins.filter((login) => login.id !== Number(id));
+        for (const one of backend.profiles) one.logins = one.logins.filter(({ login }) => login !== Number(id));
+        return [204];
       case "PUT /api/profiles/{id}/logins": {
         const { logins } = body as Api.LoginsOfProfile;
         const before = profile!.logins;
