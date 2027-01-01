@@ -51,7 +51,7 @@ class TryItOut(unittest.TestCase):
         for _ in range(2):
             TRY.works("up", "--detach")
             self.assertEqual(docker("wait", TRY.container("seed")), "0\n", TRY.works("logs", "seed"))
-        TRY.works("up", "--wait", "dashboard", "test-server", "open-server")
+        TRY.works("up", "--wait", "dashboard", "localhost", "test-server", "open-server")
 
         call(PROFILE, "Bearer made-up-key-app", "work__send", "to a colleague")
         call(PROFILE, "Bearer made-up-key-app", "home__send", "to a friend")
