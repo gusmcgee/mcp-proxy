@@ -5,6 +5,8 @@ import type { Login } from "../src/home/logins";
 export const SECRET = "made-up-secret";
 
 const WITH_A_PATH = [
+  "PATCH /api/logins/{id}",
+  "DELETE /api/logins/{id}",
   "DELETE /api/apps/{id}",
   "PUT /api/profiles/{id}/logins",
   "PUT /api/profiles/{id}/logins/{login}/tools",
@@ -76,6 +78,17 @@ export async function fake(page: Page, given: Partial<Backend>) {
         return [200, backend.profiles];
       case "GET /api/logins":
         return [200, backend.logins];
+      case "PATCH /api/logins/{id}": {
+        const { note } = body as Api.ChangedLogin;
+        const changed = backend.logins.find((login) => login.id === Number(id))!;
+        if (note !== undefined) changed.note = note;
+        return [200, changed];
+      }
+      case "DELETE /api/logins/{id}":
+        backend.logins = backend.logins.filter((login) => login.id !== Number(id));
+        for (const profile of backend.profiles)
+          profile.logins = profile.logins.filter(({ login }) => login !== Number(id));
+        return [204];
       case "PUT /api/profiles/{id}/logins": {
         const { logins } = body as Api.LoginsOfProfile;
         const before = profile!.logins;
@@ -103,7 +116,15 @@ export async function fake(page: Page, given: Partial<Backend>) {
       case "POST /api/servers": {
         const { profile, name, url } = body as Api.NewServer;
         const id = Math.max(0, ...backend.logins.map(({ id }) => id)) + 1;
-        backend.logins.push({ id, name, server: new URL(url).origin, tools: [] });
+        backend.logins.push({
+          id,
+          name,
+          kind: "open",
+          note: "",
+          problem: null,
+          server: new URL(url).origin,
+          tools: [],
+        });
         backend.profiles.find(({ id }) => id === profile)!.logins.push(start(id));
         return [201];
       }
