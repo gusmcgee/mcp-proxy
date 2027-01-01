@@ -416,6 +416,27 @@ async fn an_unknown_account_is_asked_about() {
 }
 
 #[tokio::test]
+async fn a_login_that_came_meanwhile_is_named_before_an_unknown_account_is_kept() {
+    let it = Setup::start(Habits {
+        who: Who::Nobody,
+        ..Habits::default()
+    })
+    .await;
+    it.add("before", "home").await;
+    let mail = it.finish(&it.answer_for("mail", "work").await).await;
+    assert_eq!(mail.message["others"], json!(["before"]));
+    it.add("club", "work").await;
+    it.add("shop", "home").await;
+    assert_refused(
+        &it.keep(&mail).await,
+        "Meanwhile \"club\" and \"shop\" came",
+    );
+    assert_eq!(it.names().await, ["before", "club", "shop"]);
+    assert_eq!(it.keep(&mail).await.status, 201);
+    assert_eq!(it.names().await, ["before", "club", "mail", "shop"]);
+}
+
+#[tokio::test]
 async fn an_unknown_account_replaces_another_only_after_keep() {
     let who = Who::Nobody;
     let it = Setup::start(Habits {

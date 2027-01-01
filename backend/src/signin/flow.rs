@@ -109,6 +109,7 @@ struct Started {
     goal: Goal,
 }
 
+#[derive(Clone)]
 pub struct Finished {
     pub goal: Goal,
     pub sign_in: SignIn,
@@ -221,7 +222,24 @@ pub async fn finish(
 pub async fn keep(app: &App, session: &str, id: &str) -> Result<i64, Problem> {
     let _saving = app.sign_ins.saving.lock().await;
     let finished = app.sign_ins.finished.find(id, session)?;
-    compare(app, &finished.goal, finished.sign_in.account.as_ref()).await?;
+    let compared = compare(app, &finished.goal, finished.sign_in.account.as_ref()).await?;
+    let names = compared.may_be_the_same.iter();
+    let unseen: Vec<String> = names
+        .filter(|name| !finished.may_be_the_same.contains(name))
+        .map(|name| format!("{name:?}"))
+        .collect();
+    if !unseen.is_empty() {
+        let why = format!(
+            "Meanwhile {} came to this server. Keep this one only if it's another account.",
+            unseen.join(" and ")
+        );
+        let finished = Finished {
+            may_be_the_same: compared.may_be_the_same,
+            ..Finished::clone(&finished)
+        };
+        app.sign_ins.finished.add(id, session, finished);
+        return Err(refused(why));
+    }
     let login = save(app, &finished).await?;
     app.sign_ins.finished.use_up(id)?;
     Ok(login)
