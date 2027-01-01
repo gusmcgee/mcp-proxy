@@ -89,12 +89,18 @@ class Copy:
         return docker("volume", "ls", "--quiet", "--filter", self.label).split()
 
     def published(self):
-        return re.findall(r"(\S+):(\d+)->(\d+)/", docker("ps", "--filter", self.label, "--format", "{{.Ports}}"))
+        return [
+            (binding["HostIp"], binding["HostPort"], inner.removesuffix("/tcp"))
+            for container in json.loads(docker("inspect", *self.containers()))
+            for inner, bindings in container["NetworkSettings"]["Ports"].items()
+            for binding in bindings or []
+        ]
 
     def api(self, path, body=None, secret=""):
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {secret}", "Origin": self.dashboard}
         with urlopen(
-            Request(f"{self.dashboard}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30
+            Request(f"{self.dashboard}/api/{path}", None if body is None else json.dumps(body).encode(), headers),
+            timeout=30,
         ) as answer:
             return json.loads(answer.read() or "null")
 
