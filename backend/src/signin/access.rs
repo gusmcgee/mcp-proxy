@@ -110,19 +110,41 @@ impl<'a> Access<'a> {
 }
 
 async fn ask_for_it_next_time(store: &Store, login: i64, scope: &str) -> anyhow::Result<()> {
-    while let Some((mut sign_in, version)) = store.sign_in(login).await? {
-        let more = &mut sign_in.asked.more;
-        let before = more.len();
+    let add = |more: &mut Vec<String>| {
         for scope in scope.split_ascii_whitespace() {
             if more.len() < MOST_SCOPES && !more.iter().any(|it| it == scope) {
                 more.push(scope.to_owned());
             }
         }
-        if more.len() == before || store.save_sign_in(login, version, &sign_in).await? {
+    };
+    change_what_is_asked(store, login, add).await.map(|_| ())
+}
+
+pub async fn dont_ask_again(store: &Store, login: &Login) -> anyhow::Result<bool> {
+    let refused = login.sign_in().map(|sign_in| &sign_in.asked.more);
+    let leave_out = |more: &mut Vec<String>| {
+        more.retain(|scope| !refused.is_some_and(|refused| refused.contains(scope)));
+    };
+    change_what_is_asked(store, login.id, leave_out).await
+}
+
+async fn change_what_is_asked(
+    store: &Store,
+    login: i64,
+    change: impl Fn(&mut Vec<String>),
+) -> anyhow::Result<bool> {
+    while let Some((mut sign_in, version)) = store.sign_in(login).await? {
+        let more = &mut sign_in.asked.more;
+        let before = more.len();
+        change(more);
+        if more.len() == before {
             break;
         }
+        if store.save_sign_in(login, version, &sign_in).await? {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 async fn ready(app: &Arc<App>, mut login: Login) -> Result<Login, Failure> {
@@ -263,7 +285,7 @@ impl From<Wrong> for Failure {
         match wrong {
             Wrong::NoAnswer => Self::Unreachable,
             Wrong::ClientId => Self::ClientId,
-            Wrong::Ended | Wrong::Declined | Wrong::Forged => Self::SignIn,
+            Wrong::Ended | Wrong::Declined | Wrong::Permissions | Wrong::Forged => Self::SignIn,
             Wrong::Unusable(_) => Self::Unusable,
         }
     }

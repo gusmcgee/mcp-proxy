@@ -193,6 +193,7 @@ pub async fn exchange(
     }
     let code = match (&answer.error, &answer.code) {
         (Some(error), _) if error == "access_denied" => return Err(Wrong::Declined),
+        (Some(error), _) if error == "invalid_scope" => return Err(Wrong::Permissions),
         (None, Some(code)) if !code.is_empty() => code,
         _ => return Err(NOT_FINISHED),
     };

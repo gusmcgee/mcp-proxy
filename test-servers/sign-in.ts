@@ -52,7 +52,15 @@ export function signInPages(setting: Setting) {
   const visits: { path: string; grant: string | null }[] = [];
   let later = 0;
   let refusesAnyAccess = false;
-  let lie: { status?: number; challenge?: false; header?: string; moved?: string; resource?: Json; server?: Json } = {};
+  let lie: {
+    status?: number;
+    challenge?: false;
+    header?: string;
+    moved?: string;
+    resource?: Json;
+    server?: Json;
+    refusedScope?: string;
+  } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
   const now = () => Math.floor(Date.now() / 1000) + later;
@@ -118,7 +126,7 @@ export function signInPages(setting: Setting) {
     if (asks.get("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(asks.get("code_challenge") ?? ""))
       return "invalid_request";
     if (asks.get("resource") !== mcp) return "invalid_target";
-    if (asked(asks).some((scope) => !scopes.includes(scope))) return "invalid_scope";
+    if (asked(asks).some((scope) => !scopes.includes(scope) || scope === lie.refusedScope)) return "invalid_scope";
   }
   const asked = (asks: URLSearchParams) => (asks.get("scope") ?? "read").split(" ").filter(Boolean);
 

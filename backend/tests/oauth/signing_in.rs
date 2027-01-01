@@ -436,6 +436,7 @@ async fn a_refusal_says_what_helps() {
         (None, Some("server_error")),
         (None, None),
         (Some(""), None),
+        (Some("x"), Some("invalid_target")),
         (Some("x"), Some("invalid_scope")),
     ] {
         let answer = Answer {
@@ -446,7 +447,11 @@ async fn a_refusal_says_what_helps() {
         let wrong = exchange(&at.clients, &at.server(), &once, &answer)
             .await
             .unwrap_err();
-        assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
+        if error == Some("invalid_scope") {
+            assert_eq!(wrong, Wrong::Permissions);
+        } else {
+            assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
+        }
     }
     assert!(at.asked().is_empty());
 

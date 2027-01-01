@@ -416,6 +416,27 @@ async fn an_unknown_account_is_asked_about() {
 }
 
 #[tokio::test]
+async fn a_login_that_came_meanwhile_is_named_before_an_unknown_account_is_kept() {
+    let it = Setup::start(Habits {
+        who: Who::Nobody,
+        ..Habits::default()
+    })
+    .await;
+    it.add("before", "home").await;
+    let mail = it.finish(&it.answer_for("mail", "work").await).await;
+    assert_eq!(mail.message["others"], json!(["before"]));
+    it.add("club", "work").await;
+    it.add("shop", "home").await;
+    assert_refused(
+        &it.keep(&mail).await,
+        "Meanwhile \"club\" and \"shop\" came",
+    );
+    assert_eq!(it.names().await, ["before", "club", "shop"]);
+    assert_eq!(it.keep(&mail).await.status, 201);
+    assert_eq!(it.names().await, ["before", "club", "mail", "shop"]);
+}
+
+#[tokio::test]
 async fn an_unknown_account_replaces_another_only_after_keep() {
     let who = Who::Nobody;
     let it = Setup::start(Habits {
@@ -704,6 +725,39 @@ async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
     let scope = asked(&again, "scope").unwrap();
     assert_eq!(scope, "read openid write email offline_access");
     assert_ne!(asked(&again, "state"), asked(&page, "state"));
+}
+
+#[tokio::test]
+async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("write"),
+        ..Habits::default()
+    })
+    .await;
+    let set = json!({ "scopes": "read openid" });
+    let page = go(&it.start_at(&it.server, "mail", set.clone()).await);
+    let finished = it.finish(&press(&page, "work").await).await;
+    let mail = it.keep(&finished).await.message;
+    it.proxy.turn_on("send");
+    it.proxy.call(&Call::new("mail", "send", "hello")).await;
+    it.server.lie(json!({ "refusedScope": "write" })).await;
+
+    let asks_too_much = go(&it.start_again(&mail, json!({})).await);
+    assert!(asked(&asks_too_much, "scope").unwrap().contains("write"));
+    let refused = it.finish(&press(&asks_too_much, "work").await).await;
+    assert_refused(&refused, "sign in again");
+    it.assert_calls_reach(&[("mail", "work")]).await;
+    let page = go(&it.start_again(&mail, json!({})).await);
+    assert_eq!(
+        asked(&page, "scope").unwrap(),
+        "read openid email offline_access"
+    );
+    assert_eq!(it.finish(&press(&page, "work").await).await.status, 200);
+
+    it.server.lie(json!({ "refusedScope": "read" })).await;
+    let page = go(&it.start_at(&it.server, "more", set).await);
+    let refused = it.finish(&press(&page, "work").await).await;
+    assert_refused(&refused, "refuses a permission");
 }
 
 #[tokio::test]
