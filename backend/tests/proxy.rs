@@ -400,24 +400,31 @@ async fn only_a_tool_that_is_off_is_refused_before_the_first_list() {
 }
 
 #[tokio::test]
-async fn an_app_is_told_which_logins_its_profile_has() {
-    let nowhere = "http://127.0.0.1:1/mcp";
+async fn an_app_is_told_the_logins_of_its_profile_and_their_notes() {
     let labels: Vec<_> = (0..300).map(|number| format!("{number:0>16}")).collect();
-    let login = |label: &str| json!({ "label": label, "url": nowhere, "key": "" });
-    let logins = labels
-        .iter()
-        .map(|it| &**it)
-        .chain(["work", "home", "other"]);
+    let many: Vec<_> = labels.iter().map(|it| &**it).collect();
+    let login =
+        |label: &&str| json!({ "label": label, "url": "http://127.0.0.1:1/mcp", "key": "" });
+    let logins = many.iter().chain(&["work", "home", "other"]).map(login);
     let profile =
         |id: &str, logins: &[&str]| json!({ "id": id, "logins": logins, "key": key_of(id) });
-    let many: Vec<_> = labels.iter().map(|it| &**it).collect();
     let setup = json!({
-        "logins": logins.map(login).collect::<Vec<_>>(),
-        "profiles": [profile("two", &["work", "home"]), profile("none", &[]), profile("many", &many)],
+        "logins": logins.collect::<Vec<_>>(),
+        "profiles": [
+            profile("none", &[]),
+            profile("two", &["work", "home"]),
+            profile("long notes", &many[..12]),
+            profile("no room for long notes", &many[..60]),
+            profile("no room for names", &many),
+        ],
     });
     let proxy = Proxy::start_with(&setup).await;
+    let note = "ü".repeat(200);
+    proxy.sql(&format!("update logins set note = '{note}'"));
+    proxy.sql("update logins set note = 'Ask first' where label in ('work', '0000000000000003')");
+    proxy.sql("update logins set note = '' where label = 'home'");
     let told = async |id: &str| {
-        let url = proxy.profile_url(id);
+        let url = proxy.profile_url(&id.replace(' ', "%20"));
         let key = format!("Bearer {}", key_of(id));
         let headers = [("authorization", &*key)];
         let new = Proxy::send_to(&url, &headers, "server/discover", json!({})).await;
@@ -426,20 +433,50 @@ async fn an_app_is_told_which_logins_its_profile_has() {
         assert_eq!(new, old.started["result"]["instructions"]);
         new.as_str().map(str::to_owned)
     };
+    let intro = "Every tool's name starts with the login that it uses. \
+                 The logins here, with the account and the user's note if there is one:";
 
-    let two =
-        "Every tool's name starts with the login that it uses. The logins here are home, work.";
-    assert_eq!(told("two").await.as_deref(), Some(two));
     assert_eq!(told("none").await, None);
-    let many = told("many").await.unwrap();
+    let two = format!("{intro}\n- home\n- work: Ask first");
+    assert_eq!(told("two").await, Some(two));
+
     let claude_code_cuts_at = 2048;
-    assert!(many.len() < claude_code_cuts_at, "{}", many.len());
-    let shown = labels.iter().filter(|label| many.contains(*label)).count();
-    assert!(shown > 90, "{many}");
-    assert!(
-        many.ends_with(&format!(" and {} more.", 300 - shown)),
-        "{many}"
-    );
+    let fits = async |id: &str| {
+        let text = told(id).await.unwrap();
+        assert!(text.len() <= claude_code_cuts_at, "{}", text.len());
+        let lines = text.strip_prefix(intro).unwrap().trim_start();
+        let lines: Vec<_> = lines.lines().map(str::to_owned).collect();
+        (lines, claude_code_cuts_at - text.len())
+    };
+    let (lines, left) = fits("long notes").await;
+    let longest = lines[0].chars().filter(|letter| *letter == 'ü').count();
+    let shortened = "ü".repeat(longest);
+    for (line, label) in lines.iter().zip(&labels[..12]) {
+        match line.strip_prefix(&format!("- {label}: ")).unwrap() {
+            "Ask first" => assert_eq!(label, &labels[3]),
+            cut => assert_eq!(cut, format!("{shortened}…")),
+        }
+    }
+    assert_eq!(lines.len(), 12);
+    let one_letter_more_in_each = 11 * "ü".len();
+    assert!(left < one_letter_more_in_each, "{left}");
+
+    let (lines, _) = fits("no room for long notes").await;
+    let expected = labels[..60].iter().map(|label| match &**label {
+        "0000000000000003" => format!("- {label}: Ask first"),
+        _ => format!("- {label}"),
+    });
+    assert_eq!(lines, expected.collect::<Vec<_>>());
+
+    let (mut lines, left) = fits("no room for names").await;
+    let more = lines.pop().unwrap();
+    let shown: Vec<_> = labels[..lines.len()]
+        .iter()
+        .map(|it| format!("- {it}"))
+        .collect();
+    assert_eq!(lines, shown);
+    assert_eq!(more, format!("- and {} more", 300 - shown.len()));
+    assert!(left < "\n- ".len() + labels[0].len(), "{left}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

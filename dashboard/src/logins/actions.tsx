@@ -2,10 +2,9 @@ import { useState } from "react";
 import { api } from "../api";
 import type * as Api from "../api.gen";
 import { Dialog } from "../components/dialog";
-import { Field } from "../components/field";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
-import { HeaderField, KeyField, UrlField } from "./fields";
+import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
 import { asOwnClient, Callback, ClientFields, NO_CLIENT } from "./own-client";
 
 export type Question = "note" | "access" | "delete";
@@ -76,7 +75,7 @@ export function Actions({
         change={() => change({ note: newNote })}
         onClose={onAsk}
       >
-        <Field label="Note to apps" value={newNote} onValue={setNewNote} autoComplete="off" />
+        <NoteField value={newNote} onValue={setNewNote} />
       </Dialog>
       <Dialog
         open={asking === "access"}

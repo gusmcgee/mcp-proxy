@@ -83,6 +83,7 @@ test("a server that wants a key gets the key, with a note and the profiles you p
   for (const name of ["home", "work"]) await expect(box(page, name)).not.toBeChecked();
   await field(page, "Key").fill(KEY);
   await field(page, "Name").fill("maps");
+  await expect(field(page, "Note to apps")).toHaveAccessibleDescription(/Apps read it when they start/);
   await field(page, "Note to apps").fill("For trips");
   await box(page, "home").check();
   await box(page, "work").check();

@@ -16,6 +16,7 @@ pub mod check;
 pub mod clock;
 pub mod forward;
 pub mod http;
+mod instructions;
 mod prompts;
 mod proxy;
 pub mod sessions;

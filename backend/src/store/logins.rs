@@ -17,6 +17,7 @@ pub struct Login {
     pub id: i64,
     pub label: String,
     pub url: Url,
+    pub note: String,
     pub credential: Credential,
     pub tools_read: bool,
     pub access_version: i32,
@@ -81,6 +82,7 @@ pub(super) struct LoginRow {
     sign_in_encrypted: Option<Vec<u8>>,
     tools_read: bool,
     access_version: i32,
+    note: String,
 }
 
 #[derive(FromRow)]
@@ -95,7 +97,6 @@ struct RowToApprove {
 struct ShownRow {
     #[sqlx(flatten)]
     login: LoginRow,
-    note: String,
     problem: Option<LoginProblem>,
     tools: Vec<Json<logins::Tool>>,
 }
@@ -204,7 +205,7 @@ impl Store {
     pub async fn saved_login(&self, id: i64) -> anyhow::Result<Option<Login>> {
         let row: Option<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version
+                    tools_read_at is not null as tools_read, access_version, note
              from logins where id = $1",
         )
         .bind(id)
@@ -216,7 +217,7 @@ impl Store {
     pub async fn every_login(&self) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version
+                    tools_read_at is not null as tools_read, access_version, note
              from logins order by label",
         )
         .fetch_all(&self.pool)
@@ -227,7 +228,7 @@ impl Store {
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version
+                    tools_read_at is not null as tools_read, access_version, note
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
@@ -266,7 +267,7 @@ impl Store {
     ) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version
+                    tools_read_at is not null as tools_read, access_version, note
              from logins
              where (tools_read_at between $2 and $3) is not true
                and ($1 is null or id in (select login_id from profile_logins where profile_id = $1))",
@@ -308,7 +309,7 @@ impl Store {
                 account: account.map(|account| account.shown.clone()),
                 own_client: login.own_client().is_some(),
                 name: login.label,
-                note: row.note,
+                note: login.note,
                 problem: row.problem,
                 tools: row.tools.into_iter().map(|Json(tool)| tool).collect(),
             })
@@ -345,6 +346,7 @@ impl Store {
             })?,
             credential,
             label: row.label,
+            note: row.note,
             tools_read: row.tools_read,
             access_version: row.access_version,
         })
