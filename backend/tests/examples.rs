@@ -719,12 +719,14 @@ async fn only_reading_is_on_at_first() {
     let proxy = Proxy::start_empty().await;
     let mut me = Browser::first_visit(&proxy);
     let url = me.make_profile("Garden");
+    let harmless_change = json!({ "readOnlyHint": false, "destructiveHint": false });
+    server.says("save", harmless_change).await;
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
 
     let mut switches = me.switches("Garden", "notes");
     switches.sort();
-    let off = ["delete", "delete_all", "send", "visit"];
+    let off = ["delete", "delete_all", "save", "send", "visit"];
     let mut expected: Vec<_> = off.map(|tool| (tool.to_owned(), false)).into();
     expected.push(("search".into(), true));
     expected.sort();
@@ -838,8 +840,8 @@ async fn a_tool_that_stops_being_read_only_turns_off() {
     let kitchen = me.make_profile("Kitchen");
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
-    me.add_login("Kitchen", "notes");
     me.turn_on("Garden", "notes", "send");
+    me.add_login("Kitchen", "notes");
     let profiles = [
         ("Garden", &garden, proxy.key_for(&garden)),
         ("Kitchen", &kitchen, proxy.key_for(&kitchen)),
@@ -852,20 +854,23 @@ async fn a_tool_that_stops_being_read_only_turns_off() {
     server.says("search", json!({})).await;
     proxy.wait(61);
     let before = server.calls().await;
+    let off = ("search".to_owned(), false);
+    wait_for("The change", async || {
+        me.switches("Garden", "notes").contains(&off).then_some(())
+    })
+    .await;
     for (name, url, app) in &profiles {
-        wait_for("The change", async || {
-            let switches = me.switches(name, "notes");
-            switches.contains(&("search".into(), false)).then_some(())
-        })
-        .await;
-        let shown = Proxy::tools_of(url, app).await;
-        assert!(!shown.contains(&"notes__search".into()), "{shown:?}");
         let refused = Proxy::call_at(url, app, &Call::new("notes", "search", "after")).await;
         assert!(!refused.worked(), "{refused:?}");
+        let still_on: &[&str] = if *name == "Garden" {
+            &["notes__send"]
+        } else {
+            &[]
+        };
+        assert_eq!(Proxy::tools_of(url, app).await, still_on);
+        assert!(me.switches(name, "notes").contains(&off), "{name}");
     }
     assert_eq!(server.calls().await, before);
-    let shown = Proxy::tools_of(&garden, &profiles[0].2).await;
-    assert_eq!(shown, ["notes__send"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

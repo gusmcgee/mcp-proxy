@@ -79,11 +79,13 @@ flowchart LR
 | Your own client ID | It needs a client ID made by hand, often with a secret |
 
 - Your password goes only to the server's own page, never to the proxy.
+- If you leave that page or say no there, nothing is saved. After a no, the dashboard says so.
+- A fixed key is tried before it's saved. If the server refuses it, the page says so and nothing is saved.
 - A login with your own client ID has two optional settings: extra sign-in parameters and starting permissions. It can reuse another login's client ID and secret. The setup screen shows the callback address to copy and links to the server's own instructions.
-- **Account check:** if the server's sign-in can report who signed in (OpenID), you see that account before anything is saved. Signing in again with a different one is refused, and the login keeps working as before.
-- **One account can't be two logins on a server.** A browser that is still signed in there hands over the same account again without asking, so this happens easily. The proxy says which login already has it.
+- **Account check:** if the server's sign-in can report who signed in (OpenID), you see that account before a new login is saved, by its email address if there is one. Signing in again with the same account saves it at once. With a different one it's refused, the message names that one, and the login keeps working as before.
+- **One account can't be two logins on a server.** A browser that is still signed in there hands over the same account again without asking, so this happens easily. The proxy asks the server to let you pick an account, if the server can do that. If the same one still comes back, it says which login already has it. An open server or a fixed key doesn't say whose it is, so nothing is compared there.
 - **When there's no way to check,** the proxy shows "account not confirmed", names the logins you already have on that server, and saves nothing until you confirm.
-- **Refreshes** run one at a time per login. They always finish and save, even if the call that started them is cancelled.
+- **Refreshes** run when a login's access has run out or the server refuses it, one at a time per login. They always finish and save, even if the call that started them is cancelled. A call that the server refused for its access is sent once more after the refresh. The login needs a new sign-in only if the refresh or that second try is refused too.
 - **Automatic sign-in** uses MCP's older registration method. The newest one needs a public web page about the proxy, so a server that accepts only that needs your own client ID.
 - **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, with no tool switched on.
 
@@ -120,10 +122,10 @@ sequenceDiagram
 
 - Names are `<login>__<tool>`. Labels are lowercase, at most 16 characters, can't contain `__` and never change. Two logins never share one.
 - Calls are routed by a stored lookup, not by splitting the name.
-- Each profile has a switch per tool, checked on every call.
-- Adding a login turns on only the tools its server labels read-only. Unlabeled tools start off.
+- Each profile has a switch per tool, checked on every call. The answer to a call of a tool that's off says that it's switched off.
+- Adding a login turns on only the tools its server labels read-only. If there's no list from that server yet, this happens when the first one comes. Unlabeled tools start off.
 - Tools a server adds later start off. A tool that stops claiming to be read-only is turned off. New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
-- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background.
+- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background.
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
 - It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
@@ -277,7 +279,7 @@ Two more containers do one job at every start and then end:
   - So on a Mac, a port that the virtual machine uses itself hides the same port of the Mac, such as 22.
   - If nothing answers, the message says at which port. It also says to check that the server is running, and that it listens on `127.0.0.1` and not only on `[::1]`. On a Mac, one that listens only on `[::1]` can't be reached.
   - Prototypes worked on Linux with Docker, rootless Docker and rootless Podman. **Nothing was tried on a Mac or with `[::1]`.**
-- `127.0.0.1` and `[::1]` count as `localhost`. Every other address that means this computer, such as `0.0.0.0` or `127.8.9.1`, is refused. So are `https://localhost` and the proxy's own two addresses.
+- `127.0.0.1` and `[::1]` count as `localhost`. Any other number or name that only means "this computer", such as `0.0.0.0`, `127.8.9.1` or `notes.localhost`, is refused, and the message says to use `localhost`. `https://localhost` and the proxy's own two addresses are refused too. The address that this computer has in your network works like any other server's.
 
 ### On any other host
 
@@ -304,10 +306,10 @@ It's the same app and the same four containers. What it adds is an address that 
 - Stored credentials are encrypted before they reach Postgres. The key is a file outside it. If the key doesn't fit the database, the backend doesn't start and its log says so.
 - App tokens and keys are stored only as hashes.
 - Unknown web origins and host names are rejected.
-- Keys in URLs are kept out of logs and errors.
+- Keys in URLs are kept out of logs and errors. Of a saved server's address, the dashboard shows only the part up to the port, because a key can be in the rest.
 - The app has no demo mode and no built-in password.
 - The dashboard's session is a secret that its own page keeps and sends, not a cookie. A browser sends a cookie to every port of `localhost`, so any other program there could collect it.
-- What a server says about its sign-in can't lead the proxy to `localhost` or into your home network, unless the server is there itself. Sign-in pages open only over `https`, or on the server's own host.
+- What a server says about its sign-in can't lead the proxy or your browser to `localhost` or into your home network, unless the server is there itself. Sign-in pages open only over `https`, or on the server's own host.
 - Whoever takes over the backend can reach every web server on this computer's `localhost` through the forwarder. The security review looks at that part again.
 - **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. On your own computer, so can any program that runs as you. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
 
