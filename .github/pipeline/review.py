@@ -1,6 +1,8 @@
 #!/usr/bin/env -S uv run --script
+import base64
 import json
 import os
+import re
 import secrets
 import shlex
 import sys
@@ -229,7 +231,7 @@ def prepare(task):
     else:
         schema, parts = (
             ANSWERS if task == "confirm" else FINDINGS,
-            about_the_change(task, repo, config, json.loads(os.environ["GATE"]), findings),
+            about_the_change(task, repo, config, json.loads((github.HANDED_ON / "gate.json").read_text()), findings),
         )
     prompt = write_prompt(instructions, how_to_find_the_word, parts)
     if len(prompt) > MOST_CHARACTERS_FOR_ONE_SESSION:
@@ -276,9 +278,34 @@ def accept(answer, word, findings):
     }
 
 
+def letters_and_digits(text):
+    return re.sub(r"\\.|[^A-Za-z0-9]", "", text)
+
+
+def in_base64(secret, bytes_before):
+    encoded = base64.b64encode(bytes(bytes_before) + secret.encode()).decode()
+    return encoded[-(-bytes_before * 8 // 6) : (bytes_before + len(secret)) * 8 // 6]
+
+
+def holds(text, secret):
+    forms = [secret, *(in_base64(secret, bytes_before) for bytes_before in range(3))]
+    return any(letters_and_digits(form) in letters_and_digits(text) for form in forms)
+
+
+def hand_on(task):
+    answer = json.loads(os.environ["ANSWER"])
+    if any(holds(json.dumps(answer), os.environ[name]) for name in ("CLAUDES_TOKEN", "GITHUBS_TOKEN")):
+        raise SystemExit(
+            "The answer holds a token of this job, or this step didn't get the tokens to look for, so nobody gets to see it."
+        )
+    github.hand_on(task, answer)
+
+
 def main(mode, *rest):
     if mode == "prepare":
         return prepare(*rest)
+    if mode == "hand-on":
+        return hand_on(*rest)
     answer = accept(os.environ["ANSWER"], os.environ["WORD"], json.loads(os.environ["FINDINGS"]))
     print(json.dumps(answer, indent=2))
     github.output("answer", answer)

@@ -33,6 +33,8 @@ Neither waits for the other, so failed tests don't stop a review. With automatic
 
 **Two pull requests that pass apart can break together.** CI tests each one together with everything merged so far, but not again when another merges first. CI after each merge finds the rest, and `issues.py` then asks for an issue about it.
 
+**The review's jobs hand text on as files,** never as outputs: GitHub drops an output that looks like it holds a login, also when it's only a sentence about one. Anyone with a GitHub account can download these files for a day, and the comment shows what the reviewers wrote. So before a reviewer's answer leaves its job, `review.py` looks for the two tokens that job holds, as they are and in base64. If it finds one, nobody gets the answer, and the review says "Couldn't be judged".
+
 **Running an old review again does nothing,** because the description may have changed since. Start a new one instead.
 
 **Only runs of CI on the default branch fill the shared cache,** so a pull request can't plant anything in it. The review may not write to it at all, because it runs the change's app in the default branch's name.

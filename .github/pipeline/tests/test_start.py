@@ -94,6 +94,7 @@ class Main(unittest.TestCase):
             mock.patch.object(start.time, "sleep"),
             mock.patch.object(start.decide, "set_status", did("status")),
             mock.patch.object(github, "output", did("output")),
+            mock.patch.object(github, "hand_on", did("file")),
             mock.patch.object(start.rules, "git", did("git")),
             mock.patch.object(start.rules, "merge_base", return_value="000"),
             mock.patch.object(start, "read_issues", return_value=issues or {}) as self.read,
@@ -103,7 +104,7 @@ class Main(unittest.TestCase):
             mock.patch.dict("os.environ", environment),
         ):
             start.main()
-        return {name: value for what, name, value in (step for step in self.done if step[0] == "output")}
+        return {name: value for what, name, value in (step for step in self.done if step[0] in ("output", "file"))}
 
     def test_an_old_pass_ends_before_anything_else(self):
         found = self.judge()
@@ -112,6 +113,16 @@ class Main(unittest.TestCase):
         self.assertEqual((found["pull"], found["commit"], found["reviewers"]), (4, "abc", ["code"]))
         self.assertEqual(found["gate"]["unbuilt"], ["examples::later"])
         json.dumps(found["gate"])
+
+    def test_text_that_others_wrote_is_handed_on_as_a_file_because_github_drops_an_output_that_looks_like_a_login(self):
+        self.judge(body="Send `Authorization: Bearer abc`")
+        self.assertIn("gate", [name for what, name, *_ in self.done if what == "file"])
+        self.assertNotIn("Bearer", str([step for step in self.done if step[0] == "output"]))
+
+    def test_the_reviewers_are_named_only_once_what_they_need_is_there(self):
+        self.judge()
+        steps = [step[:2] for step in self.done]
+        self.assertLess(steps.index(("file", "gate")), steps.index(("output", "reviewers")))
 
     def test_the_title_counts_too_because_github_can_make_it_the_message_of_the_merge(self):
         self.judge()
@@ -128,13 +139,14 @@ class Main(unittest.TestCase):
         self.assertEqual(with_it["said"], without["said"])
         self.assertNotEqual(self.judge(body="Part of #9")["said"], without["said"])
 
-    def test_what_is_handed_on_fits_in_one_linux_setting(self):
-        found = self.judge(
-            body="\U0001f600" * 60000,
+    def test_long_text_is_cut_so_that_the_change_still_fits_in_the_prompt(self):
+        gate = self.judge(
+            body="x" * 60000,
             tests_changed=["It deletes the test file `talk.rs`."] * 9000,
-            issues={8: "\U0001f600" * 60000},
-        )
-        self.assertLess(len(json.dumps(found["gate"])), 120_000)
+            issues={8: "x" * 60000},
+        )["gate"]
+        self.assertLess(len(json.dumps(gate)), 50_000)
+        self.assertTrue(gate["description"].startswith("Closes #8"))
 
     def test_an_earlier_review_is_handed_on_and_skips_no_reviewer(self):
         blocked = start.decide.comment("Blocked", ["Calls get lost"], [], [], "abc", "run")

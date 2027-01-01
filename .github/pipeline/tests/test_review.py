@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shlex
@@ -72,15 +73,64 @@ class Accept(unittest.TestCase):
                 self.accept(answer(*numbers), findings=both)
 
 
+class HandOn(unittest.TestCase):
+    CLAUDES = "sk-ant-made01-Zx9_qW-3eRtY7uIoP5aSdF"
+    GITHUBS = "ghs_MadeUp0123456789abcdefghijklmnop"
+
+    def hand_on(self, text, **secrets):
+        answer = {"findings": [{"why": text}]}
+        environment = {
+            "ANSWER": json.dumps(answer),
+            "CLAUDES_TOKEN": self.CLAUDES,
+            "GITHUBS_TOKEN": self.GITHUBS,
+            **secrets,
+        }
+        with mock.patch.object(review.github, "hand_on") as handed_on, mock.patch.dict("os.environ", environment):
+            try:
+                review.main("hand-on", "code")
+            except SystemExit as stopped:
+                self.assertNotIn(self.CLAUDES, str(stopped))
+                self.assertFalse(handed_on.called)
+                return None
+        self.assertEqual(handed_on.call_args.args, ("code", answer))
+        return answer
+
+    def test_a_sentence_that_only_looks_like_a_login_is_handed_on(self):
+        for text in (
+            "It sends the key as a Bearer token.",
+            "`Authorization: Bearer made-up-key` reaches the log.",
+            "The prefix sk-ant-made01- isn't hidden.",
+        ):
+            with self.subTest(text):
+                self.assertIsNotNone(self.hand_on(text))
+
+    def test_a_secret_of_the_job_is_never_handed_on(self):
+        for secret in (self.CLAUDES, self.GITHUBS):
+            for text in (
+                secret,
+                f"It says `{secret}`.",
+                " ".join(secret),
+                f"{secret[:20]}\n{secret[20:]}",
+                *(base64.b64encode(f"{before}{secret}!".encode()).decode() for before in ("", "a", "ab", "abc")),
+                base64.urlsafe_b64encode(f"x-access-token:{secret}".encode()).decode(),
+            ):
+                with self.subTest(text):
+                    self.assertIsNone(self.hand_on(text))
+
+    def test_nothing_is_handed_on_without_knowing_the_secrets(self):
+        self.assertIsNone(self.hand_on("All is well.", CLAUDES_TOKEN=""))
+        self.assertIsNone(self.hand_on("All is well.", GITHUBS_TOKEN=""))
+
+
 class Schema(unittest.TestCase):
-    def test_the_longest_answers_of_both_reviewers_fit_in_one_linux_setting(self):
+    def test_the_longest_answer_fits_in_one_linux_setting(self):
         found = review.FINDINGS["properties"]["findings"]
         judged = review.ANSWERS["properties"]["answers"]["items"]["properties"]
         longest = {name: "x" * kind["maxLength"] for name, kind in found["items"]["properties"].items()}
         answer = {
             "findings": [{**longest, "wanted": False, "note": "x" * judged["why"]["maxLength"]}] * found["maxItems"]
         }
-        self.assertLess(len(json.dumps({"code": answer, "app": answer})), 120_000)
+        self.assertLess(len(json.dumps(answer)), 120_000)
 
 
 class Prepare(unittest.TestCase):
@@ -112,11 +162,12 @@ class Prepare(unittest.TestCase):
 
     def prepare(self, task, findings=(), gate=GATE, **start):
         given = {}
+        review.github.hand_on("gate", gate)
         with (
             mock.patch.object(review.github, "output", given.__setitem__),
             mock.patch.object(review, "run") as self.cargo,
             mock.patch.object(review.running_app, "start", **(start or {"return_value": "the word"})),
-            mock.patch.dict("os.environ", GATE=json.dumps(gate), FINDINGS=json.dumps(list(findings)), KNOWN="Old one"),
+            mock.patch.dict("os.environ", FINDINGS=json.dumps(list(findings)), KNOWN="Old one"),
         ):
             review.prepare(task)
         self.prompt = Path("prompt.md").read_text() if "prompt" in given else ""

@@ -11,7 +11,6 @@ import github
 import rules
 
 ROOT = Path(__file__).resolve().parents[2]
-FITS_IN_ONE_LINUX_SETTING = 100_000
 
 
 def find(get, repository, branch):
@@ -86,12 +85,10 @@ def main():
         "unbuilt": change.new_list,
         "earlier": last_findings(github.pages(f"repos/{repository}/issues/{number}/comments")),
     }
-    if len(json.dumps(gate)) > FITS_IN_ONE_LINUX_SETTING:
-        gate["description"] = gate["earlier"] = gate["closes"] = "Too long to show."
     print(json.dumps(gate, indent=2))
+    github.hand_on("gate", gate)
     github.output("said", description.fingerprint_without_spacing(said))
     github.output("reviewers", verdict["reviewers"])
-    github.output("gate", gate)
 
 
 if __name__ == "__main__":

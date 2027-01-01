@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -129,6 +131,12 @@ REVIEWED_WITHOUT_FINDINGS = reviewed(code=NOTHING)
 
 
 class Main(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+
     def run_it(
         self, *mode, pull=None, said=None, gate_text=None, answers=REVIEWED_WITHOUT_FINDINGS, comment_error=None
     ):
@@ -139,6 +147,13 @@ class Main(unittest.TestCase):
             if comment_error:
                 raise comment_error
 
+        handed_on = {"gate": json.dumps(gate()) if gate_text is None else gate_text, **answers["outputs"]}
+        for name, text in handed_on.items():
+            file = decide.github.HANDED_ON / f"{name}.json"
+            file.parent.mkdir(exist_ok=True)
+            file.unlink(missing_ok=True)
+            if text:
+                file.write_text(text)
         current = {
             "title": "Send calls",
             "body": "Part of #7",
@@ -152,8 +167,7 @@ class Main(unittest.TestCase):
             "PULL": "4",
             "COMMIT": "abc",
             "RUN": "run",
-            "GATE": json.dumps(gate()) if gate_text is None else gate_text,
-            "REVIEWED": json.dumps(answers),
+            "RESULT": answers["result"],
             "SAID": decide.description.fingerprint_without_spacing("Send calls\n\nPart of #7")
             if said is None
             else said,
@@ -205,6 +219,7 @@ class Main(unittest.TestCase):
 
     def test_a_review_without_an_answer_is_never_green(self):
         self.assertEqual(self.run_it(answers=reviewed("failure")), "error")
+        self.assertEqual(self.run_it(answers=reviewed("failure", code=NOTHING)), "error")
         self.assertEqual(self.run_it(gate_text=""), "error")
 
     def test_only_a_pass_is_green(self):

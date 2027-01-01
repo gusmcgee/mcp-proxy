@@ -42,7 +42,6 @@ jobs:
       pull: ${{ steps.start.outputs.pull }}
       commit: ${{ steps.start.outputs.commit }}
       reviewers: ${{ steps.start.outputs.reviewers }}
-      gate: ${{ steps.start.outputs.gate }}
       said: ${{ steps.start.outputs.said }}
     steps:
       - name: Take back an earlier pass, before anything that can fail
@@ -65,11 +64,19 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
           PUSHED: ${{ github.event.workflow_run.head_sha }}
         run: uv run .github/pipeline/start.py
+      - name: Hand on what the reviewers need
+        if: steps.start.outputs.pull
+        uses: actions/upload-artifact@v7
+        with:
+          name: gate
+          path: handed-on/gate.json
+          if-no-files-found: error
+          retention-days: 1
 
   review:
     name: Claude reviews the change
     needs: rules
-    if: needs.rules.outputs.gate && needs.rules.outputs.reviewers != '[]'
+    if: needs.rules.outputs.reviewers && needs.rules.outputs.reviewers != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -81,17 +88,15 @@ jobs:
       deployment: false
     permissions:
       contents: read
-    outputs:
-      # GitHub puts the outputs of all reviewers together, and an empty one doesn't replace another's.
-      code: ${{ matrix.reviewer == 'code' && (steps.confirm.outputs.answer || steps.review.outputs.answer) || '' }}
-      app: ${{ matrix.reviewer == 'app' && (steps.confirm.outputs.answer || steps.review.outputs.answer) || '' }}
-    env:
-      GATE: ${{ needs.rules.outputs.gate }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
+      - uses: actions/download-artifact@v8
+        with:
+          name: gate
+          path: handed-on
       - name: Download the pull request's code to review it
         uses: actions/checkout@v7
         with:
@@ -112,6 +117,20 @@ jobs:
           task: confirm
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           findings: ${{ steps.review.outputs.findings }}
+      - name: Refuse an answer that holds a token of this job
+        env:
+          REVIEWER: ${{ matrix.reviewer }}
+          ANSWER: ${{ steps.confirm.outputs.answer || steps.review.outputs.answer }}
+          CLAUDES_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUBS_TOKEN: ${{ github.token }}
+        run: uv run .github/pipeline/review.py hand-on "$REVIEWER"
+      - name: Hand on the answer
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.reviewer }}
+          path: handed-on/${{ matrix.reviewer }}.json
+          if-no-files-found: error
+          retention-days: 1
 
   decision:
     name: Decide and comment
@@ -129,14 +148,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PULL: ${{ needs.rules.outputs.pull }}
       COMMIT: ${{ needs.rules.outputs.commit }}
-      GATE: ${{ needs.rules.outputs.gate }}
-      REVIEWED: ${{ toJSON(needs.review) }}
+      RESULT: ${{ needs.review.result }}
       SAID: ${{ needs.rules.outputs.said }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
+      - name: Get what the other jobs handed on
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          path: handed-on
+          merge-multiple: true
       - id: decide
         run: uv run .github/pipeline/decide.py
 

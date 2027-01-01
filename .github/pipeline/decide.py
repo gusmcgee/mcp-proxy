@@ -146,7 +146,9 @@ def main(*mode):
     if mode:
         found = ("Passed", [], [], [])
     else:
-        found = decide(json.loads(os.environ["GATE"] or "null"), json.loads(os.environ["REVIEWED"]))
+        answers = {file.stem: file.read_text() for file in github.HANDED_ON.glob("*.json")}
+        gate = json.loads(answers.pop("gate", "null"))
+        found = decide(gate, {"result": os.environ["RESULT"], "outputs": answers})
     judged = os.environ["SAID"]
     if judged and judged != description.fingerprint_without_spacing(description.with_title(pull)):
         found = ("Couldn't be judged", ["The title or the description changed after the review read it."], [], [])
