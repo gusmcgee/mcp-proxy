@@ -61,6 +61,14 @@ export const profile = (name: string, logins: Api.LoginInProfile[] = [], apps: A
   apps,
 });
 
+export const APP: Api.ConnectedApp = {
+  id: "codex",
+  name: "Codex",
+  connected_at: "2027-01-01T12:00:00Z",
+  last_used_at: null,
+};
+export const OPEN_AGAIN = "Apps that are open now get new logins only after you open them again.";
+
 export const PROFILES = [
   profile(
     "general",

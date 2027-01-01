@@ -48,7 +48,7 @@ The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/
    codex mcp add my-servers --url PROFILE_URL
    ```
 
-4. Approve the app in the browser window that opens. It can now use the tools that are switched on in that profile.
+4. Approve the app in the browser window that opens. It can now use the tools that are switched on in that profile. When you add another login later, open the app again to use it.
 
 <p>
   <picture>
