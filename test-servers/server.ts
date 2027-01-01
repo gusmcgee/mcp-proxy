@@ -39,7 +39,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 
   const deletedAfterAYes: string[] = [];
 
-  const says: Record<string, ToolAnnotations> = { search: { readOnlyHint: true } };
+  const says: Record<string, ToolAnnotations | null> = { search: { readOnlyHint: true } };
   const added = new Set<string>();
 
   let silent = false;
@@ -52,12 +52,15 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     server.registerTool("send", { description: "Send a message", inputSchema: z.object({ text }) }, ({ text }) =>
       reply(`${account} sent ${text}`),
     );
-    server.registerTool(
-      "search",
-      { description: "Search the messages", inputSchema: z.object({ text }), annotations: says.search },
-      ({ text }) => reply(`${account} found ${text}`),
-    );
+    if (says.search) {
+      server.registerTool(
+        "search",
+        { description: "Search the messages", inputSchema: z.object({ text }), annotations: says.search },
+        ({ text }) => reply(`${account} found ${text}`),
+      );
+    }
     for (const name of added) {
+      if (!says[name]) continue;
       server.registerTool(
         name,
         { description: "Came later", inputSchema: z.object({ text }), annotations: says[name] },
