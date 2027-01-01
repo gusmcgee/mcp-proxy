@@ -96,14 +96,21 @@ impl ServerHandler for Proxy {
 }
 
 pub fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
+    let Profile(id) = found_by_the_check(context)?;
+    Ok(id)
+}
+
+pub fn found_by_the_check<T: Send + Sync + 'static>(
+    context: &RequestContext<RoleServer>,
+) -> Result<&T, ErrorData> {
     let parts = context.extensions.get::<Parts>();
-    let profile = parts.and_then(|parts| parts.extensions.get::<Profile>());
-    match profile {
-        Some(Profile(id)) => Ok(id),
-        None => Err(failed_before_any_call(anyhow::anyhow!(
-            "a request has no profile"
-        ))),
-    }
+    let found = parts.and_then(|parts| parts.extensions.get());
+    found.ok_or_else(|| {
+        failed_before_any_call(anyhow::anyhow!(
+            "a request has no {}",
+            std::any::type_name::<T>()
+        ))
+    })
 }
 
 pub const OWN_PROBLEM: &str = "The proxy itself has a problem, or too much to do. No tool was called, so it's safe to try again. Its log says more.";

@@ -1,6 +1,6 @@
 use crate::{
     api::App,
-    proxy::profile,
+    proxy::{failed_before_any_call, found_by_the_check, profile},
     signin::access::Access,
     store::{Login, Route},
     tools,
@@ -63,6 +63,7 @@ pub async fn call(
                 Some(connection) => connection,
                 None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
             };
+            check_it_is_still_allowed(app, login, &request.name, &context).await?;
             send_once(app, connection, login, call.clone(), shows_forms).await
         };
         let answer = match sent.await {
@@ -100,7 +101,6 @@ pub async fn call(
             call.input_responses = Some(ask_in_older_app(forms, login, &context).await?);
         }
         call.request_state = wanted.request_state;
-        check_it_is_still_allowed(app, login, &request.name, &context).await?;
     }
 }
 
@@ -109,18 +109,29 @@ async fn check_it_is_still_allowed(
     login: &Login,
     tool: &str,
     context: &RequestContext<RoleServer>,
-) -> Result<(), ErrorData> {
+) -> Result<(), NoResult> {
+    let lets_in = app.store.still_lets_in(found_by_the_check(context)?).await;
+    if !lets_in.map_err(failed_before_any_call)? {
+        let message = "This app was disconnected, so nothing was done.";
+        return Err(ErrorData::internal_error(message, None).into());
+    }
     let now = tools::find(app, profile(context)?, tool).await?;
     if now.login.id == login.id {
         Ok(())
     } else {
-        Err(explain_failure(app, login, &Failure::Deleted).await)
+        Err(Failure::Deleted.into())
     }
 }
 
 enum NoResult {
     NotDone(Failure),
     Explained(ErrorData),
+}
+
+impl From<ErrorData> for NoResult {
+    fn from(error: ErrorData) -> Self {
+        Self::Explained(error)
+    }
 }
 
 impl From<Failure> for NoResult {
