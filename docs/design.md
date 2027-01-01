@@ -38,6 +38,7 @@ These are settled. Changing one needs the maintainer.
 | Rust backend, React dashboard, plain Postgres | Low idle use, and a database that can grow with more users. |
 | Apps sign in through the browser, like with any remote MCP server | One sign-in gives an app a whole profile, and it still works when the app goes public. |
 | The proxy translates new-style approval prompts for older apps | Otherwise one old app would lose the prompts of every newer server. |
+| Every tool starts switched on, and only you switch one off | A server should work as soon as you add it, as it would without the proxy. What that means for safety is under [Safety](#safety). |
 | Tests use test servers only, never a real account | Agents can then run every sign-in themselves, with demo passwords. |
 | Its own app instead of [MCPHub](https://github.com/samanhappy/mcphub) | MCPHub covers much of this, but is built for many users and stored tokens unencrypted in the mode we tried. |
 
@@ -48,7 +49,7 @@ These are settled. Changing one needs the maintainer.
 | Server | An upstream MCP URL |
 | Login | One account on a server, with a label, a note and its credentials. A server can have several, and a login can be in several profiles |
 | Profile | A URL with a random ID, plus the logins and tools it exposes |
-| Tool switch | One per profile, login and tool: on, off or new |
+| Tool switch | One per profile, login and tool: on or off |
 | App access | One app's permission to use one profile, under the name you gave it when you approved it. Removable on its own |
 | Activity | One row per call: time, app, profile, login, tool, result and duration |
 
@@ -87,7 +88,7 @@ flowchart LR
 - **When there's no way to check,** the proxy shows "account not confirmed", names the logins you already have on that server, and saves nothing until you confirm.
 - **Refreshes** run when a login's access has run out or the server refuses it, one at a time per login. They always finish and save, even if the call that started them is cancelled. A call that the server refused for its access is sent once more after the refresh. The login needs a new sign-in only if the refresh or that second try is refused too.
 - **Automatic sign-in** uses MCP's older registration method. The newest one needs a public web page about the proxy, so a server that accepts only that needs your own client ID.
-- **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, with no tool switched on.
+- **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, and with none of the old one's switches.
 
 ### Connecting apps
 
@@ -125,9 +126,10 @@ sequenceDiagram
 - Names are `<login>__<tool>`. Labels are lowercase, at most 16 characters, can't contain `__` and never change. Two logins never share one.
 - Calls are routed by a stored lookup, not by splitting the name.
 - Each profile has a switch per tool, checked on every call. The answer to a call of a tool that's off says that it's switched off.
-- Adding a login turns on only the tools its server labels read-only. If there's no list from that server yet, this happens when the first one comes. Unlabeled tools start off.
-- Tools a server adds later start off. A tool that stops claiming to be read-only is turned off. New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
-- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, or a call goes to a login with one, the server is asked for changes in the background, with one such request per login at a time. The call doesn't wait for that, so the first one after a tool stops being read-only can still go through.
+- Every tool starts on, whatever its server's labels say. That goes for all tools of a login you add to a profile, and for a tool that the server adds later.
+- Only you turn a tool off or on. It stays as you left it, also when the server changes it, or removes it and brings it back. Taking a login out of a profile forgets its switches there.
+- New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
+- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background, with one such request per login at a time.
 - A server's list of tools can have up to 2 MB, on up to 64 pages. A longer one is refused with a message that says so, and is never cut. A login that already has a good list keeps it.
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
@@ -185,7 +187,7 @@ A login with a problem shows which one it is, and only its own tools are affecte
 | New profile | Name it and pick its logins |
 | Add logins | Pick from the logins you have, to put them in a profile |
 | Logins | See every login with its server, account, problem and profiles. Change its note or key, sign in again, or delete it |
-| New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note and profiles, then sign in. It says how many tools will be on. You turn on others on the profile's page |
+| New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note and profiles, then sign in. It says how many tools the server has, if it tells that before you sign in. All of them will be on, and you turn off the ones you don't want on the profile's page |
 | Connect an app | Copy the setup for Claude Code, Codex or another app |
 | Sign in, then approve an app | The page an app opens in your browser |
 | New tools | Review what a server added or changed. It comes with the milestone "Keep working when servers change or fail" |
@@ -215,7 +217,7 @@ Technical, minimal and compact. It's made for a desktop, and on a phone it only 
 - Tools are grouped as Read, Change, and Delete or overwrite, which is all that MCP's labels tell apart. A tool without labels counts as Delete or overwrite, because that is what MCP assumes. Each group starts at the top of a column, with a thin line before it.
 - Tools fill as many columns as fit without cutting off a name. A column that doesn't make the list shorter is left out.
 - In a window too narrow for the table, a login takes two lines: its name and state, then its account and how many tools are on in each group.
-- Turning on a whole group is in the login's menu, so nobody mistakes it for one tool's switch. The tools that delete or overwrite can only be turned on one by one.
+- Turning a whole group on or off is in the login's menu, so nobody mistakes it for one tool's switch.
 
 **Sizes, colors and fonts**
 
@@ -315,7 +317,8 @@ It's the same app and the same four containers. What it adds is an address that 
 - The dashboard's session is a secret that its own page keeps and sends, not a cookie. A browser sends a cookie to every port of `localhost`, so any other program there could collect it.
 - What a server says about its sign-in can't lead the proxy or your browser to `localhost` or into your home network, unless the server is there itself. Sign-in pages open only over `https`, or on the server's own host.
 - Whoever takes over the backend can reach every web server on this computer's `localhost` through the forwarder. The security review looks at that part again.
-- **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. On your own computer, so can any program that runs as you. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
+- **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. On your own computer, so can any program that runs as you. An app that can run commands could answer its own prompt. Only a switched-off tool stops that.
+- **Instructions hidden in what a tool returns,** such as an email or a web page, can try to make a model act, also from another account. Every tool starts switched on, so they can reach the ones that send, change or delete something too. A tool that a server adds later is on at once, also for apps you approved before. The proxy can't tell such a call from one you wanted. What limits this is an app or a server that asks you before a call, and a profile with only the logins and tools that its work needs.
 
 ## Testing
 
@@ -353,7 +356,7 @@ The main risk is a call that goes through the wrong login while everything looks
 | 11 | A server is down | The message says it can't be reached, not that you need to sign in | A test server that stops, stalls and cuts off |
 | 12 | The machine restarts | Every login works with no new sign-in | Every container killed and restarted, once with a wrong clock |
 | 13 | Turn a tool off while an app is still open | The call is refused, even if the app still shows the tool | It never reaches the record |
-| 14 | A server adds a tool or changes what one says | A new tool stays off, and a changed one is flagged | A test server that does both |
+| 14 | A server adds a tool or changes what one says | A new tool works at once, one you turned off stays off, and new and changed ones are flagged | A test server that does both |
 | 15 | Several apps make many calls at once | Every call uses the right login | Every call is in the record once, from the right login |
 
 Also needed before v1 is done: a restore into an empty copy, an update and rollback with data in place, and refusal of a wrong password, a removed app and another profile's token.
@@ -371,7 +374,7 @@ Each milestone ends with something you can try. They are built in this order.
 | A complete dashboard | What's left of the screens above, such as Activity and copying an app's setup | 1 to 4 and 6, start to finish |
 | Run it on any host, with backups | A public address over HTTPS, a practiced update and rollback, an encrypted backup and a tested restore | All 15 |
 
-Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come before them, so a real account never exposes every tool.
+Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come before them, so you can turn off what no app should do with a real account.
 
 ## Examples
 
@@ -436,11 +439,11 @@ All of them use made-up servers and accounts, and `work` and `home` are two acco
 | Test | Example |
 |---|---|
 | `a_profile_shows_only_its_logins` | A profile with only `work` never shows `home`'s tools, and a call to one is refused. |
-| `only_reading_is_on_at_first` | I add a login to a profile. Tools that the server calls read-only are on. The rest are off, not shown to apps, and a call to one never reaches the server. |
+| `every_tool_is_on_at_first` | I add a login to a profile. All its tools are on, whatever the server says about them. Apps see them, and calls to them reach the server. |
 | `a_switch_works_at_once` | I turn a tool off while an app is open. Its next call is refused, although the app still shows the tool. |
-| `a_switch_is_for_one_profile` | I turn a tool on in one profile. It stays off in the others. |
-| `a_new_tool_starts_off` | The server adds a tool later, even a read-only one. It's off until I turn it on. |
-| `a_tool_that_stops_being_read_only_turns_off` | The server no longer calls a tool read-only. It turns off in every profile. |
+| `a_switch_is_for_one_profile` | I turn a tool off in one profile. It stays on in the others. |
+| `a_new_tool_starts_on` | The server adds a tool later, even one that deletes. It's on in every profile with that login. |
+| `a_switch_stays_as_i_left_it` | I turn one tool off and leave another on. The server then changes what it says about both, or removes them and brings them back. The first stays off, and the second stays on. |
 | `one_slow_server_holds_up_nobody` | One server stops answering. Apps still get their tool list at once, and calls to the others work. That's also true if this server never answered before. |
 
 **`localhost` and keys**

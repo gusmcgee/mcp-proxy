@@ -173,6 +173,10 @@ impl TestServer {
         self.set("says", &json!({ tool: annotations })).await;
     }
 
+    pub async fn removes(&self, tool: &str) {
+        self.says(tool, Value::Null).await;
+    }
+
     pub async fn stop_answering(&self) {
         self.set("silent", &json!(true)).await;
     }
