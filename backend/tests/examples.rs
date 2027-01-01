@@ -1463,6 +1463,8 @@ async fn a_server_elsewhere_cant_reach_my_computer() {
         }
     }
     assert!(!me.logins().contains("home"));
+    server.lie(json!({})).await;
+    me.sign_in_to(&server, "home", "Garden");
 
     let _ = reqwest::get(format!("http://localhost:{}", trap.port)).await;
     let _ = reqwest::get(format!("http://{home}:{}", trap.port)).await;
