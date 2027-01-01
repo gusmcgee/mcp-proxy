@@ -21,6 +21,7 @@ use tokio::time::timeout;
 use url::Url;
 
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
+const LONGEST_WAIT_AFTER_USING_UP_A_TOKEN: Duration = Duration::from_secs(20);
 const MOST_BYTES: usize = 1024 * 1024;
 const JSON: &str = "application/json";
 
@@ -122,13 +123,20 @@ async fn allowed<'a>(
 }
 
 async fn ask(request: RequestBuilder) -> Result<(StatusCode, Value), Wrong> {
+    ask_and_wait(request, LONGEST_WAIT).await
+}
+
+async fn ask_and_wait(
+    request: RequestBuilder,
+    longest: Duration,
+) -> Result<(StatusCode, Value), Wrong> {
     let asked = async {
         let answer = request.header(ACCEPT, JSON).send().await.ok()?;
         let status = answer.status();
         let body = read(answer).await?;
         Some((status, serde_json::from_slice(&body).unwrap_or_default()))
     };
-    let answered = timeout(LONGEST_WAIT, asked).await.ok().flatten();
+    let answered = timeout(longest, asked).await.ok().flatten();
     answered
         .filter(|(status, _)| !is_only_for_now(*status))
         .ok_or(Wrong::NoAnswer)

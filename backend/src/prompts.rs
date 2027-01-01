@@ -1,5 +1,6 @@
 use crate::{
     api::App,
+    signin::access::Access,
     store::{Login, Route},
     upstream::{
         Connection, Failure, connect_for_one_call, explain_failure, learn_headers, never_connected,
@@ -16,7 +17,7 @@ use rmcp::{
     },
     service::{PeerRequestOptions, RequestContext, ServiceError},
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
 
 const MAX_TIMES_NOT_READY: usize = 10;
@@ -27,7 +28,7 @@ pub fn capabilities_without_an_app() -> ClientCapabilities {
 }
 
 pub async fn call(
-    app: &App,
+    app: &Arc<App>,
     route: Route,
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
@@ -45,24 +46,36 @@ pub async fn call(
         .is_some_and(|elicitation| elicitation.supports_form());
 
     let login = &route.login;
-    let connect = async {
-        let connection = connect_for_one_call(&app.clients, login).await?;
-        if route.wants_headers {
-            learn_headers(&connection).await?;
-        }
-        Ok(connection)
-    };
-    let connection = match connect.await {
-        Ok(connection) => connection,
+    let mut access = match Access::of(app, login.clone()).await {
+        Ok(access) => access,
         Err(failure) => return Err(explain_failure(app, login, &failure).await),
     };
+    let mut connection = None;
     let mut times_not_ready = 0;
     loop {
         if context.ct.is_cancelled() {
             return Err(explain(login, "isn't needed anymore"));
         }
-        let mut wanted = match send_once(app, &connection, login, call.clone(), shows_forms).await?
-        {
+        let sent = async {
+            let connection = match &connection {
+                Some(connection) => connection,
+                None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
+            };
+            send_once(app, connection, login, call.clone(), shows_forms).await
+        };
+        let answer = match sent.await {
+            Ok(answer) => answer,
+            Err(NoResult::Explained(error)) => return Err(error),
+            Err(NoResult::NotDone(failure)) => {
+                if let Err(failure) = access.allows_another_try(failure).await {
+                    return Err(explain_failure(app, login, &failure).await);
+                }
+                connection = None;
+                continue;
+            }
+        };
+        access.worked();
+        let mut wanted = match answer {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
             _ => return Err(unusable(app, login)),
@@ -88,13 +101,32 @@ pub async fn call(
     }
 }
 
+enum NoResult {
+    NotDone(Failure),
+    Explained(ErrorData),
+}
+
+impl From<Failure> for NoResult {
+    fn from(failure: Failure) -> Self {
+        Self::NotDone(failure)
+    }
+}
+
+async fn connect(app: &App, login: &Login, wants_headers: bool) -> Result<Connection, Failure> {
+    let connection = connect_for_one_call(&app.clients, login).await?;
+    if wants_headers {
+        learn_headers(&connection).await?;
+    }
+    Ok(connection)
+}
+
 async fn send_once(
     app: &App,
     connection: &Connection,
     login: &Login,
     call: CallToolRequestParams,
     shows_forms: bool,
-) -> Result<CallToolResponse, ErrorData> {
+) -> Result<CallToolResponse, NoResult> {
     let mut can = capabilities_without_an_app();
     if shows_forms {
         let forms = ElicitationCapability::new().with_form(FormElicitationCapability::default());
@@ -114,37 +146,38 @@ async fn send_once(
     if answer.is_ok() {
         app.report(login, None).await;
     }
-    match answer {
-        Ok(ServerResult::CallToolResult(result)) => Ok(result.into()),
-        Ok(ServerResult::InputRequiredResult(wanted)) => Ok(wanted.into()),
+    let error = match answer {
+        Ok(ServerResult::CallToolResult(result)) => return Ok(result.into()),
+        Ok(ServerResult::InputRequiredResult(wanted)) => return Ok(wanted.into()),
         // rmcp reads a tool's result that has no `content` as one of these.
         Ok(ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_)) => {
-            Ok(CallToolResult::success(Vec::new()).into())
+            return Ok(CallToolResult::success(Vec::new()).into());
         }
-        Ok(ServerResult::CreateTaskResult(_)) => Err(unusable(app, login)),
+        Ok(ServerResult::CreateTaskResult(_)) => unusable(app, login),
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {
-            Err(if needs_no_question(&error) {
+            if needs_no_question(&error) {
                 needs_more_than_forms(login)
             } else if shows_forms {
                 not_a_form(login)
             } else {
                 cant_show(login)
-            })
+            }
         }
-        Err(ServiceError::McpError(error)) => Err(error),
+        Err(ServiceError::McpError(error)) => error,
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
-            Err(explain_failure(app, login, &error.into()).await)
+            return Err(NoResult::NotDone(error.into()));
         }
-        Ok(_) => Err(unanswered(app, login, &Failure::Unusable).await),
-        Err(error) => Err(match error.into() {
-            refused @ (Failure::SignIn | Failure::NeedsMoreAccess) => {
-                explain_failure(app, login, &refused).await
+        Ok(_) => unanswered(app, login, &Failure::Unusable).await,
+        Err(error) => match error.into() {
+            refused @ (Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. }) => {
+                return Err(NoResult::NotDone(refused));
             }
             failure => unanswered(app, login, &failure).await,
-        }),
-    }
+        },
+    };
+    Err(NoResult::Explained(error))
 }
 
 fn labeled_forms(

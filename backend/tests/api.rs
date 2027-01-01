@@ -85,6 +85,21 @@ fn every_request_is_described_once() {
 }
 
 #[tokio::test]
+async fn only_signing_in_works_without_the_password() {
+    let proxy = start().await;
+    let for_signing_in = [
+        ("GET", "/api/state"),
+        ("POST", "/api/password"),
+        ("POST", "/api/session"),
+    ];
+    for (method, path, body) in requests() {
+        let works = proxy.api(method, path, &body).await.status != 401;
+        let expected = for_signing_in.contains(&(method, path));
+        assert_eq!(works, expected, "{method} {path}");
+    }
+}
+
+#[tokio::test]
 async fn changes_from_other_pages_are_refused() {
     let proxy = start().await;
     let own = proxy.dashboard();

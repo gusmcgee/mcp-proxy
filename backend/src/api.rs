@@ -7,6 +7,7 @@ mod tools;
 use crate::{
     http::asks_for,
     settings::Addresses,
+    signin::access::ServerAccess,
     store::{Login, LoginProblem, Store},
     tools::ToolLists,
     upstream::Clients,
@@ -35,6 +36,7 @@ pub struct App {
     pub addresses: Addresses,
     pub password: password::Password,
     pub lists: ToolLists,
+    pub access: ServerAccess,
 }
 
 impl App {

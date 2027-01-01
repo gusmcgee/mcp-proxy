@@ -1,0 +1,270 @@
+use super::oauth::{SignIn, Tokens, Wrong, renew};
+use crate::{
+    api::App,
+    clock,
+    store::{Credential, Login, Store, hash},
+    upstream::{Failure, PATIENCE},
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+use tokio::{
+    sync::watch,
+    time::{sleep, timeout},
+};
+
+const MOST_SCOPES: usize = 50;
+const PAUSE_WHEN_IT_CANT_BE_SAVED: Duration = Duration::from_secs(1);
+
+type Renewed = Result<(), Failure>;
+
+#[derive(Default)]
+pub struct ServerAccess {
+    renewals: Mutex<HashMap<i64, Renewal>>,
+    unsaved: Mutex<HashMap<i64, Unsaved>>,
+}
+
+#[derive(Clone)]
+struct Renewal {
+    of: Mark,
+    answer: watch::Receiver<Option<Renewed>>,
+}
+
+impl Renewal {
+    fn is_waiting(&self) -> bool {
+        self.answer.borrow().is_none() && self.answer.has_changed().is_ok()
+    }
+}
+
+#[derive(Clone)]
+struct Unsaved {
+    instead_of: [Mark; 2],
+    tokens: Tokens,
+}
+
+type Mark = Vec<u8>;
+
+fn mark(tokens: &Tokens) -> anyhow::Result<Mark> {
+    Ok(hash(&serde_json::to_string(tokens)?))
+}
+
+impl ServerAccess {
+    fn unsaved(&self) -> MutexGuard<'_, HashMap<i64, Unsaved>> {
+        self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn use_unsaved(&self, login: i64, saved: &mut SignIn) -> anyhow::Result<()> {
+        if let Some(newer) = self.unsaved().get(&login)
+            && newer.instead_of.contains(&mark(&saved.tokens)?)
+        {
+            saved.tokens = newer.tokens.clone();
+        }
+        Ok(())
+    }
+}
+
+pub struct Access<'a> {
+    app: &'a Arc<App>,
+    login: Login,
+    was_just_renewed: bool,
+}
+
+impl<'a> Access<'a> {
+    pub async fn of(app: &'a Arc<App>, login: Login) -> Result<Self, Failure> {
+        Ok(Self {
+            app,
+            login: ready(app, login).await?,
+            was_just_renewed: false,
+        })
+    }
+
+    pub fn login(&self) -> &Login {
+        &self.login
+    }
+
+    pub fn worked(&mut self) {
+        self.was_just_renewed = false;
+    }
+
+    pub async fn allows_another_try(&mut self, failure: Failure) -> Result<(), Failure> {
+        let has_a_sign_in = matches!(self.login.credential, Credential::SignIn(_));
+        match &failure {
+            Failure::SignIn if has_a_sign_in && !self.was_just_renewed => {
+                self.login = renewed(self.app, &self.login).await?;
+                self.was_just_renewed = true;
+                Ok(())
+            }
+            Failure::Forbidden if has_a_sign_in => Err(Failure::NeedsMoreAccess { scope: None }),
+            Failure::NeedsMoreAccess { scope: Some(scope) } if has_a_sign_in => {
+                let saved = ask_for_it_next_time(&self.app.store, self.login.id, scope).await;
+                if let Err(error) = saved {
+                    tracing::warn!("The access that a login needs can't be saved: {error:#}");
+                }
+                Err(failure)
+            }
+            _ => Err(failure),
+        }
+    }
+}
+
+async fn ask_for_it_next_time(store: &Store, login: i64, scope: &str) -> anyhow::Result<()> {
+    while let Some((mut sign_in, version)) = store.sign_in(login).await? {
+        let more = &mut sign_in.asked.more;
+        let before = more.len();
+        for scope in scope.split_ascii_whitespace() {
+            if more.len() < MOST_SCOPES && !more.iter().any(|it| it == scope) {
+                more.push(scope.to_owned());
+            }
+        }
+        if more.len() == before || store.save_sign_in(login, version, &sign_in).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn ready(app: &Arc<App>, mut login: Login) -> Result<Login, Failure> {
+    if let Credential::SignIn(now) = &mut login.credential {
+        app.access.use_unsaved(login.id, now).map_err(own_problem)?;
+        let Tokens {
+            refresh, ends_at, ..
+        } = &now.tokens;
+        if refresh.is_some() && ends_at.is_some_and(|end| end <= clock::now()) {
+            return renewed(app, &login).await;
+        }
+    }
+    Ok(login)
+}
+
+async fn renewed(app: &Arc<App>, refused: &Login) -> Result<Login, Failure> {
+    let Credential::SignIn(old) = &refused.credential else {
+        return Err(Failure::SignIn);
+    };
+    let old = mark(&old.tokens).map_err(own_problem)?;
+    let answer = timeout(PATIENCE, answer_to_renewal_of(app, refused.id, &old)).await;
+    let answer = answer.unwrap_or(Err(Failure::Unreachable));
+    let login = app.store.saved_login(refused.id).await;
+    let mut login = login.map_err(own_problem)?.ok_or(Failure::Deleted)?;
+    let Credential::SignIn(now) = &mut login.credential else {
+        return Ok(login);
+    };
+    app.access.use_unsaved(login.id, now).map_err(own_problem)?;
+    let was_signed_in_again = mark(&now.tokens).map_err(own_problem)? != old;
+    match answer {
+        Err(failure) if !was_signed_in_again => Err(failure),
+        _ => Ok(login),
+    }
+}
+
+async fn answer_to_renewal_of(app: &Arc<App>, login: i64, old: &Mark) -> Renewed {
+    loop {
+        let Renewal { of, mut answer } = running_or_new(app, login, old);
+        let answer = match answer.wait_for(Option::is_some).await {
+            Ok(answer) => answer.clone(),
+            Err(_) => None,
+        };
+        if of == *old {
+            return answer.unwrap_or(Err(Failure::OwnProblem));
+        }
+    }
+}
+
+fn running_or_new(app: &Arc<App>, login: i64, old: &Mark) -> Renewal {
+    let renewals = app.access.renewals.lock();
+    let mut renewals = renewals.unwrap_or_else(PoisonError::into_inner);
+    match renewals.get(&login) {
+        Some(running) if running.is_waiting() => running.clone(),
+        _ => {
+            let (tell, answer) = watch::channel(None);
+            tokio::spawn(renew_and_save(app.clone(), login, old.clone(), tell));
+            let of = old.clone();
+            let new = Renewal { of, answer };
+            renewals.insert(login, new.clone());
+            new
+        }
+    }
+}
+
+async fn renew_and_save(
+    app: Arc<App>,
+    login: i64,
+    old: Mark,
+    tell: watch::Sender<Option<Renewed>>,
+) {
+    let renewed = renew_if_still_old(&app, login, &old).await;
+    let mut saved = save(&app, login).await;
+    tell.send_replace(Some(renewed));
+    while let Err(error) = saved {
+        tracing::warn!(
+            "The new access of a login can't be saved yet, so it's only in memory: {error:#}"
+        );
+        sleep(PAUSE_WHEN_IT_CANT_BE_SAVED).await;
+        saved = save(&app, login).await;
+    }
+}
+
+async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
+    let login = app.store.saved_login(id).await.map_err(own_problem)?;
+    let Some(Login {
+        url,
+        credential: Credential::SignIn(mut now),
+        ..
+    }) = login
+    else {
+        return Ok(());
+    };
+    let saved = mark(&now.tokens).map_err(own_problem)?;
+    app.access.use_unsaved(id, &mut now).map_err(own_problem)?;
+    if mark(&now.tokens).map_err(own_problem)? != *old {
+        return Ok(());
+    }
+    let tokens = renew(&app.clients, &url, &now)
+        .await
+        .map_err(Failure::from)?;
+    let instead_of = [saved, old.clone()];
+    let new = Unsaved { instead_of, tokens };
+    app.access.unsaved().insert(id, new);
+    Ok(())
+}
+
+async fn save(app: &App, login: i64) -> anyhow::Result<()> {
+    loop {
+        let Some(new) = app.access.unsaved().get(&login).cloned() else {
+            return Ok(());
+        };
+        if let Some((mut sign_in, version)) = app.store.sign_in(login).await?
+            && new.instead_of.contains(&mark(&sign_in.tokens)?)
+        {
+            sign_in.tokens = new.tokens.clone();
+            if !app.store.save_sign_in(login, version, &sign_in).await? {
+                continue;
+            }
+        }
+        let new = mark(&new.tokens)?;
+        let mut unsaved = app.access.unsaved();
+        if let Some(last) = unsaved.get(&login)
+            && mark(&last.tokens)? == new
+        {
+            unsaved.remove(&login);
+        }
+        return Ok(());
+    }
+}
+
+fn own_problem(error: anyhow::Error) -> Failure {
+    tracing::error!("A login's access can't be read: {error:#}");
+    Failure::OwnProblem
+}
+
+impl From<Wrong> for Failure {
+    fn from(wrong: Wrong) -> Self {
+        match wrong {
+            Wrong::NoAnswer => Self::Unreachable,
+            Wrong::ClientId => Self::ClientId,
+            Wrong::Ended | Wrong::Declined | Wrong::Forged => Self::SignIn,
+            Wrong::Unusable(_) => Self::Unusable,
+        }
+    }
+}

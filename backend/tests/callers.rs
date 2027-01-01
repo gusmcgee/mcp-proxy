@@ -43,6 +43,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
         addresses,
         store,
         lists: ToolLists::default(),
+        access: backend::signin::access::ServerAccess::default(),
     })
 }
 
