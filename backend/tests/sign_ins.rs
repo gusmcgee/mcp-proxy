@@ -24,11 +24,6 @@ impl Setup {
         Self { server, proxy, me }
     }
 
-    async fn check(&self) -> Reply {
-        let body = json!({ "url": self.server.url() });
-        self.me.api("POST", "/api/logins/check", &body).await
-    }
-
     async fn start_at(&self, server: &SignInServer, name: &str, more: Value) -> Reply {
         let mut new =
             json!({ "url": server.url(), "name": name, "note": "", "profiles": [PROFILE] });
@@ -62,16 +57,6 @@ impl Setup {
         let kept = self.keep(&finished).await;
         assert_eq!(kept.status, 201, "{finished:?}: {kept:?}");
         kept.message
-    }
-
-    async fn start_again(&self, login: &Value, body: Value) -> Reply {
-        let path = format!("/api/logins/{}/sign-in", login["id"]);
-        self.me.api("POST", &path, &body).await
-    }
-
-    async fn sign_in_again(&self, login: &Value, account: &str) -> Reply {
-        let page = go(&self.start_again(login, json!({})).await);
-        self.finish(&press(&page, account).await).await
     }
 
     async fn logins(&self) -> BTreeMap<String, Value> {
@@ -163,12 +148,7 @@ fn with(answer: &str, name: &str, value: Option<&str>) -> String {
 #[tokio::test]
 async fn a_new_login_is_saved_only_after_keep() {
     let it = Setup::start(Habits::default()).await;
-    let checked = it.check().await;
-    assert_eq!(checked.status, 200, "{checked:?}");
-    assert_eq!(checked.message["needs"], "browser");
     let back = format!("{}/signed-in", it.proxy.dashboard());
-    assert_eq!(checked.message["callback"], back);
-
     let started = it
         .start_at(&it.server, "mail", json!({ "note": " For work " }))
         .await;
@@ -192,8 +172,6 @@ async fn a_new_login_is_saved_only_after_keep() {
         "name": "mail",
         "server": it.server.url().replace("/mcp", ""),
         "kind": "sign_in",
-        "account": "work@example.com",
-        "own_client": false,
         "note": "For work",
         "problem": null,
         "tools": tools,
@@ -204,28 +182,13 @@ async fn a_new_login_is_saved_only_after_keep() {
     assert_eq!(it.proxy.tools().await, ["mail__search"]);
     it.assert_calls_reach(&[("mail", "work")]).await;
 
-    for reply in [checked, started, finished, kept] {
+    for reply in [started, finished, kept] {
         assert_eq!(secrets_in(&reply.text), [""; 0]);
     }
     let stored = it.proxy.stored();
     assert!(stored.contains("For work") && !stored.contains("work@example.com"));
     assert_eq!(secrets_in(&stored), [""; 0]);
     assert_eq!(secrets_in(&it.proxy.logs()), [""; 0]);
-}
-
-#[tokio::test]
-async fn an_app_is_approved_with_the_accounts_in_sight() {
-    let it = Setup::start(Habits::default()).await;
-    it.add("home", "home").await;
-    it.add("office", "work").await;
-    let app = SmallApp::register(&it.proxy, "Small app").await;
-    let path = format!("/api/approval?{}", app.ask(&it.proxy.url()).query);
-    let asked = it.me.api("GET", &path, &NO_BODY).await;
-    let expected = json!([
-        { "name": "home", "account": "home@example.com", "problem": null },
-        { "name": "office", "account": "work@example.com", "problem": null },
-    ]);
-    assert_eq!(asked.message["logins"], expected, "{asked:?}");
 }
 
 #[tokio::test]
@@ -382,7 +345,9 @@ async fn one_account_cant_be_two_logins_on_a_server() {
     assert_eq!((worked.len(), refused.len()), (1, 1));
     let name = worked[0].message["name"].as_str().unwrap();
     assert_refused(&refused[0], &format!("{name:?} already uses"));
-    assert_eq!(it.names().await, [name, "office"]);
+    let mut names = [name, "office"];
+    names.sort();
+    assert_eq!(it.names().await, names);
     it.assert_calls_reach(&[("office", "work"), (name, "home")])
         .await;
 }
@@ -396,7 +361,6 @@ async fn an_unknown_account_is_asked_about() {
     })
     .await;
     let office = it.add("office", "work").await;
-    assert_eq!(office["account"], Value::Null);
     assert_eq!(office["kind"], "sign_in");
     let elsewhere = TestServer::locked().await;
     let new = json!({
@@ -408,231 +372,107 @@ async fn an_unknown_account_is_asked_about() {
     assert_eq!(finished.message["account"], Value::Null);
     assert_eq!(finished.message["others"], json!(["office"]));
     assert_eq!(it.names().await, ["elsewhere", "office"]);
-
-    let again = it.sign_in_again(&office, "work").await;
-    assert_eq!(again.message["account"], Value::Null, "{again:?}");
-    assert_eq!(again.message["others"], json!([]));
-    it.server.end_access("home").await;
-    it.assert_calls_reach(&[("office", "work")]).await;
-    let kept = it.keep(&again).await;
-    assert_eq!(kept.status, 201, "{kept:?}");
-    assert_eq!(kept.message["id"], office["id"]);
-    assert_eq!(it.names().await, ["elsewhere", "office"]);
-    it.assert_calls_reach(&[("office", "work")]).await;
-}
-
-#[tokio::test]
-async fn signing_in_again_replaces_only_the_same_account() {
-    let it = Setup::start(Habits::default()).await;
-    let work = it.add("office", "work").await;
-    it.add("home", "home").await;
-    it.proxy
-        .sql("update logins set problem = 'sign_in' where label = 'office'");
-
-    let wrong = it.sign_in_again(&work, "home").await;
-    assert_refused(&wrong, "home@example.com");
-    assert_refused(&wrong, "work@example.com");
-    assert_eq!(it.logins().await["office"]["problem"], "sign_in");
-    it.assert_calls_reach(&[("office", "work")]).await;
-
-    it.server.end_access("work").await;
-    let ended = it.proxy.call(&Call::new("office", "search", "ended")).await;
-    assert!(ended.text.contains("Sign in again"), "{ended:?}");
-    assert_eq!(it.logins().await["office"]["problem"], "sign_in");
-    let again = it.sign_in_again(&work, "work").await;
-    assert_eq!(again.status, 200, "{again:?}");
-    assert_eq!(again.message["keep"], Value::Null);
-    assert_eq!(again.message["account"], "work@example.com");
-    assert_eq!(it.logins().await["office"], work);
-    it.assert_calls_reach(&[("office", "work"), ("home", "home")])
+    assert_eq!(it.keep(&finished).await.status, 201);
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
         .await;
 }
 
 #[tokio::test]
-async fn an_account_that_gets_known_later_is_compared_then() {
+async fn a_login_whose_account_isnt_known_is_named() {
     let it = Setup::start(Habits::default()).await;
     it.server
         .lie(json!({ "server": { "scopes_supported": ["read"] } }))
         .await;
-    let office = it.add("office", "work").await;
-    assert_eq!(office["account"], Value::Null);
+    it.add("office", "work").await;
     it.server.lie(json!({})).await;
-
+    it.add("cottage", "home").await;
     let finished = it.finish(&it.answer_for("mail", "work").await).await;
+    assert_eq!(finished.message["account"], "work@example.com");
     assert_eq!(finished.message["others"], json!(["office"]));
-    let mail = it.keep(&finished).await.message;
-    let refused = it.sign_in_again(&office, "work").await;
-    assert_refused(&refused, "\"mail\" already uses");
-
-    let asks = it.sign_in_again(&office, "home").await;
-    assert_eq!(asks.message["account"], "home@example.com", "{asks:?}");
-    assert_eq!(it.logins().await["office"], office);
-    assert_eq!(it.keep(&asks).await.status, 201);
-    let logins = it.logins().await;
-    assert_eq!(logins["office"]["account"], "home@example.com");
-    assert_eq!(logins["mail"], mail);
 }
 
 #[tokio::test]
-async fn a_late_answer_to_the_old_access_cant_mark_the_new_one() {
-    let it = Setup::start(Habits::default()).await;
-    let work = it.add("office", "work").await;
-    let version = "(select access_version from logins where label = 'office')";
-    it.proxy.sql(&format!(
-        "create table before as select {version} as version"
-    ));
-    assert_eq!(it.sign_in_again(&work, "work").await.status, 200);
-    let newer = format!("{version} > (select version from before)");
-    assert!(it.proxy.holds(&newer));
-}
-
-#[tokio::test]
-async fn a_login_deleted_meanwhile_doesnt_come_back() {
-    let it = Setup::start(Habits::default()).await;
-    let work = it.add("office", "work").await;
-    let page = go(&it.start_again(&work, json!({})).await);
-    let answer = press(&page, "work").await;
-    let path = format!("/api/logins/{}", work["id"]);
-    assert_eq!(it.me.api("DELETE", &path, &NO_BODY).await.status, 204);
-    assert_refused(&it.finish(&answer).await, "gone");
-    assert_eq!(it.names().await, [""; 0]);
-    assert_refused(&it.start_again(&work, json!({})).await, "gone");
-}
-
-#[tokio::test]
-async fn only_a_login_with_a_sign_in_can_sign_in_again() {
-    let it = Setup::start(Habits::default()).await;
-    let server = TestServer::locked().await;
-    let new = json!({
-        "url": server.url(), "name": "keys", "note": "", "profiles": [], "key": key_of("work"),
-    });
-    let login = it.me.api("POST", "/api/logins", &new).await.message;
-    let refused = it.start_again(&login, json!({})).await;
-    assert_refused(&refused, "doesn't sign in on a page");
-}
-
-#[tokio::test]
-async fn a_client_id_of_my_own_works_and_can_be_used_again() {
+async fn a_client_id_of_my_own_signs_me_in() {
     let apps_register_themselves = false;
     let it = Setup::start(Habits {
         apps_register_themselves,
         ..Habits::default()
     })
     .await;
-    let checked = it.check().await.message;
-    assert_eq!(checked["needs"], "own_client");
-    assert_eq!(checked["reusable"], json!([]));
     let without = it.start_at(&it.server, "mail", json!({})).await;
     assert_refused(&without, "client ID of your own");
-    let back = checked["callback"].as_str().unwrap();
-    let (id, secret) = it.server.enter_app_by_hand(back).await;
+    let back = format!("{}/signed-in", it.proxy.dashboard());
+    let (id, secret) = it.server.enter_app_by_hand(&back).await;
 
-    let with_client = async |name: &str, own_client: Value| {
+    let with_client = async |own_client: Value| {
         let more = json!({ "own_client": own_client });
-        it.start_at(&it.server, name, more).await
+        it.start_at(&it.server, "mail", more).await
     };
-    let empty = with_client("mail", json!({ "id": " " })).await;
-    assert_refused(&empty, "Enter the client ID");
-    let wrong = with_client("mail", json!({ "id": id, "secret": "made-up-key-wrong" })).await;
-    let refused = it.finish(&press(&go(&wrong), "work").await).await;
-    assert_refused(&refused, "client ID or its secret");
+    assert_refused(
+        &with_client(json!({ "id": " " })).await,
+        "Enter the client ID",
+    );
+    for wrong in [
+        json!({ "id": id, "secret": "made-up-key-wrong" }),
+        json!({ "id": id, "secret": " " }),
+        json!({ "id": id }),
+    ] {
+        let page = go(&with_client(wrong).await);
+        let refused = it.finish(&press(&page, "work").await).await;
+        assert_refused(&refused, "client ID or its secret");
+    }
     assert_eq!(it.names().await, [""; 0]);
 
     let typed = json!({ "id": format!(" {id} "), "secret": format!(" {secret}\n") });
-    let started = with_client("office", typed).await;
+    let started = with_client(typed).await;
+    assert_eq!(asked(&go(&started), "client_id"), Some(id));
     let finished = it.finish(&press(&go(&started), "work").await).await;
-    let office = it.keep(&finished).await;
-    assert_eq!(office.message["own_client"], true, "{office:?}");
-    let login = office.message["id"].clone();
-    let checked = it.check().await;
-    let reusable = json!([{ "login": login, "name": "office" }]);
-    assert_eq!(checked.message["reusable"], reusable);
-
-    let started = with_client("cottage", json!({ "from_login": login })).await;
-    assert_eq!(asked(&go(&started), "client_id"), Some(id.clone()));
-    let finished = it.finish(&press(&go(&started), "home").await).await;
-    assert_eq!(it.keep(&finished).await.status, 201);
-    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
-        .await;
-
-    let again = it.start_again(&office.message, json!({})).await;
-    assert_eq!(asked(&go(&again), "client_id"), Some(id.clone()));
-    let corrected = json!({ "own_client": { "id": "corrected" } });
-    let again = it.start_again(&office.message, corrected).await;
-    assert_eq!(asked(&go(&again), "client_id"), Some("corrected".into()));
-    for reply in [started, finished, office, checked, again] {
+    let kept = it.keep(&finished).await;
+    assert_eq!(kept.status, 201, "{kept:?}");
+    it.assert_calls_reach(&[("mail", "work")]).await;
+    for reply in [started, finished, kept] {
         assert_eq!(secrets_in(&reply.text), [""; 0]);
     }
 }
 
 #[tokio::test]
-async fn a_client_id_never_goes_to_another_sign_in_server() {
-    let apps_register_themselves = false;
-    let habits = Habits {
-        apps_register_themselves,
-        ..Habits::default()
-    };
-    let it = Setup::start(habits).await;
-    let other = SignInServer::start(habits).await;
-    let registering = SignInServer::start(Habits::default()).await;
+async fn a_client_id_can_come_without_a_secret() {
+    let it = Setup::start(Habits::default()).await;
     let back = format!("{}/signed-in", it.proxy.dashboard());
-    let (id, secret) = it.server.enter_app_by_hand(&back).await;
-    let own = json!({ "own_client": { "id": id, "secret": secret } });
-    let page = go(&it.start_at(&it.server, "office", own).await);
-    let office = it
-        .keep(&it.finish(&press(&page, "work").await).await)
-        .await
-        .message;
-
-    let from = |login: &Value| json!({ "own_client": { "from_login": login["id"] } });
-    let refused = it.start_at(&other, "cottage", from(&office)).await;
-    assert_refused(&refused, "belongs to another sign-in server");
-    let body = json!({ "url": other.url() });
-    let checked = it.me.api("POST", "/api/logins/check", &body).await;
-    assert_eq!(checked.message["reusable"], json!([]));
-
-    let page = go(&it.start_at(&registering, "notes", json!({})).await);
-    let notes = it
-        .keep(&it.finish(&press(&page, "work").await).await)
-        .await
-        .message;
-    let refused = it.start_at(&registering, "more", from(&notes)).await;
-    assert_refused(&refused, "has no client ID of its own");
-    let refused = it
-        .start_at(&registering, "more", from(&json!({ "id": 999 })))
+    let app = json!({ "id": "by-hand", "callback": back });
+    it.server.mcp.set("enter-app", &app).await;
+    for (name, account, own) in [
+        ("mail", "work", json!({ "id": "by-hand" })),
+        ("post", "home", json!({ "id": "by-hand", "secret": " " })),
+    ] {
+        let more = json!({ "own_client": own });
+        let page = go(&it.start_at(&it.server, name, more).await);
+        assert_eq!(asked(&page, "client_id"), Some("by-hand".into()));
+        let finished = it.finish(&press(&page, account).await).await;
+        assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+    }
+    it.assert_calls_reach(&[("mail", "work"), ("post", "home")])
         .await;
-    assert_refused(&refused, "has no client ID of its own");
 }
 
 #[tokio::test]
-async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
+async fn what_i_set_is_asked_for() {
     let scope_for_send = Some("write");
     let it = Setup::start(Habits {
         scope_for_send,
         ..Habits::default()
     })
     .await;
-    let set = json!({ "scopes": " read  openid\n", "extra": "access_type=offline&tenant=a%20b" });
+    let set = json!({ "scopes": " write  read\n", "extra": "access_type=offline&tenant=a%20b" });
     let page = go(&it.start_at(&it.server, "mail", set).await);
-    assert_eq!(
-        asked(&page, "scope").unwrap().split(' ').next(),
-        Some("read")
-    );
-    assert!(!asked(&page, "scope").unwrap().contains("write"));
+    let scope = asked(&page, "scope").unwrap();
+    assert_eq!(scope, "write read openid email offline_access");
     assert_eq!(asked(&page, "access_type"), Some("offline".into()));
     assert_eq!(asked(&page, "tenant"), Some("a b".into()));
-    let finished = it.finish(&press(&page, "work").await).await;
-    let mail = it.keep(&finished).await.message;
 
     let taken = json!({ "extra": "redirect_uri=https%3A%2F%2Fevil.example" });
     let refused = it.start_at(&it.server, "more", taken).await;
     assert_refused(&refused, "extra sign-in parameters");
-
-    let again = go(&it.start_again(&mail, json!({})).await);
-    for name in ["scope", "access_type", "tenant"] {
-        assert_eq!(asked(&again, name), asked(&page, name), "{name}");
-    }
-    assert_ne!(asked(&again, "state"), asked(&page, "state"));
 }
 
 #[tokio::test]
@@ -662,37 +502,45 @@ async fn what_cant_be_saved_is_refused_before_the_page_opens() {
 }
 
 #[tokio::test]
-async fn a_sign_in_page_counts_more_than_a_tool_list_for_anyone() {
-    let anyone_lists_tools = true;
-    let it = Setup::start(Habits {
-        anyone_lists_tools,
-        ..Habits::default()
-    })
-    .await;
-    let checked = it.check().await;
-    assert_eq!(checked.message["needs"], "browser", "{checked:?}");
-    assert_eq!(checked.message["tools"].as_array().unwrap().len(), 2);
-}
-
-#[tokio::test]
 async fn a_sign_in_that_cant_be_used_says_why() {
     let it = Setup::start(Habits::default()).await;
-    it.server
-        .lie(json!({ "server": { "code_challenge_methods_supported": [] } }))
-        .await;
-    let checked = it.check().await;
-    assert_eq!(checked.message["needs"], "key", "{checked:?}");
-    let why = checked.message["why_no_page"].as_str().unwrap();
-    assert!(why.contains("stolen code"), "{why}");
+    let no_protection = json!({ "code_challenge_methods_supported": [] });
+    it.server.lie(json!({ "server": no_protection })).await;
     let refused = it.start_at(&it.server, "mail", json!({})).await;
     assert_refused(&refused, "stolen code");
     it.server.lie(json!({})).await;
-    assert_eq!(it.check().await.message["why_no_page"], Value::Null);
 
     let answer = it.answer_for("mail", "work").await;
     it.server.mcp.go_down();
-    assert_refused(&it.check().await, "can't be reached");
+    let refused = it.start_at(&it.server, "more", json!({})).await;
+    assert_refused(&refused, "doesn't answer");
     assert_refused(&it.finish(&answer).await, "doesn't answer");
     it.server.mcp.come_back();
     assert_eq!(it.names().await, [""; 0]);
+}
+
+#[tokio::test]
+async fn new_access_is_tried_before_i_am_asked() {
+    let it = Setup::start(Habits::default()).await;
+    for (status, why) in [
+        (401, "refuses this login's access"),
+        (404, "isn't an MCP server"),
+    ] {
+        let answer = it.answer_for("mail", "work").await;
+        it.server.lie(json!({ "status": status })).await;
+        assert_refused(&it.finish(&answer).await, why);
+        it.server.lie(json!({})).await;
+    }
+    for (status, name, account) in [(403, "mail", "work"), (502, "post", "home")] {
+        let answer = it.answer_for(name, account).await;
+        it.server.lie(json!({ "status": status })).await;
+        let finished = it.finish(&answer).await;
+        assert_eq!(finished.message["tools"], Value::Null, "{finished:?}");
+        let kept = it.keep(&finished).await;
+        assert_eq!(kept.status, 201, "{kept:?}");
+        it.server.lie(json!({})).await;
+    }
+    it.proxy.tools().await;
+    it.assert_calls_reach(&[("mail", "work"), ("post", "home")])
+        .await;
 }

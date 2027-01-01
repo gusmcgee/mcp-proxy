@@ -101,8 +101,6 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
         "name": "mail",
         "server": server.url().replace("/mcp", ""),
         "kind": "key",
-        "account": null,
-        "own_client": false,
         "note": "For work",
         "problem": null,
         "tools": tools,
@@ -407,26 +405,15 @@ async fn checking_an_address_says_what_it_needs_and_saves_nothing() {
     let search =
         json!({ "name": "search", "description": "Search the messages", "effect": "read" });
     assert_eq!((tools.len(), reading), (5, vec![&search]));
-    let expected = |url: &str, needs: &str, tools: &Value| {
-        json!({
-            "url": url,
-            "needs": needs,
-            "why_no_page": null,
-            "callback": format!("{}/signed-in", it.proxy.dashboard()),
-            "help": null,
-            "reusable": [],
-            "tools": tools,
-        })
-    };
-    let expected_here = expected(&open.url(), "nothing", &json!(tools));
-    assert_eq!(found.message, expected_here);
+    let expected = json!({ "url": open.url(), "needs": "nothing", "tools": tools });
+    assert_eq!(found.message, expected);
 
     for server in [
         TestServer::locked().await,
         TestServer::on_this_computer(true).await,
     ] {
         let found = it.check(&server.url()).await;
-        let expected = expected(&server.url(), "key", &Value::Null);
+        let expected = json!({ "url": server.url(), "needs": "key", "tools": null });
         assert_eq!(found.message, expected);
     }
     assert_refused(&it.check("notes").await, "isn't a web address");

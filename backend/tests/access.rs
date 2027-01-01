@@ -249,7 +249,7 @@ async fn only_a_whole_request_is_shown() {
         "says": "Small <b>app</b>",
         "name": "Small <b>app</b>",
         "profile": "garden",
-        "logins": [{ "name": "garden", "account": null, "problem": null }],
+        "logins": [{ "name": "garden", "problem": null }],
         "can_change": [],
         "returns_to": RETURNS_TO,
     });

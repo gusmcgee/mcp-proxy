@@ -2,7 +2,7 @@ pub mod apps;
 pub mod logins;
 pub mod password;
 mod profiles;
-mod sign_ins;
+pub(crate) mod sign_ins;
 mod tools;
 
 use crate::{

@@ -35,13 +35,11 @@ pub struct Approval {
     pub can_change: Vec<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct ProfileLogin {
-    pub name: String,
+    name: String,
     #[schema(required)]
-    pub account: Option<String>,
-    #[schema(required)]
-    pub problem: Option<LoginProblem>,
+    problem: Option<LoginProblem>,
 }
 
 #[derive(Deserialize, ToSchema)]
