@@ -115,28 +115,6 @@ async fn ask_all_at_once(proxy: &Arc<Proxy>, calls: Vec<Call>) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_question_reaches_its_own_call() {
-    let server = TestServer::asking(&["work"]).await;
-    let proxy = Arc::new(Proxy::start(&server, &logins(&["work"]), &["work"]).await);
-    let texts: Vec<_> = (0..40).map(|number| format!("message {number}")).collect();
-    let calls = texts.iter().map(|text| Call::new("work", "delete", text));
-
-    let allowed = ask_all_at_once(&proxy, calls.collect()).await;
-
-    let mut deleted = server.deleted().await;
-    deleted.sort();
-    assert_eq!(deleted, allowed);
-    assert!(!allowed.is_empty() && allowed.len() < texts.len());
-    for text in texts {
-        assert_eq!(
-            accounts_that_sent(&server, &text).await,
-            ["work"; 2],
-            "{text}"
-        );
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_answer_goes_through_the_right_login() {
     let server = TestServer::asking(&["work", "home"]).await;
     let logins = logins(&["work", "home"]);

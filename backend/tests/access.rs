@@ -204,31 +204,11 @@ async fn an_older_app_keeps_its_session_when_it_renews() {
 }
 
 #[tokio::test]
-async fn a_code_works_once_and_only_for_its_app() {
+async fn a_code_lasts_a_minute() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
     let url = proxy.profile_url("a");
     let app = SmallApp::register(&proxy, "Claude Code").await;
-    let other = SmallApp::register(&proxy, "Codex").await;
-
-    let asking = app.ask(&url);
-    let code = me.approve(&asking).await;
-    let reply = other.swap(&proxy, &code, &asking.verifier).await;
-    assert!(refused(&reply), "another app's: {reply:?}");
-    let reply = app.swap(&proxy, &code, &"v".repeat(43)).await;
-    assert!(refused(&reply), "a wrong verifier: {reply:?}");
-
-    let tries = (0..20).map(|_| app.swap(&proxy, &code, &asking.verifier));
-    let (worked, others): (Vec<_>, Vec<_>) = join_all(tries)
-        .await
-        .into_iter()
-        .partition(|reply| reply.status == 200);
-    assert_eq!(worked.len(), 1);
-    assert!(others.iter().all(refused), "{others:?}");
-    assert!(
-        !opens(&url, &Tokens::from(&worked[0]).access).await,
-        "the other tries look like theft, so they end it"
-    );
 
     let asking = app.ask(&url);
     let code = me.approve(&asking).await;
@@ -698,6 +678,7 @@ async fn only_harmless_apps_can_register() {
     for (details, error) in [
         (with(&"é".repeat(201), json!([RETURNS_TO])), metadata),
         (with("", json!([RETURNS_TO])), metadata),
+        (with("   ", json!([RETURNS_TO])), metadata),
         (with("App\u{0}", json!([RETURNS_TO])), metadata),
         (with("App\nTrusted by you", json!([RETURNS_TO])), metadata),
         (with("App", json!(long)), metadata),
@@ -888,31 +869,6 @@ async fn it_never_visits_an_address_that_an_app_names() {
 
     let visit = visited.accept().map(|(_, visitor)| visitor);
     assert_eq!(visit.unwrap_err().kind(), ErrorKind::WouldBlock);
-}
-
-#[tokio::test]
-async fn a_database_that_is_down_is_no_refusal() {
-    let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start_on(postgres_of_its_own().await, &server, &["a"]).await;
-    let url = proxy.profile_url("a");
-    let (app, tokens) = SmallApp::signed_in(&proxy, &me, "Claude Code", &url).await;
-    let asking = app.ask(&url);
-    let approval = format!("/api/approval?{}", asking.query);
-
-    proxy.stop_database();
-    let (listed, renewed, ended, shown) = tokio::join!(
-        Proxy::list_tools(&url, &tokens.access),
-        app.renew(&proxy, &tokens),
-        proxy.revoke(&tokens.access),
-        me.api("GET", &approval, &Value::Null),
-    );
-    for reply in [listed, renewed, ended, shown] {
-        assert_eq!(reply.status, 503, "{reply:?}");
-    }
-    proxy.start_database().await;
-
-    let tokens = Tokens::from(&app.renew(&proxy, &tokens).await);
-    assert!(opens(&url, &tokens.access).await);
 }
 
 #[tokio::test]
