@@ -1,5 +1,5 @@
 use super::{App, Problem, Refusal, Shared};
-use crate::store::Effect;
+use crate::{store::Effect, tools};
 use axum::{Json, extract::State};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -27,5 +27,6 @@ pub fn routes() -> OpenApiRouter<Arc<App>> {
 
 #[utoipa::path(get, path = "/api/logins", responses((status = OK, body = Vec<Login>), (status = "default", body = Refusal)))]
 async fn logins(State(app): Shared) -> Result<Json<Vec<Login>>, Problem> {
+    tools::refresh_old_lists(&app).await?;
     Ok(Json(app.store.all_logins().await?))
 }

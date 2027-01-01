@@ -7,6 +7,7 @@ export type Answer = {
 };
 
 export type Approval = {
+  can_change: Array<string>;
   logins: Array<ProfileLogin>;
   name: string;
   profile: string;

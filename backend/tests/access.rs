@@ -14,9 +14,12 @@ async fn start(server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
 
 async fn start_on(database: Database, server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
     let login = |id| json!({ "label": id, "url": server.url(), "key": key_of(id) });
-    let profile = |id| json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")) });
+    let profile = |id: &str| {
+        let on = json!({ id: ["delete", "send"] });
+        json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")), "tools": on })
+    };
     let logins: Vec<_> = profiles.iter().map(|id| login(*id)).collect();
-    let profiles: Vec<_> = profiles.iter().map(|id| profile(*id)).collect();
+    let profiles: Vec<_> = profiles.iter().map(|id| profile(id)).collect();
     let proxy = Proxy::start_on(database, &json!({ "logins": logins, "profiles": profiles })).await;
     let me = proxy.signed_in().await;
     (proxy, me)
@@ -96,6 +99,10 @@ async fn an_access_opens_one_profile() {
         (*home, tokens.access)
     };
     let apps = join_all(homes.iter().enumerate().map(sign_in)).await;
+    for id in ids {
+        let seeded = key_of(&format!("app-{id}"));
+        assert!(opens(&proxy.profile_url(id), &seeded).await);
+    }
 
     let tries = apps
         .iter()
@@ -243,6 +250,7 @@ async fn only_a_whole_request_is_shown() {
         "name": "Small <b>app</b>",
         "profile": "garden",
         "logins": [{ "name": "garden" }],
+        "can_change": [],
         "returns_to": RETURNS_TO,
     });
     assert_eq!(whole.message, expected);
@@ -302,6 +310,49 @@ async fn only_a_whole_request_is_shown() {
     assert_eq!(approved_again.status, 422, "{approved_again:?}");
     assert_eq!(me.apps("garden").await.len(), 1);
     assert_eq!(me.apps("kitchen").await.len(), 0);
+}
+
+#[tokio::test]
+async fn an_approval_names_the_tools_that_can_change_something() {
+    let server = TestServer::asking(&["work", "home"]).await;
+    let harmless_change = json!({ "readOnlyHint": false, "destructiveHint": false });
+    server.says("save", harmless_change).await;
+    let login = |id| json!({ "label": id, "url": server.url(), "key": key_of(id) });
+    let on = json!({ "work": ["save", "send"], "home": ["delete"] });
+    let logins = ["work", "home"];
+    let setup = json!({
+        "logins": logins.map(login),
+        "profiles": [
+            { "id": "garden", "logins": logins, "key": APP_KEY, "tools": on },
+            { "id": "kitchen", "logins": logins, "key": OTHER_APP_KEY, "tools": { "work": ["visit"] } },
+        ],
+    });
+    let proxy = Proxy::start_with(&setup).await;
+    let me = proxy.signed_in().await;
+    let url = proxy.profile_url("garden");
+    let on = Proxy::tools_of(&url, APP_KEY).await;
+    let reads = ["home__search", "work__search"];
+    let changes = ["home__delete", "work__save", "work__send"];
+    assert_eq!(
+        on,
+        [
+            "home__delete",
+            reads[0],
+            "work__save",
+            reads[1],
+            "work__send"
+        ]
+    );
+
+    let app = SmallApp::register(&proxy, "Codex").await;
+    let path = format!("/api/approval?{}", app.ask(&url).query);
+    let shown = me.api("GET", &path, &Value::Null).await;
+    assert_eq!(shown.message["can_change"], json!(changes), "{shown:?}");
+
+    proxy.sql("update tools set listed = false where name = 'save'");
+    let shown = me.api("GET", &path, &Value::Null).await;
+    let still_there = ["home__delete", "work__send"];
+    assert_eq!(shown.message["can_change"], json!(still_there), "{shown:?}");
 }
 
 #[tokio::test]

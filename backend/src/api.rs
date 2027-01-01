@@ -4,7 +4,7 @@ pub mod password;
 mod profiles;
 mod tools;
 
-use crate::{http::asks_for, settings::Addresses, store::Store};
+use crate::{http::asks_for, settings::Addresses, store::Store, tools::ToolLists};
 use axum::{
     Json, Router,
     extract::{FromRequest, Request, State, rejection::JsonRejection},
@@ -28,6 +28,7 @@ pub struct App {
     pub client: reqwest::Client,
     pub addresses: Addresses,
     pub password: password::Password,
+    pub lists: ToolLists,
 }
 
 pub type Shared = State<Arc<App>>;

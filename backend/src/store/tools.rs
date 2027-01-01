@@ -249,18 +249,13 @@ impl Store {
         })
     }
 
-    pub async fn find_on_or_off(&self, profile: &str, name: &str) -> anyhow::Result<Option<Route>> {
-        let found = self.find_row(profile, name).await?;
-        found.map(|row| self.route(row)).transpose()
-    }
-
     async fn find_row(&self, profile: &str, name: &str) -> anyhow::Result<Option<FoundRow>> {
         if name.contains('\0') {
             return Ok(None);
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, tools_read, name, wants_headers,
-                    tool is not null as switched_on
+            "select id, label, url, url_encrypted, key_encrypted,
+                    tools_read_at is not null as tools_read, name, wants_headers, tool is not null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
@@ -308,12 +303,12 @@ impl Store {
         Ok(named.collect())
     }
 
-    pub async fn shared_names(&self, profile: &str) -> anyhow::Result<Vec<String>> {
+    pub async fn can_change(&self, profile: &str) -> anyhow::Result<Vec<String>> {
         let names = sqlx::query_scalar(
-            "select label || '__' || name from logins
-             join profile_logins on profile_logins.login_id = id
+            "select distinct label || '__' || name as shown from logins
              join tools on tools.login_id = id
-             where profile_id = $1 and listed group by 1 having count(*) > 1",
+             join tool_switches on tool_switches.login_id = id and tool = name
+             where profile_id = $1 and listed and effect <> 'read' order by shown",
         )
         .bind(profile)
         .fetch_all(&self.pool)

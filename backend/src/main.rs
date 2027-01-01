@@ -15,6 +15,7 @@ use backend::{
     forward, http, sessions,
     settings::{self, Addresses, Settings},
     store::Store,
+    tools::ToolLists,
     upstream,
 };
 use std::{
@@ -72,6 +73,7 @@ async fn serve() -> anyhow::Result<()> {
         password: Password::start(&store).await?,
         addresses,
         store,
+        lists: ToolLists::default(),
     });
     tokio::spawn(delete_expired_every_day(app.clone()));
     tracing::info!(

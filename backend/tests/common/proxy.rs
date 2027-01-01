@@ -29,9 +29,12 @@ impl Proxy {
 
     pub fn setup(server: &TestServer, logins: &[Login], profile: &[&str]) -> Value {
         let on = |labels: &[&str]| -> Value {
-            let tools = labels
-                .iter()
-                .map(|label| (label.to_string(), json!(["send"])));
+            let tools = labels.iter().map(|label| {
+                (
+                    label.to_string(),
+                    json!(["delete", "delete_all", "send", "visit"]),
+                )
+            });
             Value::Object(tools.collect())
         };
         let others: Vec<_> = logins
@@ -157,6 +160,14 @@ impl Proxy {
 
     pub fn sql(&self, statement: &str) {
         self.database.sql(statement);
+    }
+
+    pub fn turn_on(&self, tool: &str) {
+        self.sql(&format!(
+            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
+             select profile_id, login_id, '{tool}', false from profile_logins
+             on conflict do nothing"
+        ));
     }
 
     pub fn block(&self, table: &str, time: Duration) -> thread::JoinHandle<()> {

@@ -21,4 +21,5 @@ mod proxy;
 pub mod sessions;
 pub mod settings;
 pub mod store;
+pub mod tools;
 pub mod upstream;

@@ -63,6 +63,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     name: "Codex",
     profile: "trip",
     logins: [{ name: "maps" }],
+    can_change: [],
     returns_to: "http://localhost:1/",
   };
   expect(await ask("GET", "/api/approval?state=x")).toEqual([200, backend.approval]);

@@ -53,7 +53,7 @@ function Approve() {
   );
 }
 
-function Asked({ says, profile, logins, returns_to }: Approval) {
+function Asked({ says, profile, logins, can_change, returns_to }: Approval) {
   return (
     <>
       <div>
@@ -81,6 +81,18 @@ function Asked({ says, profile, logins, returns_to }: Approval) {
             "None, so the app won't have any tools yet"
           )}
         </dd>
+        {can_change.length > 0 && (
+          <>
+            <dt>Can change or delete</dt>
+            <dd>
+              <ul className="font-mono text-xs leading-5">
+                {can_change.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
         <dt>Returns to</dt>
         <dd>{whereItLeads(returns_to)}</dd>
       </dl>

@@ -116,6 +116,7 @@ async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
         let added = add_server(&me, address, name, PROFILE).await;
         assert_eq!(added.status, 201, "{added:?}");
         assert_eq!(added.text, "");
+        proxy.turn_on("send");
         let reply = proxy.call(&Call::new(name, "send", name)).await;
         assert!(reply.worked(), "{reply:?}");
     }
@@ -175,6 +176,7 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "logins": [login], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 
+    proxy.turn_on("send");
     let call = Call::new("notes", "send", "hello");
     let with_the_apps_own_key = proxy.call(&call).await;
     assert!(

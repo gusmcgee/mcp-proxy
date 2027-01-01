@@ -22,7 +22,7 @@ services:
             { "label": "work", "url": "http://test-server:8000/mcp", "key": "made-up-key-work" },
             { "label": "home", "url": "http://test-server:8000/mcp", "key": "made-up-key-home" }
           ],
-          "profiles": [{ "id": "try", "logins": ["work", "home"], "key": "made-up-key-app" }]
+          "profiles": [{ "id": "try", "logins": ["work", "home"], "key": "made-up-key-app", "tools": { "work": ["send"], "home": ["send"] } }]
         }
         JSON
     environment:

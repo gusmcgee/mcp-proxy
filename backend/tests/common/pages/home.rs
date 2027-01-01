@@ -1,8 +1,6 @@
 use super::super::Browser;
 use serde_json::json;
 
-const TOOLS_HAVE_SWITCHES: bool = false;
-
 impl Browser {
     pub fn make_profile(&mut self, name: &str) -> String {
         self.see("profile");
@@ -41,9 +39,7 @@ impl Browser {
     }
 
     pub fn turn_on(&mut self, profile: &str, login: &str, tool: &str) {
-        if TOOLS_HAVE_SWITCHES {
-            self.switch(profile, login, tool, "on");
-        }
+        self.switch(profile, login, tool, "on");
     }
 
     pub fn turn_off(&mut self, profile: &str, login: &str, tool: &str) {
