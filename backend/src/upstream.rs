@@ -108,6 +108,9 @@ async fn open(
             let key = HeaderValue::from_str(key.expose_secret()).map_err(|_| Failure::Unusable)?;
             config = config.custom_headers(HashMap::from([(header.clone(), key)]));
         }
+        Credential::SignIn(sign_in) => {
+            config = config.auth_header(sign_in.tokens.access.expose_secret());
+        }
     }
     let client = clients
         .for_server(url)
