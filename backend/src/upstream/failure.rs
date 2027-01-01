@@ -26,7 +26,6 @@ pub enum Failure {
     OwnProblem,
     LeadsToAnotherServer,
     ListTooLong,
-    ListBrokeOff,
     Unusable,
 }
 
@@ -114,22 +113,6 @@ pub fn never_connected(error: &DynamicTransportError) -> bool {
     )
 }
 
-pub(super) fn instead_of_a_list(error: ServiceError) -> Failure {
-    match &error {
-        ServiceError::TransportSend(error)
-            if matches!(
-                error.error.downcast_ref(),
-                Some(StreamableHttpError::<reqwest::Error>::ResponseBodyTooLarge { .. })
-            ) =>
-        {
-            Failure::ListTooLong
-        }
-        // rmcp doesn't tell a too long event from a stream that ended early.
-        ServiceError::TransportClosed => Failure::ListBrokeOff,
-        _ => error.into(),
-    }
-}
-
 pub fn nothing_answers(port: u16) -> String {
     format!(
         "Nothing answers at localhost:{port}. Check that the server is running, and that it listens on 127.0.0.1 and \
@@ -146,8 +129,7 @@ impl Failure {
             | Self::InvalidCertificate
             | Self::Unreachable
             | Self::BadGateway
-            | Self::NothingOnLocalhost { .. }
-            | Self::ListBrokeOff => Some(LoginProblem::NoAnswer),
+            | Self::NothingOnLocalhost { .. } => Some(LoginProblem::NoAnswer),
             Self::NeedsMoreAccess { .. }
             | Self::Deleted
             | Self::OwnProblem
@@ -221,10 +203,6 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         Failure::ListTooLong => format!(
             "The login {name:?} didn't work, because its server's list of tools is too long. \
              It can have up to 2 MB on 64 pages. {state}"
-        ),
-        Failure::ListBrokeOff => format!(
-            "{unreachable} The login works again when its server does, \
-             unless the server's list of tools is longer than 2 MB. {state}"
         ),
         Failure::Unusable => return unusable(app, login),
     })

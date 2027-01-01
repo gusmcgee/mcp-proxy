@@ -31,7 +31,6 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
         },
         Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
         Failure::ListTooLong => "This server's list of tools is too long to be used here. It can have up to 2 MB on 64 pages. Check if the server can offer fewer tools.",
-        Failure::ListBrokeOff => "This server can't be reached. Check the address, that the server is running, and that its list of tools isn't longer than 2 MB.",
         Failure::ClientId | Failure::Deleted | Failure::OwnProblem | Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
     }
     .to_owned()

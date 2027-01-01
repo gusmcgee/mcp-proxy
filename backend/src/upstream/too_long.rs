@@ -1,0 +1,135 @@
+use futures_util::StreamExt;
+use reqwest::header::{HeaderName, HeaderValue};
+use rmcp::{
+    model::ClientJsonRpcMessage,
+    transport::{
+        common::client_side_sse::BoxedSseResponse,
+        streamable_http_client::{
+            StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
+            StreamableHttpResponseLimits,
+        },
+    },
+};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+};
+
+type Headers = HashMap<HeaderName, HeaderValue>;
+type Answer<T> = Result<T, StreamableHttpError<reqwest::Error>>;
+
+// rmcp reports an event over the limit like a connection that broke off.
+#[derive(Clone)]
+pub struct NotesTooLongAnswers {
+    client: reqwest::Client,
+    one_was_too_long: Arc<AtomicBool>,
+}
+
+impl NotesTooLongAnswers {
+    pub fn new(client: reqwest::Client, one_was_too_long: Arc<AtomicBool>) -> Self {
+        Self {
+            client,
+            one_was_too_long,
+        }
+    }
+
+    fn note(&self, events: BoxedSseResponse) -> BoxedSseResponse {
+        let one_was_too_long = Arc::clone(&self.one_was_too_long);
+        let note = move |event: &Result<_, _>| {
+            if event.as_ref().is_err_and(is_over_the_limit) {
+                one_was_too_long.store(true, SeqCst);
+            }
+        };
+        events.inspect(note).boxed()
+    }
+}
+
+// rmcp keeps the type of this error to itself.
+fn is_over_the_limit(error: &impl ToString) -> bool {
+    let text = error.to_string();
+    text.contains("SSE event exceeded the maximum size")
+}
+
+impl StreamableHttpClient for NotesTooLongAnswers {
+    type Error = reqwest::Error;
+
+    async fn post_message(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session: Option<Arc<str>>,
+        key: Option<String>,
+        headers: Headers,
+    ) -> Answer<StreamableHttpPostResponse> {
+        self.client
+            .post_message(uri, message, session, key, headers)
+            .await
+    }
+
+    async fn post_message_with_response_limits(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session: Option<Arc<str>>,
+        key: Option<String>,
+        headers: Headers,
+        limits: StreamableHttpResponseLimits,
+    ) -> Answer<StreamableHttpPostResponse> {
+        let answer = self
+            .client
+            .post_message_with_response_limits(uri, message, session, key, headers, limits)
+            .await;
+        match answer {
+            Ok(StreamableHttpPostResponse::Sse(events, session)) => {
+                Ok(StreamableHttpPostResponse::Sse(self.note(events), session))
+            }
+            Err(error @ StreamableHttpError::ResponseBodyTooLarge { .. }) => {
+                self.one_was_too_long.store(true, SeqCst);
+                Err(error)
+            }
+            other => other,
+        }
+    }
+
+    async fn delete_session(
+        &self,
+        uri: Arc<str>,
+        session: Arc<str>,
+        key: Option<String>,
+        headers: Headers,
+    ) -> Answer<()> {
+        self.client.delete_session(uri, session, key, headers).await
+    }
+
+    async fn get_stream(
+        &self,
+        uri: Arc<str>,
+        session: Option<Arc<str>>,
+        last_event: Option<String>,
+        key: Option<String>,
+        headers: Headers,
+    ) -> Answer<BoxedSseResponse> {
+        self.client
+            .get_stream(uri, session, last_event, key, headers)
+            .await
+    }
+
+    async fn get_stream_with_max_sse_event_size(
+        &self,
+        uri: Arc<str>,
+        session: Option<Arc<str>>,
+        last_event: Option<String>,
+        key: Option<String>,
+        headers: Headers,
+        longest: usize,
+    ) -> Answer<BoxedSseResponse> {
+        let events = self
+            .client
+            .get_stream_with_max_sse_event_size(uri, session, last_event, key, headers, longest)
+            .await?;
+        Ok(self.note(events))
+    }
+}

@@ -1,6 +1,7 @@
 mod clients;
 mod failure;
 mod secrets;
+mod too_long;
 
 use crate::{
     prompts,
@@ -20,12 +21,20 @@ use rmcp::{
 };
 use secrecy::ExposeSecret;
 use secrets::HidesSecrets;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
 use tokio::time::{Instant, timeout, timeout_at};
+use too_long::NotesTooLongAnswers;
 use url::Url;
 
 pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
-use failure::instead_of_a_list;
 pub use failure::{
     Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
 };
@@ -36,7 +45,18 @@ const MAX_LIST: usize = 2 * 1024 * 1024;
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
-pub type Connection = RunningService<RoleClient, ClientConfig>;
+pub struct Connection {
+    running: RunningService<RoleClient, ClientConfig>,
+    an_answer_was_too_long: Arc<AtomicBool>,
+}
+
+impl Deref for Connection {
+    type Target = RunningService<RoleClient, ClientConfig>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.running
+    }
+}
 
 pub async fn tools(
     clients: &Clients,
@@ -61,10 +81,13 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
     let (mut tools, mut size, mut cursor) = (Vec::new(), 0, None);
     for _ in 0..DEFAULT_LIST_ALL_MAX_PAGES {
         let asked = PaginatedRequestParams::default().with_cursor(cursor);
-        let page = connection
-            .list_tools(Some(asked))
-            .await
-            .map_err(instead_of_a_list)?;
+        let page = match connection.list_tools(Some(asked)).await {
+            Ok(page) => page,
+            Err(_) if connection.an_answer_was_too_long.load(SeqCst) => {
+                return Err(Failure::ListTooLong);
+            }
+            Err(error) => return Err(error.into()),
+        };
         let text = serde_json::to_vec(&page.tools).map_err(|_| Failure::Unusable)?;
         size += text.len();
         if size > MAX_LIST {
@@ -134,7 +157,9 @@ async fn open(
     let client = clients
         .for_server(url)
         .map_err(|LeadsHere| Failure::LeadsToThisMachine)?;
-    let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
+    let an_answer_was_too_long = Arc::<AtomicBool>::default();
+    let client = NotesTooLongAnswers::new(client.clone(), Arc::clone(&an_answer_was_too_long));
+    let transport = StreamableHttpClientTransport::with_client(client, config);
     let transport = HidesSecrets::new(transport, url, credential);
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
@@ -142,7 +167,10 @@ async fn open(
     };
     let own = ClientConfig::new(prompts::capabilities_without_an_app(), own_name());
     match timeout(PATIENCE, own.serve_with_lifecycle(transport, mode)).await {
-        Ok(opened) => Ok(opened?),
+        Ok(opened) => Ok(Connection {
+            running: opened?,
+            an_answer_was_too_long,
+        }),
         Err(_) => Err(Failure::Unreachable),
     }
 }
