@@ -12,3 +12,4 @@ mod prompts;
 mod proxy;
 mod sign_in_server;
 mod store;
+mod task_only_tools;

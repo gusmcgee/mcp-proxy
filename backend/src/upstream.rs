@@ -1,5 +1,6 @@
 mod clients;
 mod failure;
+mod task_marks;
 
 use crate::{
     prompts,
@@ -10,12 +11,14 @@ use rmcp::{
     model::{ClientConfig, Implementation, ProtocolVersion, Tool},
     service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
-        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+        StreamableHttpClientTransport,
+        streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig},
     },
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::time::Duration;
+use task_marks::HidesTaskOnlyTools;
 use tokio::time::timeout;
 
 pub use clients::{always_means_this_machine, client};
@@ -39,7 +42,9 @@ pub async fn tools(
     key: Option<&SecretString>,
 ) -> Result<Vec<Tool>, Failure> {
     let list = async {
-        let connection = open(client, url, key).await?;
+        let client = HidesTaskOnlyTools::new(client);
+        let connection = open(&client, url, key).await?;
+        client.learn_if_the_server_has_tasks(&connection);
         Ok(connection.list_all_tools().await?)
     };
     let mut tools = timeout(PATIENCE, list)
@@ -87,7 +92,7 @@ pub async fn connect_for_one_call(
 }
 
 async fn open(
-    client: &reqwest::Client,
+    client: &impl StreamableHttpClient<Error = reqwest::Error>,
     url: &str,
     key: Option<&SecretString>,
 ) -> Result<Connection, Failure> {
