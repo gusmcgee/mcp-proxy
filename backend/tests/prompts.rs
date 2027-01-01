@@ -203,7 +203,9 @@ async fn an_answer_that_is_no_yes_does_nothing() {
 
 const WAYS_TO_FORBID_A_CALL: [(&str, &str); 4] = [
     (
-        "delete from tool_switches using logins where id = login_id and label = 'LOGIN'",
+        "insert into tools_off (profile_id, login_id, tool)
+         select profile_id, login_id, name from profile_logins join tools using (login_id)
+         where login_id = (select id from logins where label = 'LOGIN')",
         "is switched off in this profile",
     ),
     (
@@ -587,7 +589,7 @@ impl ScriptedServer {
 
     async fn proxy(&self) -> Proxy {
         let login = json!({ "label": "work", "url": self.url, "key": key_of("work") });
-        let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY, "tools": { "work": ["send"] } });
+        let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
         Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await
     }
 
@@ -708,7 +710,6 @@ async fn nothing_more_is_sent_once_the_call_isnt_allowed_anymore() {
     let names: Vec<_> = logins.iter().map(|login| &login["label"]).collect();
     let profile = json!({ "id": PROFILE, "logins": names, "key": APP_KEY });
     let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
-    proxy.turn_on("send");
     let app = OldApp::open(&proxy, APP_KEY).await;
     assert_eq!(app.tools().await.len(), logins.len());
 
@@ -890,8 +891,7 @@ async fn a_server_with_only_the_old_version_works_and_doesnt_ask() {
         "profiles": [{ "id": PROFILE, "logins": logins, "key": APP_KEY }],
     });
     let proxy = Proxy::start_with(&setup).await;
-    assert_eq!(proxy.tools().await, ["home__search", "work__search"]);
-    proxy.turn_on("delete");
+    assert_eq!(proxy.tools().await.len(), 10);
     let app = OldApp::open(&proxy, APP_KEY).await;
 
     let mut random = random();

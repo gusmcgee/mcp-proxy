@@ -361,36 +361,13 @@ async fn every_tool_of_a_large_server_can_be_seen_and_called() {
         tool["name"] = json!(format!("large__{}", tool["name"].as_str().unwrap()));
     }
     let list = Proxy::list_tools(&proxy.url(), APP_KEY).await;
-    let only_reading = expected
-        .iter()
-        .filter(|tool| tool["annotations"]["readOnlyHint"] == true);
-    let only_reading: Vec<_> = only_reading.cloned().collect();
-    let seen = list.message["result"]["tools"].as_array().unwrap();
-    assert_eq!(named(seen), named(&only_reading));
-
-    let me = proxy.signed_in().await;
-    let logins = me.api("GET", "/api/logins", &Value::Null).await;
-    let path = format!(
-        "/api/profiles/{PROFILE}/logins/{}/tools",
-        logins.message[0]["id"]
-    );
-    let names: Vec<_> = server
-        .tools
-        .iter()
-        .map(|tool| tool["name"].clone())
-        .collect();
-    let switched = me
-        .api("PUT", &path, &json!({ "on": names, "off": [] }))
-        .await;
-    assert_eq!(switched.status, 204, "{switched:?}");
-    let list = Proxy::list_tools(&proxy.url(), APP_KEY).await;
     let seen = list.message["result"]["tools"].as_array().unwrap();
     assert_eq!((seen.len(), named(seen)), (MANY, named(&expected)));
 
     let mut calls = Vec::new();
-    for name in &names {
+    for tool in server.tools.iter() {
         let text = format!("{:x}", random.u64(..));
-        calls.push(Call::new("large", name.as_str().unwrap(), &text));
+        calls.push(Call::new("large", tool["name"].as_str().unwrap(), &text));
     }
     for some in calls.chunks(20) {
         let replies = join_all(some.iter().map(|call| proxy.call(call))).await;

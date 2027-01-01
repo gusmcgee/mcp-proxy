@@ -29,15 +29,6 @@ impl Proxy {
     }
 
     pub fn setup(server: &TestServer, logins: &[Login], profile: &[&str]) -> Value {
-        let on = |labels: &[&str]| -> Value {
-            let tools = labels.iter().map(|label| {
-                (
-                    label.to_string(),
-                    json!(["delete", "delete_all", "send", "visit"]),
-                )
-            });
-            Value::Object(tools.collect())
-        };
         let others: Vec<_> = logins
             .iter()
             .map(|login| login.label)
@@ -50,8 +41,8 @@ impl Proxy {
             })
             .collect();
         let profiles = json!([
-            { "id": PROFILE, "logins": profile, "key": APP_KEY, "tools": on(profile) },
-            { "id": "another1", "logins": others, "key": OTHER_APP_KEY, "tools": on(&others) },
+            { "id": PROFILE, "logins": profile, "key": APP_KEY },
+            { "id": "another1", "logins": others, "key": OTHER_APP_KEY },
         ]);
         json!({ "logins": logins, "profiles": profiles })
     }
@@ -187,10 +178,10 @@ impl Proxy {
         })
     }
 
-    pub fn turn_on(&self, tool: &str) {
+    pub fn turn_off(&self, profile: &str, login: &str, tool: &str) {
         self.sql(&format!(
-            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
-             select profile_id, login_id, '{tool}', false from profile_logins
+            "insert into tools_off (profile_id, login_id, tool)
+             select '{profile}', id, '{tool}' from logins where label = '{login}'
              on conflict do nothing"
         ));
     }

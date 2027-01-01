@@ -1,6 +1,6 @@
 use crate::{
     common,
-    store::{add_login, add_profile, is_known, open},
+    store::{add_login, add_profile, open},
 };
 
 use backend::store::{Found, Store};
@@ -8,11 +8,7 @@ use common::*;
 use rmcp::model::Tool;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
-use tokio::time::timeout;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn tool(name: &str, says: Value) -> Tool {
     let tool = json!({ "name": name, "inputSchema": { "type": "object" }, "annotations": says });
@@ -56,7 +52,7 @@ async fn offered(store: &Store, profile: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn only_what_the_server_calls_read_only_starts_on() {
+async fn every_tool_starts_on_whatever_its_labels_say() {
     let database = empty_database().await;
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
@@ -103,7 +99,7 @@ async fn only_what_the_server_calls_read_only_starts_on() {
     assert_eq!(saved.into_iter().collect::<BTreeMap<_, _>>(), expected);
     for (name, effect) in expected {
         let on = is_on(&store, "a", &format!("work__{name}")).await;
-        assert_eq!(on, effect == read, "{name} is {effect}");
+        assert!(on, "{name} is {effect}");
     }
 }
 
@@ -119,159 +115,7 @@ async fn a_tool_that_is_listed_twice_counts_as_the_worse_one() {
     {
         let name = ["work__x", "work__y"][number];
         store.save_tools(work, 0, &[first, second]).await.unwrap();
-        assert!(!is_on(&store, "a", name).await, "{name}");
-    }
-}
-
-#[tokio::test]
-async fn a_profile_starts_with_the_list_that_is_there_or_the_first_one() {
-    let database = empty_database().await;
-    let store = open(&database).await;
-    let work = add_login(&store, "work").await;
-    let list = [reads("search"), changes("send")];
-
-    add_profile(&store, "before", &["work"]).await;
-    assert!(!is_known(&store, "before", "work__search").await);
-    store.save_tools(work, 0, &list).await.unwrap();
-    add_profile(&store, "after", &["work"]).await;
-    for profile in ["before", "after"] {
-        assert!(is_on(&store, profile, "work__search").await, "{profile}");
-        assert!(!is_on(&store, profile, "work__send").await, "{profile}");
-    }
-
-    let added_without_a_start =
-        "insert into profiles (id) values ('by the version before');
-         insert into profile_logins (profile_id, login_id) select 'by the version before', id from logins";
-    database.sql(added_without_a_start);
-    store.save_tools(work, 0, &list).await.unwrap();
-    let on = is_on(&store, "by the version before", "work__search").await;
-    assert!(on, "an unchanged list starts a profile too");
-}
-
-#[tokio::test]
-async fn a_tool_that_comes_later_stays_off() {
-    let database = empty_database().await;
-    let store = open(&database).await;
-    let [work, home] = [
-        add_login(&store, "work").await,
-        add_login(&store, "home").await,
-    ];
-    add_profile(&store, "a", &["work", "home"]).await;
-    store.save_tools(work, 0, &[reads("search")]).await.unwrap();
-    store.save_tools(home, 0, &[]).await.unwrap();
-
-    store
-        .save_tools(work, 0, &[reads("search"), reads("count")])
-        .await
-        .unwrap();
-    store.save_tools(home, 0, &[reads("search")]).await.unwrap();
-
-    assert!(is_on(&store, "a", "work__search").await);
-    assert!(!is_on(&store, "a", "work__count").await);
-    let after_an_empty_list = is_on(&store, "a", "home__search").await;
-    assert!(!after_an_empty_list);
-}
-
-#[tokio::test]
-async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
-    let database = empty_database().await;
-    let store = open(&database).await;
-    let [work, home] = [
-        add_login(&store, "work").await,
-        add_login(&store, "home").await,
-    ];
-    for login in [work, home] {
-        store
-            .save_tools(login, 0, &[reads("search"), reads("list")])
-            .await
-            .unwrap();
-    }
-    for profile in ["a", "b"] {
-        add_profile(&store, profile, &["work", "home"]).await;
-    }
-
-    store
-        .save_tools(work, 0, &[changes("search"), reads("list")])
-        .await
-        .unwrap();
-    for profile in ["a", "b"] {
-        assert!(!is_on(&store, profile, "work__search").await);
-        assert!(is_on(&store, profile, "work__list").await);
-        assert!(is_on(&store, profile, "home__search").await);
-    }
-
-    assert!(switch(&store, "a", work, &["search"], &[]).await);
-    store
-        .save_tools(work, 0, &[tool("search", json!({})), reads("list")])
-        .await
-        .unwrap();
-    assert!(
-        is_on(&store, "a", "work__search").await,
-        "it wasn't read-only before"
-    );
-    store
-        .save_tools(work, 0, &[reads("search"), reads("list")])
-        .await
-        .unwrap();
-    assert!(
-        !is_on(&store, "b", "work__search").await,
-        "it only turns on by hand"
-    );
-    store
-        .save_tools(work, 0, &[changes("search"), reads("list")])
-        .await
-        .unwrap();
-    let on = is_on(&store, "a", "work__search").await;
-    assert!(!on, "it was read-only in between");
-}
-
-#[tokio::test]
-async fn a_tool_that_comes_back_is_compared_with_what_it_was() {
-    let database = empty_database().await;
-    let store = open(&database).await;
-    let work = add_login(&store, "work").await;
-    let list = [
-        reads("same"),
-        reads("worse"),
-        changes("chosen"),
-        changes("other"),
-    ];
-    store.save_tools(work, 0, &list).await.unwrap();
-    add_profile(&store, "a", &["work"]).await;
-    assert!(switch(&store, "a", work, &["chosen"], &[]).await);
-
-    store.save_tools(work, 0, &[reads("new")]).await.unwrap();
-    add_profile(&store, "made meanwhile", &["work"]).await;
-    for name in ["same", "worse", "chosen", "other"] {
-        assert!(
-            !is_known(&store, "a", &format!("work__{name}")).await,
-            "{name}"
-        );
-    }
-    assert!(offered(&store, "a").await.is_empty());
-    let switched = switch(&store, "a", work, &["other"], &[]).await;
-    assert!(!switched, "a tool that isn't there can't be switched on");
-
-    let back = [
-        reads("same"),
-        changes("worse"),
-        changes("chosen"),
-        changes("other"),
-    ];
-    store.save_tools(work, 0, &back).await.unwrap();
-    for (name, expected) in [
-        ("same", true),
-        ("worse", false),
-        ("chosen", true),
-        ("other", false),
-    ] {
-        assert_eq!(
-            is_on(&store, "a", &format!("work__{name}")).await,
-            expected,
-            "{name}"
-        );
-        let on = is_on(&store, "made meanwhile", &format!("work__{name}")).await;
-        assert!(!on, "{name} came after this profile's start");
+        assert_eq!(store.can_change("a").await.unwrap(), [name]);
     }
 }
 
@@ -293,17 +137,19 @@ async fn a_switch_changes_one_login_in_one_profile() {
     add_profile(&store, "b", &["work"]).await;
 
     for _ in 0..2 {
-        let switched = switch(&store, "a", work, &["send"], &["search"]).await;
-        assert!(switched);
+        assert!(switch(&store, "a", work, &["search"], &["send"]).await);
+        assert!(switch(&store, "b", work, &[], &["search", "send"]).await);
+        assert!(switch(&store, "b", work, &["send"], &[]).await);
     }
-    let refused: [(&str, i64, &[&str], &[&str]); 7] = [
+    let refused: [(&str, i64, &[&str], &[&str]); 8] = [
         ("b", home, &[], &["search"]),
         ("unknown", work, &[], &["search"]),
         ("a", 999, &[], &["search"]),
-        ("b", work, &["send", "never listed"], &["search"]),
-        ("b", work, &["send", "a\0"], &[]),
-        ("b", work, &["send"], &["a\0"]),
-        ("b\0", work, &["send"], &[]),
+        ("b", work, &["search", "never listed"], &["send"]),
+        ("b", work, &["search"], &["send", "never listed"]),
+        ("b", work, &["search", "a\0"], &[]),
+        ("b", work, &["search"], &["a\0"]),
+        ("b\0", work, &["search"], &[]),
     ];
     for (profile, login, on, off) in refused {
         let switched = switch(&store, profile, login, on, off).await;
@@ -311,12 +157,12 @@ async fn a_switch_changes_one_login_in_one_profile() {
     }
 
     for (profile, name, expected) in [
-        ("a", "work__search", false),
-        ("a", "work__send", true),
+        ("a", "work__search", true),
+        ("a", "work__send", false),
         ("a", "home__search", true),
-        ("a", "home__send", false),
-        ("b", "work__search", true),
-        ("b", "work__send", false),
+        ("a", "home__send", true),
+        ("b", "work__search", false),
+        ("b", "work__send", true),
     ] {
         assert_eq!(
             is_on(&store, profile, name).await,
@@ -360,14 +206,14 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
 
     assert_eq!(
         offered(&store, "a").await,
-        ["home__search", "work__about", "work__search"]
+        ["home__search", "work__about", "work__search", "work__send"]
     );
     assert_eq!(offered(&store, "b").await, ["home__search"]);
     assert!(offered(&store, "unknown").await.is_empty());
     let mut expected = full;
     expected["name"] = json!("work__search");
-    let last = store.offered("a").await.unwrap().pop();
-    assert_eq!(serde_json::to_value(last.unwrap()).unwrap(), expected);
+    let found = store.offered("a").await.unwrap().swap_remove(2);
+    assert_eq!(serde_json::to_value(found).unwrap(), expected);
 
     let renamed = tool("search", json!({ "readOnlyHint": true, "title": "New" }));
     store.save_tools(home, 0, &[renamed]).await.unwrap();
@@ -420,39 +266,57 @@ async fn a_tool_with_a_zero_in_its_text_is_left_out() {
 }
 
 #[tokio::test]
-async fn profiles_from_before_the_switches_start_with_only_read_only_tools() {
+async fn an_update_from_before_the_switches_leaves_every_tool_on() {
     let database = empty_database().await;
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "old", &["work"]).await;
     drop(store);
     database.sql(
-        "drop table tool_switches;
+        "drop table tools_off, tool_switches;
          alter table tools drop definition, drop effect, drop listed;
          alter table logins drop tools_read_at;
          alter table profile_logins drop started;
-         delete from _sqlx_migrations where description = 'tool switches';
+         delete from _sqlx_migrations where description in ('tools off', 'tool switches');
          update logins set tools_read = true;
          insert into tools (login_id, name, wants_headers)
            select id, unnest(array['search', 'send']), false from logins",
     );
 
     let store = open(&database).await;
-    add_profile(&store, "new", &["work"]).await;
-    for profile in ["old", "new"] {
-        assert!(offered(&store, profile).await.is_empty(), "{profile}");
+    for name in ["work__search", "work__send"] {
+        assert!(is_on(&store, "old", name).await, "{name}");
     }
-    store
-        .save_tools(work, 0, &[reads("search"), changes("send")])
-        .await
-        .unwrap();
-    for profile in ["old", "new"] {
-        assert_eq!(
-            offered(&store, profile).await,
-            ["work__search"],
-            "{profile}"
-        );
+    assert!(offered(&store, "old").await.is_empty());
+    let list = [reads("search"), changes("send")];
+    store.save_tools(work, 0, &list).await.unwrap();
+    let now = offered(&store, "old").await;
+    assert_eq!(now, ["work__search", "work__send"]);
+}
+
+#[tokio::test]
+async fn an_update_from_the_first_switches_turns_nothing_on_or_off() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    for profile in ["used", "not used yet"] {
+        add_profile(&store, profile, &["work"]).await;
     }
+    let list = [reads("search"), changes("send")];
+    store.save_tools(work, 0, &list).await.unwrap();
+    drop(store);
+    database.sql(
+        "drop table tools_off;
+         delete from _sqlx_migrations where description = 'tools off';
+         update profile_logins set started = true where profile_id = 'used';
+         insert into tool_switches (profile_id, login_id, tool, was_read_only)
+           select 'used', id, 'search', true from logins",
+    );
+
+    let store = open(&database).await;
+    assert_eq!(offered(&store, "used").await, ["work__search"]);
+    let not_used_yet = offered(&store, "not used yet").await;
+    assert_eq!(not_used_yet, ["work__search", "work__send"]);
 }
 
 #[tokio::test]
@@ -461,106 +325,49 @@ async fn switches_survive_the_version_before() {
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    let list = [
-        reads("search"),
-        reads("list"),
-        changes("send"),
-        changes("remove"),
-    ];
+    let list = [reads("search"), changes("send")];
     store.save_tools(work, 0, &list).await.unwrap();
-    let switched = switch(&store, "a", work, &["send"], &["list"]).await;
-    assert!(switched);
+    assert!(switch(&store, "a", work, &[], &["send"]).await);
 
-    let save_as_the_version_before = || {
-        database.sql(
-            "delete from tools;
+    database.sql(
+        "delete from tools;
          insert into tools (login_id, name, wants_headers)
-           select id, unnest(array['search', 'list', 'send', 'remove']), false from logins",
-        );
-    };
-    save_as_the_version_before();
+           select id, unnest(array['search', 'send']), false from logins",
+    );
     store.save_tools(work, 0, &list).await.unwrap();
-    assert_eq!(offered(&store, "a").await, ["work__search", "work__send"]);
-
-    save_as_the_version_before();
-    let worse = [changes("search"), changes("send")];
-    store.save_tools(work, 0, &worse).await.unwrap();
-    assert_eq!(offered(&store, "a").await, ["work__send"]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_first_list_and_a_new_profile_at_once_dont_miss_each_other() {
-    let database = empty_database().await;
-    let store = open(&database).await;
-    for round in 0..40 {
-        let label = format!("login-{round}");
-        let login = add_login(&store, &label).await;
-        let [one, other] = ["one", "other"].map(|name| format!("{name}-{round}"));
-        let list = [reads("search")];
-        let labels = [&*label];
-        let all = async {
-            tokio::join!(
-                add_profile(&store, &one, &labels),
-                store.save_tools(login, 0, &list),
-                add_profile(&store, &other, &labels),
-            )
-        };
-        let (_, saved, _) = timeout(Duration::from_secs(10), all).await.unwrap();
-        saved.unwrap();
-        for profile in [one, other] {
-            let name = format!("{label}__search");
-            assert!(is_on(&store, &profile, &name).await, "{name} in {profile}");
-        }
-    }
-}
-
-#[tokio::test]
-async fn tests_can_start_with_a_tool_switched_on() {
-    let server = TestServer::start(&["work", "home"]).await;
-    let proxy = Proxy::start(&server, &logins(&["work", "home"]), &["work"]).await;
-    assert_eq!(proxy.tools().await, ["work__search", "work__send"]);
+    assert_eq!(offered(&store, "a").await, ["work__search"]);
 }
 
 #[derive(Default)]
 struct Expected {
-    was: BTreeMap<(usize, String), bool>,
     listed: BTreeSet<(usize, String)>,
-    has_a_list: BTreeSet<usize>,
+    known: BTreeSet<(usize, String)>,
     members: BTreeSet<(usize, usize)>,
-    started: BTreeSet<(usize, usize)>,
-    on: BTreeSet<(usize, usize, String)>,
+    off: BTreeSet<(usize, usize, String)>,
 }
 
 impl Expected {
-    fn start(&mut self, profile: usize, login: usize) {
-        if self.has_a_list.contains(&login) && self.started.insert((profile, login)) {
-            for (of, tool) in &self.listed {
-                if *of == login && self.was[&(login, tool.clone())] {
-                    self.on.insert((profile, login, tool.clone()));
-                }
-            }
+    fn save(&mut self, login: usize, list: &BTreeSet<String>) {
+        self.listed.retain(|(of, _)| *of != login);
+        for tool in list {
+            self.listed.insert((login, tool.clone()));
+            self.known.insert((login, tool.clone()));
         }
     }
 
-    fn save(&mut self, login: usize, list: &BTreeMap<String, bool>) {
-        self.listed.retain(|(of, _)| *of != login);
-        self.has_a_list.insert(login);
-        for (tool, reads) in list {
-            let before = self.was.insert((login, tool.clone()), *reads);
-            if before == Some(true) && !reads {
-                self.on.retain(|(_, of, name)| (of, name) != (&login, tool));
-            }
-            self.listed.insert((login, tool.clone()));
-        }
-        let members = self.members.clone();
-        for (profile, _) in members.into_iter().filter(|(_, of)| *of == login) {
-            self.start(profile, login);
-        }
+    fn on(&self, profile: usize) -> Vec<String> {
+        let tools = self.listed.iter().filter(|(login, tool)| {
+            self.members.contains(&(profile, *login))
+                && !self.off.contains(&(profile, *login, tool.clone()))
+        });
+        tools
+            .map(|(login, tool)| format!("login-{login}__{tool}"))
+            .collect()
     }
 }
 
 #[tokio::test]
-async fn no_tool_is_ever_on_that_shouldnt_be() {
+async fn only_a_switch_turns_a_tool_off_or_on() {
     const TOOLS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
     let database = empty_database().await;
     let store = open(&database).await;
@@ -582,27 +389,18 @@ async fn no_tool_is_ever_on_that_shouldnt_be() {
                 add_profile(&store, &format!("profile-{profiles}"), &labels).await;
                 for login in members {
                     expected.members.insert((profiles, login));
-                    expected.start(profiles, login);
                 }
                 profiles += 1;
             }
             0..=4 => {
-                let mut list = BTreeMap::new();
-                for tool in TOOLS {
-                    if random.u8(..4) > 0 {
-                        list.insert(tool.to_owned(), random.u8(..3) > 0);
-                    }
-                }
-                let tools: Vec<_> = list
+                let tools: Vec<_> = TOOLS
                     .iter()
-                    .map(|(tool, read_only)| {
-                        if *read_only {
-                            reads(tool)
-                        } else {
-                            changes(tool)
-                        }
+                    .filter_map(|name| {
+                        let choices = [Some(reads(name)), Some(changes(name)), None];
+                        random.choice(choices).unwrap()
                     })
                     .collect();
+                let list = tools.iter().map(|tool| tool.name.to_string()).collect();
                 store.save_tools(ids[login], 0, &tools).await.unwrap();
                 expected.save(login, &list);
             }
@@ -618,27 +416,23 @@ async fn no_tool_is_ever_on_that_shouldnt_be() {
                 let can = expected.members.contains(&(profile, login))
                     && on
                         .iter()
-                        .all(|tool| expected.listed.contains(&(login, tool.clone())));
+                        .chain(&off)
+                        .all(|tool| expected.known.contains(&(login, tool.clone())));
                 assert_eq!(switched, can, "step {step}");
                 if can {
-                    expected
-                        .on
-                        .extend(on.into_iter().map(|tool| (profile, login, tool)));
-                    for tool in off {
-                        expected.on.remove(&(profile, login, tool));
+                    for tool in on {
+                        expected.off.remove(&(profile, login, tool));
                     }
+                    expected
+                        .off
+                        .extend(off.into_iter().map(|tool| (profile, login, tool)));
                 }
             }
             _ => (),
         }
 
         for profile in 0..profiles {
-            let on = expected.on.iter().filter(|(of, login, tool)| {
-                *of == profile && expected.listed.contains(&(*login, tool.clone()))
-            });
-            let on: Vec<_> = on
-                .map(|(_, login, tool)| format!("login-{login}__{tool}"))
-                .collect();
+            let on = expected.on(profile);
             let id = format!("profile-{profile}");
             assert_eq!(offered(&store, &id).await, on, "step {step}, {id}");
             let name = format!("login-{login}__{}", TOOLS[random.usize(..TOOLS.len())]);
@@ -650,5 +444,5 @@ async fn no_tool_is_ever_on_that_shouldnt_be() {
             );
         }
     }
-    assert!(profiles == 8 && !expected.on.is_empty());
+    assert!(profiles == 8 && !expected.off.is_empty());
 }

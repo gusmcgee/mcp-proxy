@@ -189,15 +189,15 @@ test("what was wrong with one address isn't said about another", async ({ page }
 for (const { found, says } of [
   {
     found: { needs: "nothing", tools: login("mail_home").tools },
-    says: "Only its Read tools will be on, 7 of 30. You turn on others on the profile's page.",
+    says: "Its 30 tools will all be on. You turn off the ones you don't want on the profile's page.",
   },
-  { found: WANTS_A_KEY, says: "Only its Read tools will be on. You turn on others on the profile's page." },
+  { found: WANTS_A_KEY, says: "All its tools will be on. You turn off the ones you don't want on the profile's page." },
   {
     found: { needs: "nothing", tools: [] },
-    says: "Only its Read tools will be on. You turn on others on the profile's page.",
+    says: "All its tools will be on. You turn off the ones you don't want on the profile's page.",
   },
 ] as const) {
-  test(`with ${found.tools?.length ?? "unknown"} tools, it says which will be on`, async ({ page }) => {
+  test(`with ${found.tools?.length ?? "unknown"} tools, it says that all will be on`, async ({ page }) => {
     await fake(page, { ...PROFILES(), found: { ...found, tools: found.tools && [...found.tools] } });
     await page.goto("/new-login");
     await check(page);

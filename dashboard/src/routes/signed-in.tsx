@@ -51,7 +51,6 @@ function Keep({ name, is_new, account, others, tools, keep }: Finished & { keep:
     () => api("POST /api/sign-ins/{id}/keep", { path: { id: keep } }),
     () => navigate({ to: "/logins", replace: true }),
   );
-  const reads = tools?.filter(({ effect }) => effect === "read").length;
 
   return (
     <div className="grid gap-4">
@@ -63,13 +62,7 @@ function Keep({ name, is_new, account, others, tools, keep }: Finished & { keep:
           <Doubt {...{ name, is_new, account, others }} />
         </dd>
         <dt>Tools</dt>
-        <dd>
-          {tools
-            ? is_new
-              ? `Only Read tools will be on, ${reads} of ${tools.length}`
-              : tools.length
-            : "Not known yet"}
-        </dd>
+        <dd>{tools ? (is_new ? `${tools.length}, switched on from the start` : tools.length) : "Not known yet"}</dd>
       </dl>
       <Problem error={error} />
       <div className="flex justify-end gap-2">

@@ -125,7 +125,6 @@ async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
         let added = add_server(&me, address, name, PROFILE).await;
         assert_eq!(added.status, 201, "{added:?}");
         answers += &added.text;
-        proxy.turn_on("send");
         let reply = proxy.call(&Call::new(name, "send", name)).await;
         assert!(reply.worked(), "{reply:?}");
     }
@@ -186,11 +185,10 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let added = add_server(&me, &server.url(), "notes", PROFILE).await;
     assert_eq!(added.status, 201, "{added:?}");
     let shown = me.api("GET", "/api/profiles", &Value::Null).await;
-    let login = json!({ "login": id_of(&me, "notes").await, "tools_on": ["search"] });
+    let login = json!({ "login": id_of(&me, "notes").await, "tools_on": ["delete", "delete_all", "search", "send", "visit"] });
     let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "logins": [login], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 
-    proxy.turn_on("send");
     let call = Call::new("notes", "send", "hello");
     let with_the_apps_own_key = proxy.call(&call).await;
     assert!(
@@ -459,7 +457,7 @@ async fn every_login_shows_its_tools() {
     ];
     store.save_tools(work, 0, &list).await.unwrap();
     let garden = store.profile(&garden.id).await.unwrap().unwrap();
-    assert!(garden.logins[0].tools_on.is_empty());
+    assert_eq!(garden.logins[0].tools_on, ["about", "remove", "send"]);
 
     let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await;
     let logins = all_logins(&proxy.signed_in().await).await;
@@ -493,8 +491,8 @@ async fn a_new_profile_has_the_logins_it_was_made_with() {
 
     let made = make(json!([work, home, work])).await;
     assert_eq!(made.status, 201, "its name isn't free: {made:?}");
-    let reads = |login| json!({ "login": login, "tools_on": ["search"] });
-    let expected = json!([reads(home), reads(work)]);
+    let all_on = |login| json!({ "login": login, "tools_on": ["search", "send"] });
+    let expected = json!([all_on(home), all_on(work)]);
     assert_eq!(made.message["logins"], expected);
     let id = made.message["id"].as_str().unwrap();
     assert_eq!(logins_of(me, id).await, expected);
@@ -509,7 +507,7 @@ async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
     assert_eq!(both.message["id"], PROFILE);
     assert_eq!(
         both.message["logins"],
-        json!([on(home, &["search"]), on(work, &["search"])])
+        json!([on(home, &["search", "send"]), on(work, &["search", "send"])])
     );
     for login in [work, home] {
         let login = login.to_string();
@@ -519,7 +517,7 @@ async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
 
     let one = set_logins(me, PROFILE, &[*work]).await;
     assert_eq!(one.message["logins"], json!([on(work, &["send"])]));
-    let changed = json!([on(home, &["search"]), on(work, &["send"])]);
+    let changed = json!([on(home, &["search", "send"]), on(work, &["send"])]);
     let again = set_logins(me, PROFILE, &[*home, *work]).await;
     assert_eq!(again.message["logins"], changed, "home starts anew");
     let elsewhere = logins_of(me, "another1").await;

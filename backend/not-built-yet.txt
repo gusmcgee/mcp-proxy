@@ -1,5 +1,2 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-examples::every_tool_is_on_at_first
-examples::a_new_tool_starts_on
-examples::a_switch_stays_as_i_left_it

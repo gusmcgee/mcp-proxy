@@ -14,10 +14,8 @@ async fn start(server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
 
 async fn start_on(database: Database, server: &TestServer, profiles: &[&str]) -> (Proxy, Session) {
     let login = |id| json!({ "label": id, "url": server.url(), "key": key_of(id) });
-    let profile = |id: &str| {
-        let on = json!({ id: ["delete", "send"] });
-        json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")), "tools": on })
-    };
+    let profile =
+        |id: &str| json!({ "id": id, "logins": [id], "key": key_of(&format!("app-{id}")) });
     let logins: Vec<_> = profiles.iter().map(|id| login(*id)).collect();
     let profiles: Vec<_> = profiles.iter().map(|id| profile(id)).collect();
     let proxy = Proxy::start_on(database, &json!({ "logins": logins, "profiles": profiles })).await;
@@ -328,18 +326,28 @@ async fn an_approval_names_the_tools_that_can_change_something() {
     let harmless_change = json!({ "readOnlyHint": false, "destructiveHint": false });
     server.says("save", harmless_change).await;
     let login = |id| json!({ "label": id, "url": server.url(), "key": key_of(id) });
-    let on = json!({ "work": ["save", "send"], "home": ["delete"] });
     let logins = ["work", "home"];
     let setup = json!({
         "logins": logins.map(login),
         "profiles": [
-            { "id": "garden", "logins": logins, "key": APP_KEY, "tools": on },
-            { "id": "kitchen", "logins": logins, "key": OTHER_APP_KEY, "tools": { "work": ["visit"] } },
+            { "id": "garden", "logins": logins, "key": APP_KEY },
+            { "id": "kitchen", "logins": logins, "key": OTHER_APP_KEY },
         ],
     });
     let proxy = Proxy::start_with(&setup).await;
     let me = proxy.signed_in().await;
     let url = proxy.profile_url("garden");
+    Proxy::tools_of(&url, APP_KEY).await;
+    for (profile, login, tools) in [
+        ("garden", "work", ["delete", "delete_all", "visit"]),
+        ("garden", "home", ["save", "send", "visit"]),
+        ("garden", "home", ["save", "send", "delete_all"]),
+        ("kitchen", "work", ["save", "send", "search"]),
+    ] {
+        for tool in tools {
+            proxy.turn_off(profile, login, tool);
+        }
+    }
     let on = Proxy::tools_of(&url, APP_KEY).await;
     let reads = ["home__search", "work__search"];
     let changes = ["home__delete", "work__save", "work__send"];

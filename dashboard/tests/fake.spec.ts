@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type * as Api from "../src/api.gen";
 import { fake, SECRET } from "./fake";
 import { login, LOGINS } from "./sample";
 
@@ -72,16 +73,18 @@ test("the stand-in behaves like the backend", async ({ page }) => {
 
   backend.logins = structuredClone(LOGINS.slice(3));
   const [calendar_home, calendar_work] = [login("calendar_home").id, login("calendar_work").id];
-  const reads = ["find_free_time", "get_event", "list_calendars", "list_events", "search_events"];
+  const all = login("calendar_home").tools.map(({ name }) => name);
   expect(await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_home] })).toEqual([
     200,
-    { ...made, logins: [{ login: calendar_home, tools_on: reads }] },
+    { ...made, logins: [{ login: calendar_home, tools_on: all }] },
   ]);
-  const switches = { on: ["invite"], off: reads.slice(1) };
-  expect(await ask("PUT", `/api/profiles/trip/logins/${calendar_home}/tools`, switches)).toEqual([204, ""]);
+  const switchTools = (switches: Api.Switches) =>
+    ask("PUT", `/api/profiles/trip/logins/${calendar_home}/tools`, switches);
+  expect(await switchTools({ on: [], off: all.slice(1) })).toEqual([204, ""]);
+  expect(await switchTools({ on: ["invite"], off: [] })).toEqual([204, ""]);
   await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_work, calendar_home] });
   expect(backend.profiles[0]!.logins).toEqual([
-    { login: calendar_work, tools_on: reads },
+    { login: calendar_work, tools_on: all },
     { login: calendar_home, tools_on: ["find_free_time", "invite"] },
   ]);
 

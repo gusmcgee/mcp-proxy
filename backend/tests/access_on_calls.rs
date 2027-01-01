@@ -560,7 +560,6 @@ async fn a_tool_that_needs_more_access_ends_nothing() {
     })
     .await;
     let work = it.add("work", "work").await;
-    it.proxy.turn_on("send");
     assert!(it.search("work", "before").await.worked());
     let before = it.access_of(work).await;
     for _ in 0..2 {
@@ -628,7 +627,6 @@ async fn an_answer_to_a_question_goes_out_with_new_access() {
     })
     .await;
     it.add("work", "work").await;
-    it.proxy.turn_on("delete_all");
     let app = OldApp::open(&it.proxy, APP_KEY).await;
     let mut call = app.begin(&Call::new("work", "delete_all", "old")).await;
     for round in 1..=2 {
@@ -694,7 +692,6 @@ async fn a_tool_forbidden_without_a_reason_ends_nothing() {
     })
     .await;
     it.add("work", "work").await;
-    it.proxy.turn_on("send");
     it.server.lie(json!({ "challenge": false })).await;
     let send = it.proxy.call(&Call::new("work", "send", "more")).await;
     assert!(why(&send).contains("enough access"), "{send:?}");
@@ -711,7 +708,6 @@ async fn a_server_cant_ask_for_endless_access() {
     })
     .await;
     let work = it.add("work", "work").await;
-    it.proxy.turn_on("send");
     let send = it.proxy.call(&Call::new("work", "send", "more")).await;
     assert!(why(&send).contains("enough access"), "{send:?}");
     assert_eq!(saved(&it.store, work).await.asked.untried, scopes[..50]);
@@ -750,7 +746,6 @@ async fn an_app_never_gets_the_secrets_of_a_sign_in() {
     new.credential = Credential::SignIn(Box::new(sign_in));
     it.store.add_login(&new).await.unwrap().unwrap();
     it.proxy.tools().await;
-    it.proxy.turn_on("send");
 
     let text = secrets.join(", ");
     let script = json!({

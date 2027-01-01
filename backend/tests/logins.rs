@@ -94,8 +94,9 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
     });
     let login = it.added(&url, "mail", new).await;
     let tools = login["tools"].as_array().unwrap();
-    let names: Vec<_> = tools.iter().map(|tool| &tool["name"]).collect();
-    assert_eq!(names, ["delete", "delete_all", "search", "send", "visit"]);
+    let shown: Vec<_> = tools.iter().map(|tool| &tool["name"]).collect();
+    let names = ["delete", "delete_all", "search", "send", "visit"];
+    assert_eq!(shown, names);
     let expected = json!({
         "id": login["id"],
         "name": "mail",
@@ -110,8 +111,9 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
     assert_eq!(login, expected);
     assert_eq!(it.logins().await, json!([expected]));
 
-    assert_eq!(it.proxy.tools().await, ["mail__search"]);
-    assert_eq!(it.tools_of_the_other_profile().await, ["mail__search"]);
+    let offered = names.map(|name| format!("mail__{name}"));
+    assert_eq!(it.proxy.tools().await, offered);
+    assert_eq!(it.tools_of_the_other_profile().await, offered);
     let works = it.search("mail", "invoice").await;
     assert!(works.worked(), "{works:?}");
     let other = it.other_profile();
@@ -369,9 +371,10 @@ async fn a_deleted_login_leaves_nothing_behind() {
     let new =
         json!({ "key": key_of("work"), "note": "Gone soon", "profiles": [PROFILE, "another1"] });
     let stays = it.added(&server.url(), "stays", new.clone()).await;
+    let its_tools = it.proxy.tools().await;
     let before = it.proxy.stored();
     let login = it.added(&server.url(), "mail", new.clone()).await;
-    it.proxy.turn_on("send");
+    it.proxy.turn_off(PROFILE, "mail", "send");
     assert!(it.search("mail", "before").await.worked());
 
     let deleted = it.delete(&login).await;
@@ -383,7 +386,7 @@ async fn a_deleted_login_leaves_nothing_behind() {
         it.proxy.tools().await,
         it.tools_of_the_other_profile().await,
     ] {
-        assert_eq!(tools, ["stays__search", "stays__send"]);
+        assert_eq!(tools, its_tools);
     }
     assert_eq!(it.logins().await, json!([stays]));
     let sealed = |stored: &str| stored.matches(r"\\x").count();
@@ -398,9 +401,8 @@ async fn a_deleted_login_leaves_nothing_behind() {
     let again = json!({ "key": key_of("work"), "profiles": [PROFILE] });
     it.added(&server.url(), "mail", again).await;
     let tools = it.proxy.tools().await;
-    assert_eq!(tools, ["mail__search", "stays__search", "stays__send"]);
-    let elsewhere = it.tools_of_the_other_profile().await;
-    assert_eq!(elsewhere, ["stays__search", "stays__send"]);
+    assert!(tools.contains(&"mail__send".to_owned()), "{tools:?}");
+    assert_eq!(it.tools_of_the_other_profile().await, its_tools);
 }
 
 #[tokio::test]

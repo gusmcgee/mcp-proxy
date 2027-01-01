@@ -3,20 +3,17 @@ use super::{
     logins::{Login, LoginRow},
 };
 use crate::clock;
-use anyhow::Context;
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgTransaction, types::Json};
 use std::collections::BTreeMap;
-use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 pub struct Route {
     pub login: Login,
     pub name_on_server: String,
     pub wants_headers: bool,
-    pub listed_at: Option<OffsetDateTime>,
 }
 
 pub enum Found {
@@ -32,7 +29,6 @@ struct FoundRow {
     name: String,
     wants_headers: bool,
     switched_on: bool,
-    tools_read_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
@@ -119,7 +115,6 @@ impl Store {
         }
 
         let mut change = self.pool.begin().await?;
-        lock_switches(&mut change, login).await?;
         let saved = sqlx::query(
             "update logins
              set tools_read = true, tools_read_at = $2, problem = nullif(problem, 'no_answer')
@@ -133,25 +128,6 @@ impl Store {
         if saved.rows_affected() == 0 {
             return Ok(());
         }
-        sqlx::query(
-            "delete from tool_switches using unnest($2::text[], $3::text[]) as now (name, effect)
-             where login_id = $1 and tool = now.name and was_read_only and now.effect <> 'read'",
-        )
-        .bind(login)
-        .bind(&names)
-        .bind(&effects)
-        .execute(&mut *change)
-        .await?;
-        sqlx::query(
-            "update tool_switches set was_read_only = true
-             from unnest($2::text[], $3::text[]) as now (name, effect)
-             where login_id = $1 and tool = now.name and not was_read_only and now.effect = 'read'",
-        )
-        .bind(login)
-        .bind(&names)
-        .bind(&effects)
-        .execute(&mut *change)
-        .await?;
         sqlx::query(
             "update tools set listed = false where login_id = $1 and listed and name <> all($2)",
         )
@@ -175,7 +151,6 @@ impl Store {
         .bind(wants)
         .execute(&mut *change)
         .await?;
-        switch_on_what_reads(&mut change, login).await?;
         change.commit().await?;
         Ok(())
     }
@@ -186,8 +161,6 @@ impl Store {
         profile: &str,
         login: i64,
     ) -> anyhow::Result<()> {
-        let has_a_list = lock_switches(change, login).await?;
-        let has_a_list = has_a_list.context("the login is gone")?;
         sqlx::query(
             "insert into profile_logins (profile_id, login_id) values ($1, $2)
              on conflict do nothing",
@@ -196,9 +169,6 @@ impl Store {
         .bind(login)
         .execute(&mut **change)
         .await?;
-        if has_a_list {
-            switch_on_what_reads(change, login).await?;
-        }
         Ok(())
     }
 
@@ -215,22 +185,21 @@ impl Store {
         }
         let mut change = self.pool.begin().await?;
         let can_switch: Option<bool> = sqlx::query_scalar(
-            "select $3::text[] <@ array(select name from tools where login_id = id and listed)
+            "select $3::text[] || $4::text[] <@ array(select name from tools where login_id = id)
              from logins join profile_logins on login_id = id
              where profile_id = $1 and id = $2 for update of logins",
         )
         .bind(profile)
         .bind(login)
         .bind(on)
+        .bind(off)
         .fetch_optional(&mut *change)
         .await?;
         if can_switch != Some(true) {
             return Ok(false);
         }
         sqlx::query(
-            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
-             select $1, $2, name, effect = 'read' from tools
-             where login_id = $2 and name = any($3) on conflict do nothing",
+            "delete from tools_off where profile_id = $1 and login_id = $2 and tool = any($3)",
         )
         .bind(profile)
         .bind(login)
@@ -238,7 +207,8 @@ impl Store {
         .execute(&mut *change)
         .await?;
         sqlx::query(
-            "delete from tool_switches where profile_id = $1 and login_id = $2 and tool = any($3)",
+            "insert into tools_off (profile_id, login_id, tool) select $1, $2, unnest($3::text[])
+             on conflict do nothing",
         )
         .bind(profile)
         .bind(login)
@@ -247,24 +217,6 @@ impl Store {
         .await?;
         change.commit().await?;
         Ok(true)
-    }
-
-    pub async fn switch_on_before_any_list(
-        &self,
-        profile: &str,
-        label: &str,
-        tools: &[String],
-    ) -> anyhow::Result<()> {
-        sqlx::query(
-            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
-             select $1, id, unnest($3::text[]), false from logins where label = $2",
-        )
-        .bind(profile)
-        .bind(label)
-        .bind(tools)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Found> {
@@ -283,13 +235,13 @@ impl Store {
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, tools_read_at, name, wants_headers,
-                    tool is not null as switched_on
+                    tools_read_at is not null as tools_read, access_version, name, wants_headers,
+                    tool is null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
-             left join tool_switches on tool_switches.profile_id = profile_logins.profile_id
-               and tool_switches.login_id = id and tool = name
+             left join tools_off on tools_off.profile_id = profile_logins.profile_id
+               and tools_off.login_id = id and tool = name
              where profile_logins.profile_id = $1 and listed and label || '__' || name = $2",
         )
         .bind(profile)
@@ -304,7 +256,6 @@ impl Store {
             login: self.login(row.login)?,
             name_on_server: row.name,
             wants_headers: row.wants_headers,
-            listed_at: row.tools_read_at,
         })
     }
 
@@ -316,11 +267,11 @@ impl Store {
                from logins
                join profile_logins on profile_logins.login_id = id
                join tools on tools.login_id = id
-               left join tool_switches on tool_switches.profile_id = profile_logins.profile_id
-                 and tool_switches.login_id = id and tool = name
+               left join tools_off on tools_off.profile_id = profile_logins.profile_id
+                 and tools_off.login_id = id and tool = name
                where profile_logins.profile_id = $1 and listed
              ) as of_this_profile
-             where tool is not null and definition is not null and logins_with_it = 1
+             where tool is null and definition is not null and logins_with_it = 1
              order by label, name",
         )
         .bind(profile)
@@ -336,41 +287,18 @@ impl Store {
     pub async fn can_change(&self, profile: &str) -> anyhow::Result<Vec<String>> {
         let names = sqlx::query_scalar(
             "select distinct label || '__' || name as shown from logins
+             join profile_logins on profile_logins.login_id = id
              join tools on tools.login_id = id
-             join tool_switches on tool_switches.login_id = id and tool = name
-             where profile_id = $1 and listed and effect <> 'read' order by shown",
+             left join tools_off on tools_off.profile_id = profile_logins.profile_id
+               and tools_off.login_id = id and tool = name
+             where profile_logins.profile_id = $1 and tool is null and listed and effect <> 'read'
+             order by shown",
         )
         .bind(profile)
         .fetch_all(&self.pool)
         .await?;
         Ok(names)
     }
-}
-
-async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<Option<bool>> {
-    let has_a_list =
-        sqlx::query_scalar("select tools_read_at is not null from logins where id = $1 for update")
-            .bind(login)
-            .fetch_optional(&mut **change)
-            .await?;
-    Ok(has_a_list)
-}
-
-async fn switch_on_what_reads(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<()> {
-    sqlx::query(
-        "insert into tool_switches (profile_id, login_id, tool, was_read_only)
-         select profile_id, login_id, name, true from profile_logins join tools using (login_id)
-         where login_id = $1 and not started and effect = 'read' and listed
-         on conflict do nothing",
-    )
-    .bind(login)
-    .execute(&mut **change)
-    .await?;
-    sqlx::query("update profile_logins set started = true where login_id = $1 and not started")
-        .bind(login)
-        .execute(&mut **change)
-        .await?;
-    Ok(())
 }
 
 fn holds_a_zero(value: &Value) -> bool {

@@ -129,10 +129,11 @@ impl Store {
                array(select jsonb_build_object(
                        'login', login_id,
                        'tools_on', array(
-                         select tool from tool_switches
-                         join tools on tools.login_id = tool_switches.login_id and tools.name = tool
-                         where profile_id = profiles.id and tool_switches.login_id = logins.id
-                           and listed order by tool))
+                         select tools.name from tools
+                         left join tools_off on tools_off.profile_id = profiles.id
+                           and tools_off.login_id = logins.id and tool = tools.name
+                         where tools.login_id = logins.id and listed and tool is null
+                         order by tools.name))
                      from profile_logins join logins on logins.id = login_id
                      where profile_id = profiles.id order by label) as logins
              from profiles where $1 is null or id = $1 order by shown",
