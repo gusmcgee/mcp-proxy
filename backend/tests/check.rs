@@ -100,6 +100,30 @@ async fn only_plain_localhost_leads_to_this_computer() {
 }
 
 #[tokio::test]
+async fn a_server_on_localhost_cant_lead_elsewhere_or_look_as_if_it_was_off() {
+    let forwarder = Forwarder::start().await;
+    let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
+    let trap = Trap::set().await;
+    let server = odd_server_at("127.0.0.1").await;
+    for (how, expected) in [
+        (
+            format!("localhost:{}/mcp", trap.port),
+            "leads to another one",
+        ),
+        (
+            format!("{}:{}/mcp", outside(), trap.port),
+            "leads to another one",
+        ),
+        ("503".into(), "This server can't be reached"),
+        ("504".into(), "This server can't be reached"),
+    ] {
+        let reason = reason(&clients, &format!("{server}/{how}")).await;
+        assert!(reason.contains(expected), "{how}: {reason}");
+    }
+    assert_eq!(trap.sprung(), 0);
+}
+
+#[tokio::test]
 async fn a_saved_address_cant_lead_to_this_computer_by_another_name() {
     let trap = Trap::set().await;
     let start = async |hosts: &[&str]| {
@@ -172,6 +196,7 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         "404" => StatusCode::NOT_FOUND.into_response(),
         "502" => StatusCode::BAD_GATEWAY.into_response(),
         "503" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        "504" => StatusCode::GATEWAY_TIMEOUT.into_response(),
         "html" => Html("<h1>Welcome</h1>").into_response(),
         "half" => half("application/json"),
         "half/stream" => half("text/event-stream"),
