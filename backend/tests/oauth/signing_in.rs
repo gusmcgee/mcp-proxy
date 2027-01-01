@@ -534,7 +534,7 @@ impl WithAccounts {
         json!({
             "iss": self.at.here,
             "aud": self.at.own("app"),
-            "sub": self.at.own("1"),
+            "sub": self.at.own("me"),
             "exp": OffsetDateTime::now_utc().unix_timestamp() + 3600,
             "nonce": self.nonce,
             "email": self.work(),
@@ -561,7 +561,7 @@ impl WithAccounts {
     fn known(&self, shown: &str) -> Option<Account> {
         let account = Account {
             issuer: self.at.here.clone(),
-            subject: self.at.own("1"),
+            subject: self.at.own("me"),
             shown: shown.into(),
         };
         Some(account)
@@ -639,7 +639,7 @@ async fn else_the_server_is_asked_who_signed_in() {
         "/who",
         &json!({
             "iss": "https://example.com",
-            "sub": at.own("1"),
+            "sub": at.own("me"),
             "email": "home@example.com",
         }),
     );
@@ -652,26 +652,26 @@ async fn else_the_server_is_asked_who_signed_in() {
         who.account(&claims).await.unwrap(),
         who.known("home@example.com")
     );
-    let upper = at.own("1").to_uppercase();
+    let upper = at.own("me").to_uppercase();
     for other in ["2", &upper] {
         at.says(
             "/who",
             &json!({ "sub": other, "email": "other@example.com" }),
         );
         let account = who.account(&claims).await.unwrap();
-        assert_eq!(account, who.known(&at.own("1")));
+        assert_eq!(account, who.known(&at.own("me")));
     }
     claims["name"] = json!("Work");
-    at.says("/who", &json!({ "sub": at.own("1") }));
+    at.says("/who", &json!({ "sub": at.own("me") }));
     assert_eq!(who.account(&claims).await.unwrap(), who.known("Work"));
     claims["name"] = Value::Null;
     at.answers("/who", 503, "");
-    assert_eq!(who.account(&claims).await.unwrap(), who.known(&at.own("1")));
+    assert_eq!(who.account(&claims).await.unwrap(), who.known(&at.own("me")));
     at.says("/token", &tokens(at));
     assert_eq!(signed_in(at, &who.once).await.unwrap_err(), Wrong::NoAnswer);
 
     for refused in [307, 401, 403] {
-        at.answers("/who", refused, &json!({ "sub": at.own("1") }).to_string());
+        at.answers("/who", refused, &json!({ "sub": at.own("me") }).to_string());
         let found = signed_in(at, &who.once).await.unwrap();
         assert_eq!(found.account, None, "{refused}");
     }
@@ -741,7 +741,7 @@ async fn an_accounts_name_is_safe_to_show() {
             json!(null),
             "ü".repeat(100),
         ),
-        (json!(7), json!(null), json!(null), who.at.own("1")),
+        (json!(7), json!(null), json!(null), who.at.own("me")),
     ] {
         let mut claims = who.claims();
         claims["email"] = email;
