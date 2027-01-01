@@ -17,7 +17,7 @@ use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;
 use tokio::time::timeout;
 
-pub use clients::{always_means_this_machine, client};
+pub use clients::{Clients, NotAllowed, always_means_this_machine, client};
 pub use failure::{Failure, explain_failure, failed, never_connected, unanswered};
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;

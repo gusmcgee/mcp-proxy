@@ -7,6 +7,7 @@ mod check;
 mod common;
 mod examples;
 mod forward;
+mod oauth;
 mod password;
 mod profiles;
 mod prompts;
