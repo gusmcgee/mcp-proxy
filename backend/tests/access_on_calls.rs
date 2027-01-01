@@ -539,10 +539,10 @@ async fn a_tool_that_needs_more_access_ends_nothing() {
         assert!(why(&send).contains("enough access"), "{send:?}");
         assert!(says_to_sign_in(&send, "work"), "{send:?}");
         let now = wait_for("The wanted access", async || {
-            Some(saved(&it.store, work).await).filter(|now| !now.asked.more.is_empty())
+            Some(saved(&it.store, work).await).filter(|now| !now.asked.untried.is_empty())
         })
         .await;
-        assert_eq!(now.asked.more, ["send-messages"]);
+        assert_eq!(now.asked.untried, ["send-messages"]);
         assert_eq!(access(&now), before);
     }
     assert_eq!(it.server.renewals().await, 0);
@@ -551,7 +551,7 @@ async fn a_tool_that_needs_more_access_ends_nothing() {
     assert!(it.search("work", "after").await.worked());
     let now = saved(&it.store, work).await;
     assert_ne!(access(&now), before);
-    assert_eq!(now.asked.more, ["send-messages"]);
+    assert_eq!(now.asked.untried, ["send-messages"]);
 }
 
 #[tokio::test]
@@ -564,7 +564,7 @@ async fn a_renewal_keeps_what_else_was_saved_meanwhile() {
     let meanwhile = async {
         it.renewal_number(1).await;
         let (mut now, version) = it.store.sign_in(work).await.unwrap().unwrap();
-        now.asked.more.push("send-messages".into());
+        now.asked.untried.push("send-messages".into());
         assert!(it.store.save_sign_in(work, version, &now).await.unwrap());
         it.server.release_renewals().await;
     };
@@ -572,7 +572,7 @@ async fn a_renewal_keeps_what_else_was_saved_meanwhile() {
     assert!(reply.worked(), "{reply:?}");
     let now = saved(&it.store, work).await;
     assert_ne!(access(&now), before);
-    assert_eq!(now.asked.more, ["send-messages"]);
+    assert_eq!(now.asked.untried, ["send-messages"]);
 
     let before = access(&now).to_owned();
     it.both_wait_an_hour().await;
@@ -685,7 +685,7 @@ async fn a_server_cant_ask_for_endless_access() {
     it.proxy.turn_on("send");
     let send = it.proxy.call(&Call::new("work", "send", "more")).await;
     assert!(why(&send).contains("enough access"), "{send:?}");
-    assert_eq!(saved(&it.store, work).await.asked.more, scopes[..50]);
+    assert_eq!(saved(&it.store, work).await.asked.untried, scopes[..50]);
 }
 
 #[tokio::test]
