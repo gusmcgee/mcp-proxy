@@ -151,6 +151,7 @@ async fn what_the_information_says_is_kept() {
         prompts: vec![],
         needs_secret: false,
         secret_in: SecretIn::Header,
+        answered_at_home: false,
     };
     assert_eq!(plain, expected);
 

@@ -54,7 +54,7 @@ async fn only_servers_on_localhost_are_reached_through_the_forwarder() {
         let server = url(&format!("http://{host}:{port}/"));
         for client in [
             clients.for_server(&server).unwrap(),
-            clients.for_sign_in(&server, &server).await.unwrap(),
+            clients.for_sign_in(&server, false, &server).await.unwrap(),
         ] {
             let answer = client.get(server.clone()).send().await.unwrap();
             assert_eq!(answer.text().await.unwrap(), "here", "{server}");
@@ -67,7 +67,7 @@ async fn only_servers_on_localhost_are_reached_through_the_forwarder() {
     let server = url(&format!("http://{outside}:{port}/"));
     for client in [
         clients.for_server(&server).unwrap(),
-        clients.for_sign_in(&server, &server).await.unwrap(),
+        clients.for_sign_in(&server, true, &server).await.unwrap(),
     ] {
         let answer = client.get(server.clone()).send().await.unwrap();
         assert_eq!(answer.text().await.unwrap(), "elsewhere");
@@ -89,11 +89,13 @@ async fn no_redirect_is_followed_while_signing_in() {
             .route("/new", get(async || "new"));
         let port = answers_on(address, moved).await;
         let server = url(&format!("http://{host}:{port}/"));
-        for (signs_in_to, at) in [
-            (server.clone(), server.clone()),
-            (on_the_internet.clone(), also_on_the_internet.clone()),
+        for (signs_in_to, answered_at_home, at) in [
+            (&server, true, &server),
+            (&on_the_internet, false, &also_on_the_internet),
+            (&on_the_internet, false, &on_the_internet),
         ] {
-            let client = clients.for_sign_in(&signs_in_to, &at).await.unwrap();
+            let client = clients.for_sign_in(signs_in_to, answered_at_home, at);
+            let client = client.await.unwrap();
             let answer = client.get(server.clone()).send().await.unwrap();
             assert_eq!(answer.status(), 307, "{signs_in_to} to {server}");
         }
