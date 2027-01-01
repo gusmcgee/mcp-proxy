@@ -74,20 +74,16 @@ export function LoginRow({
       <p className="text-right text-muted-foreground max-lg:col-start-2 max-lg:row-start-2 lg:hidden">
         {tools.length > 0 ? summary.join(", ") || "No tools on" : "No tools yet"}
       </p>
-      <div className="relative -my-px self-center max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1">
+      <div className="relative -my-px self-center justify-self-end max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1">
         <Menu label={`More for ${name}`}>
-          {counts.map(({ effect, title, names, off, on }) =>
-            off.length > 0 && effect !== "delete" ? (
-              <MenuItem key={title} onPick={() => send({ on: off })}>
-                Turn on all {title} tools
-              </MenuItem>
-            ) : (
-              on > 0 && (
-                <MenuItem key={title} onPick={() => send({ off: names })}>
-                  Turn off all {title} tools
+          {counts.map(
+            ({ effect, title, off }) =>
+              off.length > 0 &&
+              effect !== "delete" && (
+                <MenuItem key={title} onPick={() => send({ on: off })}>
+                  Turn on all {title} tools
                 </MenuItem>
-              )
-            ),
+              ),
           )}
           <MenuItem onPick={() => setLeaving(true)}>Take out of this profile</MenuItem>
         </Menu>
@@ -107,7 +103,7 @@ export function LoginRow({
         }
         onClose={() => setLeaving(false)}
       >
-        <p>Apps with this profile lose its tools. If you add it again, only its Read tools are on.</p>
+        <p className="text-pretty">Apps lose its tools. If you add it again, only its Read tools are on.</p>
       </Dialog>
     </li>
   );

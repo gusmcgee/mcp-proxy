@@ -6,7 +6,7 @@ import { Button } from "../components/button";
 import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
-import { columnsFor, EFFECTS, type Login, type LoginHere, loginsOf, shortAddress, withSharedTools } from "./logins";
+import { columnsFor, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
 import { Tools } from "./tools";
 
 export function Profile({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
@@ -47,12 +47,12 @@ function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[]
   const [opened, setOpened] = useState<number[]>([]);
   const columns = columnsFor(logins);
   const heads = [
-    ["Login", "minmax(0,3fr)"],
-    ["Server", "minmax(0,4fr)"],
-    ...(columns.account ? [["Account", "minmax(0,4fr)"]] : []),
-    ...(columns.problem ? [["Problem", "minmax(150px,2fr)"]] : []),
+    ["Login", "minmax(0,200px)"],
+    ["Server", "minmax(0,280px)"],
+    ...(columns.account ? [["Account", "minmax(0,280px)"]] : []),
+    ...(columns.problem ? [["Problem", "150px"]] : []),
     ...EFFECTS.map(({ title }) => [title, "max-content"]),
-    ["", "max-content"],
+    ["", "1fr"],
   ];
   return (
     <div className="lg:grid lg:gap-x-4" style={{ gridTemplateColumns: heads.map(([, width]) => width).join(" ") }}>
@@ -61,14 +61,14 @@ function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[]
           <span key={head}>{head}</span>
         ))}
       </div>
-      {withSharedTools(logins).map((group) => {
+      {inOrderByServer(logins).map((group) => {
         const ids = group.map(({ id }) => id);
         const open = opened.some((id) => ids.includes(id));
         const openOrClose = () => setOpened(open ? opened.filter((id) => !ids.includes(id)) : [...opened, ...ids]);
         return (
           <div
-            key={ids[0]}
-            className={`lg:col-span-full lg:grid lg:grid-cols-subgrid ${open ? "my-2 panel" : "mx-px border-b border-border hover:bg-card"}`}
+            key={Math.min(...ids)}
+            className={`lg:col-span-full lg:grid lg:grid-cols-subgrid ${open ? "my-2 panel lg:[.panel+&]:mt-0" : "mx-px border-b border-border hover:bg-card"}`}
           >
             <div className="relative lg:col-span-full lg:grid lg:grid-cols-subgrid">
               <ul

@@ -22,9 +22,16 @@ export function Tools({ profile, logins }: { profile: string; logins: LoginHere[
             style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}
           >
             {columns.map(({ title, rows, startsAt }, i) => (
-              <div key={`${title} ${startsAt}`} className={i > 0 && startsAt === 0 ? "border-l border-border" : ""}>
-                <Column title={title} rows={rows} first={startsAt === 0} cut={fit === 1} {...{ profile, logins }} />
-              </div>
+              <Column
+                key={`${title} ${startsAt}`}
+                title={title}
+                rows={rows}
+                first={startsAt === 0}
+                line={startsAt === 0 && i > 0}
+                wrap={fit === 1}
+                profile={profile}
+                logins={logins}
+              />
             ))}
           </div>
         );
@@ -37,35 +44,38 @@ function Column({
   title,
   rows,
   first,
-  cut,
+  line,
+  wrap,
   profile,
   logins,
 }: {
   title: string;
   rows: Row[];
   first: boolean;
-  cut: boolean;
+  line: boolean;
+  wrap: boolean;
   profile: string;
   logins: LoginHere[];
 }) {
   const names = withoutTheSameStart(logins.map(({ name }) => name));
+  const longest = Math.max(...names.map((name) => name.length));
+  const apart = `minmax(40px, max(48px, ${longest}ch + 12px)) `.repeat(logins.length - 1);
   return (
     <div
       data-column
-      className={`grid w-max content-start gap-x-2.5 px-3 ${cut ? "max-w-full" : ""}`}
-      style={{
-        gridTemplateColumns: `repeat(${logins.length}, minmax(auto, max-content)) minmax(${cut ? "50%" : 0}, 1fr)`,
-      }}
+      className={`grid content-start px-3 ${line ? "border-l border-border" : ""} ${wrap ? "wrap-anywhere" : "whitespace-nowrap"}`}
+      style={{ gridTemplateColumns: `${apart} minmax(auto, max-content) minmax(${wrap ? "50%" : 0}, 1fr)` }}
     >
       <div className="col-span-full grid min-h-6 grid-cols-subgrid items-center">
         {logins.length > 1 &&
           names.map((name) => (
-            <span key={name} className="pr-3 text-hint wrap-anywhere text-muted-foreground nth-last-2:pr-0">
+            <span key={name} className="text-hint text-muted-foreground">
               {name}
             </span>
           ))}
         <span
-          className={`${logins.length > 1 ? "" : "col-span-full"} ${first ? "font-semibold" : "text-muted-foreground"}`}
+          data-whole
+          className={`justify-self-start ${logins.length > 1 ? "pl-2.5" : "col-span-full"} ${first ? "font-semibold" : "text-muted-foreground"}`}
         >
           {title}
         </span>
@@ -89,7 +99,11 @@ function Column({
                 <span key={login.id} />
               ),
             )}
-            <span title={row.description || undefined} className="font-mono text-xs wrap-anywhere">
+            <span
+              data-whole
+              title={row.description || undefined}
+              className="justify-self-start pl-2.5 font-mono text-xs"
+            >
               {row.name}
             </span>
           </li>
@@ -136,17 +150,21 @@ function intoColumns(groups: { title: string; rows: Row[] }[], fit: number) {
   });
 }
 
+const PADDING = 13;
+
 function useColumnsThatFit() {
   const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
   useLayoutEffect(() => {
-    const columns = [...box.current!.querySelectorAll<HTMLElement>("[data-column]")];
+    const names = [...box.current!.querySelectorAll("[data-whole]")];
     const measure = () => {
-      const widest = Math.max(...columns.map((column) => column.getBoundingClientRect().width));
-      setFit(Math.max(1, Math.floor(box.current!.clientWidth / Math.ceil(widest + 1))));
+      const ends = names.map(
+        (name) => name.getBoundingClientRect().right - name.closest("[data-column]")!.getBoundingClientRect().left,
+      );
+      setFit(Math.max(1, Math.floor(box.current!.clientWidth / (Math.max(...ends) + PADDING))));
     };
     const observer = new ResizeObserver(measure);
-    for (const element of [box.current!, ...columns]) observer.observe(element);
+    for (const element of [box.current!, ...names]) observer.observe(element);
     measure();
     return () => observer.disconnect();
   });

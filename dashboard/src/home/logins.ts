@@ -26,21 +26,17 @@ export const columnsFor = (logins: Login[]) => ({
   problem: logins.some(({ problem }) => problem),
 });
 
-export const inOrder = <One extends Login>(logins: One[]) =>
-  logins.toSorted((a, b) => Number(!a.problem) - Number(!b.problem) || (a.name < b.name ? -1 : 1));
-
 export function loginsOf(profile: Api.Profile, logins: Login[]): LoginHere[] {
-  return inOrder(
-    logins.flatMap((login) => {
-      const here = profile.logins.find((one) => one.login === login.id);
-      return here ? [{ ...login, on: here.tools_on }] : [];
-    }),
-  );
+  return logins.flatMap((login) => {
+    const here = profile.logins.find((one) => one.login === login.id);
+    return here ? [{ ...login, on: here.tools_on }] : [];
+  });
 }
 
-export function withSharedTools(logins: LoginHere[]) {
-  const groups: LoginHere[][] = [];
-  for (const login of logins) {
+export function inOrderByServer<One extends Login>(logins: One[]) {
+  const problemsFirst = (a: One, b: One) => Number(!a.problem) - Number(!b.problem);
+  const groups: One[][] = [];
+  for (const login of logins.toSorted((a, b) => problemsFirst(a, b) || (a.name < b.name ? -1 : 1))) {
     const names = new Set(login.tools.map(({ name }) => name));
     const shared = groups.find(
       ([first]) => first!.server === login.server && first!.tools.some(({ name }) => names.has(name)),

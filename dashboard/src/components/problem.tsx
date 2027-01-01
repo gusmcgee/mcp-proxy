@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Refused } from "../api";
 
 function Sign() {
@@ -18,7 +19,7 @@ export function Warning({ children }: { children: string }) {
   );
 }
 
-export function Problem({ error, what = "" }: { error: Error | null; what?: string }) {
+export function Problem({ error, what = "" }: { error: Error | null; what?: ReactNode }) {
   const sessionEnded = error instanceof Refused && error.status === 401;
   if (!error || sessionEnded) return null;
   return (

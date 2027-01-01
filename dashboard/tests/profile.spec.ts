@@ -5,6 +5,7 @@ import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
 import { inProfile, LOGINS, login, profile as made, PROFILES } from "./sample";
 
+const IN_ORDER = ["desktop", "mail_club", "mail_work", "mail_home", "calendar_home", "calendar_work", "desktop_old"];
 const SAMPLE = { logins: LOGINS, profiles: PROFILES };
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -73,15 +74,7 @@ test("logins with a problem come first, then by name, and those of one server st
   const order = await page
     .getByRole("button", { name: /^More for / })
     .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")!.replace("More for ", "")));
-  expect(order).toEqual([
-    "desktop",
-    "mail_club",
-    "mail_work",
-    "mail_home",
-    "calendar_home",
-    "calendar_work",
-    "desktop_old",
-  ]);
+  expect(order).toEqual(IN_ORDER);
 });
 
 test("accounts and problems that no login has take no column", async ({ page }) => {
@@ -258,7 +251,6 @@ test("a login's menu turns on all tools that read or change, never those that de
   await expect(page.getByRole("menuitem")).toHaveText([
     "Turn on all Read tools",
     "Turn on all Change tools",
-    "Turn off all Delete or overwrite tools",
     "Take out of this profile",
   ]);
   await item(page, "Turn on all Change tools").click();
@@ -270,9 +262,7 @@ test("a login's menu turns on all tools that read or change, never those that de
   ]);
 
   await button(page, "More for calendar_home").click();
-  await item(page, "Turn off all Change tools").click();
-  await expect(row(page, "calendar_home")).toContainText("0 of 4");
-  await expect(row(page, "calendar_home")).toContainText("1 of 3");
+  await expect(page.getByRole("menuitem")).toHaveText(["Turn on all Read tools", "Take out of this profile"]);
 });
 
 test("a whole group that couldn't be turned on says so at its login", async ({ page }) => {
@@ -343,6 +333,8 @@ test("a new profile starts with the logins picked for it", async ({ page }) => {
   await page.goto("/");
   await button(page, "New profile").click();
   await page.getByLabel("Profile name").fill("trip");
+  const order = page.getByRole("checkbox").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+  expect(await order).toEqual(IN_ORDER);
   await page.getByRole("group", { name: "Logins" }).getByRole("checkbox", { name: "calendar_home" }).check();
   await button(page, "Make profile").click();
   await expect(row(page, "calendar_home")).toContainText("5 of 5");
@@ -410,6 +402,25 @@ test("a column that wouldn't make the list shorter is left out", async ({ page }
   await button(page, "desktop_old").click();
   await expect(page.getByRole("switch")).toHaveCount(1);
   expect(await columnsOfTools(page)).toBe(1);
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("the switches of three logins line up under whole names", async ({ page }) => {
+    await fake(page, SAMPLE);
+    await page.goto("/");
+    await button(page, "mail_home").tap();
+    for (const name of ["_club", "_work", "_home"]) {
+      const places = await page
+        .getByText(name, { exact: true })
+        .evaluateAll((all) => all.map((one) => [one.getBoundingClientRect().x, one.getBoundingClientRect().height]));
+      expect(places).toHaveLength(3);
+      expect(new Set(places.map(String)).size, name).toBe(1);
+      expect(places[0]![1], name).toBeLessThan(20);
+    }
+    await nothingSticksOut(page);
+  });
 });
 
 test("in a narrow window, a login takes two lines", async ({ page }) => {

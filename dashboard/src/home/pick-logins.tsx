@@ -4,7 +4,7 @@ import { Button } from "../components/button";
 import { Checkbox } from "../components/checkbox";
 import { Dialog } from "../components/dialog";
 import { Warning } from "../components/problem";
-import { columnsFor, inOrder, type Login, PROBLEMS, putLogins, shortAddress } from "./logins";
+import { columnsFor, inOrderByServer, type Login, PROBLEMS, putLogins, shortAddress } from "./logins";
 
 export function PickLogins({
   logins,
@@ -18,27 +18,33 @@ export function PickLogins({
   const id = useId();
   const columns = columnsFor(logins);
   const widths = ["2fr", "3fr", ...(columns.account ? ["3fr"] : []), ...(columns.problem ? ["130px"] : [])];
-  return inOrder(logins).map((login) => (
-    <Checkbox
-      key={login.id}
-      aria-label={login.name}
-      aria-describedby={`${id}-${login.id}`}
-      checked={picked.includes(login.id)}
-      onValue={(yes) => onPicked(yes ? [...picked, login.id] : picked.filter((one) => one !== login.id))}
-    >
-      <span
-        className="grid grow items-baseline gap-x-3 wrap-anywhere max-sm:flex max-sm:flex-wrap"
-        style={{ gridTemplateColumns: widths.map((width) => `minmax(0, ${width})`).join(" ") }}
+  return inOrderByServer(logins)
+    .flat()
+    .map((login) => (
+      <Checkbox
+        key={login.id}
+        aria-label={login.name}
+        aria-describedby={`${id}-${login.id}`}
+        checked={picked.includes(login.id)}
+        onValue={(yes) => onPicked(yes ? [...picked, login.id] : picked.filter((one) => one !== login.id))}
       >
-        <span>{login.name}</span>
-        <span id={`${id}-${login.id}`} className="contents text-muted-foreground">
-          <span className="font-mono text-xs leading-4.5">{shortAddress(login.server)}</span>
-          {columns.account && <span>{login.account}</span>}
-          {login.problem && <Warning>{PROBLEMS[login.problem]}</Warning>}
+        <span
+          className="grid grow items-baseline gap-x-3 wrap-anywhere py-1 max-sm:grid-cols-[minmax(0,1fr)_auto]!"
+          style={{ gridTemplateColumns: widths.map((width) => `minmax(0, ${width})`).join(" ") }}
+        >
+          <span>{login.name}</span>
+          <span id={`${id}-${login.id}`} className="contents text-muted-foreground">
+            <span
+              className={`font-mono text-xs leading-4.5 max-sm:row-start-2 ${columns.account ? "max-sm:hidden" : ""}`}
+            >
+              {shortAddress(login.server)}
+            </span>
+            {columns.account && <span className="max-sm:row-start-2">{login.account ?? "Not known"}</span>}
+            {login.problem && <Warning>{PROBLEMS[login.problem]}</Warning>}
+          </span>
         </span>
-      </span>
-    </Checkbox>
-  ));
+      </Checkbox>
+    ));
 }
 
 export function AddLogins({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
