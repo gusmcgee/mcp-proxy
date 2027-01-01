@@ -61,7 +61,7 @@ A new issue has the label `triage` until it's sorted. Then it has a milestone an
 
 Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
-`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work then:
+`issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work prepares it, and the maintainer publishes it, because Claude's cloud threads may not. The coordinator:
 
 1. raises `version` in `backend/Cargo.toml`, and with it in `Cargo.lock`, in a pull request with an issue of its own in the closed milestone, unless `main` already has the new number. The app tells servers and apps that number.
 2. starts CI by hand on `main`, because that runs every check, while a run after a merge only runs what that merge needed:
@@ -70,21 +70,22 @@ Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-prox
    gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/dispatches -f ref=main
    ```
 
-3. publishes the commit that this run tested, once it passed:
+3. writes the notes in a file `notes.md` outside the repository, for someone who doesn't know the project: what you can do now, what changes for you when you update, and what wasn't tested. They don't mention a security hole that isn't fixed. They end with a link to all changes since the last release, `https://github.com/gusmcgee/mcp-proxy/compare/v0.1.0...v0.2.0` with the right two numbers. GitHub's own list of merged pull requests is left out, because most of them are about how the app is built.
+4. makes the link to GitHub's form, filled in with the commit that the run tested, once it passed:
 
    ```
    git fetch origin main
    commit=$(gh api 'repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=1' \
      --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha')
    version=$(git show "$commit:backend/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
-   gh api -X POST repos/gusmcgee/mcp-proxy/releases -f target_commitish="${commit:?CI started by hand has not passed}" \
-     -f tag_name="v$version" -f name="v$version: Add servers on a dashboard" \
-     -F generate_release_notes=true -f body='What you can do now, and what to know before you update.'
+   jq --null-input --raw-output --arg tag "v$version" --arg target "${commit:?CI started by hand has not passed}" --arg title "v$version: The milestone's title" \
+     --rawfile body notes.md '$ARGS.named | map_values(@uri)
+       | "https://github.com/gusmcgee/mcp-proxy/releases/new?tag=\(.tag)&target=\(.target)&title=\(.title)&body=\(.body)"'
    ```
 
-The tag comes from the app's own number, so the two can't differ. If nobody raised it, GitHub refuses the release, because that tag already has one.
+5. gives the maintainer that link, who reads the page and presses "Publish release".
 
-GitHub puts the list of merged pull requests under that text.
+The tag comes from the app's own number, so the two can't differ. If nobody raised it, GitHub refuses the release, because that tag already has one.
 
 **Versions** are `v0.MINOR.PATCH` until the maintainer calls one 1.0. A milestone raises MINOR and sets PATCH to 0. A fix that can't wait for the next milestone raises PATCH, and that release holds everything else that is on `main` by then. While a milestone waits for its release, there's no PATCH, because `issues.py` would take it for that release.
 
