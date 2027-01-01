@@ -1,4 +1,3 @@
-use super::access::stop_asking_for_what_was_never_given;
 use super::oauth::{
     Account, Answer, Asked, AuthServer, Client, Once, SignIn, Wrong, discover, exchange, register,
 };
@@ -201,14 +200,6 @@ pub async fn finish(
     app.sign_ins.started.use_up(&state)?;
     let goal = started.goal.clone();
     let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
-    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal)
-        && stop_asking_for_what_was_never_given(&app.store, login).await?
-    {
-        return Err(refused(
-            "This server refuses a permission, so nothing was saved. Those it never gave to this login aren't \
-             asked for anymore. Sign in again.",
-        ));
-    }
     let sign_in = sign_in.map_err(refuse)?;
     let tools = tools(app, goal.url(), &sign_in).await?;
     let _saving = app.sign_ins.saving.lock().await;
@@ -366,9 +357,6 @@ pub fn explain(wrong: &Wrong) -> &'static str {
             "This server refuses the client ID or its secret, so nothing was saved. Check both."
         }
         Wrong::Declined => "The server's page said no, so nothing was saved.",
-        Wrong::Permissions => {
-            "This server refuses a permission that was asked for, so nothing was saved. A new login can ask for others."
-        }
         Wrong::Forged => {
             "This answer didn't come from the server where you started, so it was ignored. If the server's page is \
              still open, go on there."

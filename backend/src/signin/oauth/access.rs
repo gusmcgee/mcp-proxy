@@ -49,8 +49,6 @@ const NO_ACCESS: Wrong = Wrong::Unusable("This server's sign-in gave no access t
 pub struct Asked {
     pub scopes: Vec<String>,
     pub more: Vec<String>,
-    #[serde(default)]
-    pub accepted: Vec<String>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -195,7 +193,6 @@ pub async fn exchange(
     }
     let code = match (&answer.error, &answer.code) {
         (Some(error), _) if error == "access_denied" => return Err(Wrong::Declined),
-        (Some(error), _) if error == "invalid_scope" => return Err(Wrong::Permissions),
         (None, Some(code)) if !code.is_empty() => code,
         _ => return Err(NOT_FINISHED),
     };
@@ -212,10 +209,7 @@ pub async fn exchange(
     Ok(SignIn {
         server: at.clone(),
         client: once.client.clone(),
-        asked: Asked {
-            accepted: once.asked.more.clone(),
-            ..once.asked.clone()
-        },
+        asked: once.asked.clone(),
         tokens,
         account,
     })

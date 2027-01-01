@@ -182,7 +182,7 @@ async fn it_asks_for_what_is_needed() {
         let wanted = Wanted {
             scopes: list(by_hand),
             more: list(more),
-            ..Wanted::default()
+            extra: vec![],
         };
         let once = Once::new(found.clone(), client_at(&at, None), wanted, url(BACK)).unwrap();
         let asks = asks(&once.page());
@@ -279,15 +279,13 @@ async fn everything_that_was_agreed_is_kept() {
             registered,
             ..client_at(&at, Some(&at.key("secret")))
         };
-        let mut wanted = Wanted {
+        let wanted = Wanted {
             scopes: vec![at.own("all")],
             more: vec![at.own("more")],
-            accepted: vec![],
             extra: vec![("team".into(), at.own("a"))],
         };
         let once = Once::new(server.clone(), client, wanted.clone(), url(BACK)).unwrap();
         let found = signed_in(&at, &once).await.unwrap();
-        wanted.accepted.clone_from(&wanted.more);
         assert_eq!((&found.server, &found.asked), (&server, &wanted));
         assert_eq!(
             (&found.client.issuer, &found.client.id),
@@ -438,7 +436,6 @@ async fn a_refusal_says_what_helps() {
         (None, Some("server_error")),
         (None, None),
         (Some(""), None),
-        (Some("x"), Some("invalid_target")),
         (Some("x"), Some("invalid_scope")),
     ] {
         let answer = Answer {
@@ -449,11 +446,7 @@ async fn a_refusal_says_what_helps() {
         let wrong = exchange(&at.clients, &at.server(), &once, &answer)
             .await
             .unwrap_err();
-        if error == Some("invalid_scope") {
-            assert_eq!(wrong, Wrong::Permissions);
-        } else {
-            assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
-        }
+        assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
     }
     assert!(at.asked().is_empty());
 

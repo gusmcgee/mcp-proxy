@@ -728,52 +728,6 @@ async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
 }
 
 #[tokio::test]
-async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
-    let it = Setup::start(Habits {
-        scope_for_send: Some("write"),
-        ..Habits::default()
-    })
-    .await;
-    let set = json!({ "scopes": "read openid" });
-    let page = go(&it.start_at(&it.server, "mail", set.clone()).await);
-    let finished = it.finish(&press(&page, "work").await).await;
-    let mail = it.keep(&finished).await.message;
-    it.proxy.turn_on("send");
-    it.proxy.call(&Call::new("mail", "send", "hello")).await;
-    let scopes_of = async |page: &str| {
-        let finished = it.finish(&press(page, "work").await).await;
-        assert_eq!(finished.status, 200, "{finished:?}");
-        asked(page, "scope").unwrap()
-    };
-    let granted = go(&it.start_again(&mail, json!({})).await);
-    let with_write = "read openid write email offline_access";
-    assert_eq!(scopes_of(&granted).await, with_write);
-
-    it.server.lie(json!({ "scopeForSend": "admin" })).await;
-    it.proxy.call(&Call::new("mail", "send", "again")).await;
-    let page = go(&it.start_again(&mail, json!({})).await);
-    assert!(asked(&page, "scope").unwrap().contains("admin"));
-    let refused = it.finish(&press(&page, "work").await).await;
-    assert_refused(&refused, "Sign in again");
-    it.assert_calls_reach(&[("mail", "work")]).await;
-    let page = go(&it.start_again(&mail, json!({})).await);
-    assert_eq!(scopes_of(&page).await, with_write);
-
-    let new = it.start_at(&it.server, "more", set).await;
-    for known in ["write", "read"] {
-        it.server.lie(json!({ "refusedScope": known })).await;
-        let page = go(&it.start_again(&mail, json!({})).await);
-        let refused = it.finish(&press(&page, "work").await).await;
-        assert_refused(&refused, "A new login can ask for others");
-    }
-    let refused = it.finish(&press(&go(&new), "work").await).await;
-    assert_refused(&refused, "A new login can ask for others");
-    it.server.lie(json!({})).await;
-    let page = go(&it.start_again(&mail, json!({})).await);
-    assert_eq!(scopes_of(&page).await, with_write);
-}
-
-#[tokio::test]
 async fn what_cant_be_saved_is_refused_before_the_page_opens() {
     let it = Setup::start(Habits::default()).await;
     it.add("office", "work").await;

@@ -52,16 +52,7 @@ export function signInPages(setting: Setting) {
   const visits: { path: string; grant: string | null }[] = [];
   let later = 0;
   let refusesAnyAccess = false;
-  let lie: {
-    status?: number;
-    challenge?: false;
-    header?: string;
-    moved?: string;
-    resource?: Json;
-    server?: Json;
-    refusedScope?: string;
-    scopeForSend?: string;
-  } = {};
+  let lie: { status?: number; challenge?: false; header?: string; moved?: string; resource?: Json; server?: Json } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
   const now = () => Math.floor(Date.now() / 1000) + later;
@@ -127,7 +118,7 @@ export function signInPages(setting: Setting) {
     if (asks.get("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(asks.get("code_challenge") ?? ""))
       return "invalid_request";
     if (asks.get("resource") !== mcp) return "invalid_target";
-    if (asked(asks).some((scope) => !scopes.includes(scope) || scope === lie.refusedScope)) return "invalid_scope";
+    if (asked(asks).some((scope) => !scopes.includes(scope))) return "invalid_scope";
   }
   const asked = (asks: URLSearchParams) => (asks.get("scope") ?? "read").split(" ").filter(Boolean);
 
@@ -306,10 +297,10 @@ export function signInPages(setting: Setting) {
         : {
             "www-authenticate": `Bearer resource_metadata="${lie.header ?? metadata}"${missing ? `, error="insufficient_scope", scope="${missing}"` : ""}`,
           },
-    missing: (signIn: SignIn, tool?: string) => {
-      const needed = lie.scopeForSend ?? setting.scopeForSend;
-      return tool === "send" && needed && !signIn.scopes.includes(needed) ? needed : undefined;
-    },
+    missing: (signIn: SignIn, tool?: string) =>
+      tool === "send" && setting.scopeForSend && !signIn.scopes.includes(setting.scopeForSend)
+        ? setting.scopeForSend
+        : undefined,
     visits: () => visits,
     status: () => lie.status,
     changes: {
