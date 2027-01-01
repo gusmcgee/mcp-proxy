@@ -50,6 +50,8 @@ export function signInPages(setting: Setting) {
   const all = new Set<SignIn>();
 
   const visits: { path: string; grant: string | null }[] = [];
+  let issuer = pages;
+  let naming = 1;
   let later = 0;
   let refusesAnyAccess = false;
   let lie: {
@@ -66,9 +68,13 @@ export function signInPages(setting: Setting) {
 
   const now = () => Math.floor(Date.now() / 1000) + later;
   const secret = (kind: string) => `made-up-key-${kind}-${randomBytes(16).toString("hex")}`;
-  const about = (account: string) => ({ sub: `${account}-1`, email: `${account}@example.com`, email_verified: true });
+  const about = (account: string) => ({
+    sub: `${account}-${naming}`,
+    email: `${account}@example.com`,
+    email_verified: true,
+  });
   const says = () => ({
-    issuer: pages,
+    issuer,
     authorization_endpoint: `${pages}/authorize`,
     token_endpoint: `${pages}/token`,
     ...(setting.appsRegisterThemselves && { registration_endpoint: `${pages}/register` }),
@@ -91,7 +97,7 @@ export function signInPages(setting: Setting) {
   });
 
   function idToken(signIn: SignIn, nonce?: string) {
-    const claims = { iss: pages, aud: signIn.app, iat: now(), exp: now() + HOUR, nonce, ...about(signIn.account) };
+    const claims = { iss: issuer, aud: signIn.app, iat: now(), exp: now() + HOUR, nonce, ...about(signIn.account) };
     const parts = [{ alg: "RS256", kid: "one" }, claims]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
@@ -117,7 +123,7 @@ export function signInPages(setting: Setting) {
   function back(asks: URLSearchParams, answer: Record<string, string>) {
     const to = new URL(asks.get("redirect_uri")!);
     if (asks.has("state")) answer = { ...answer, state: asks.get("state")! };
-    if (setting.sendsIssuer) answer = { ...answer, iss: pages };
+    if (setting.sendsIssuer) answer = { ...answer, iss: issuer };
     for (const [name, value] of Object.entries(answer)) to.searchParams.set(name, value);
     return to.href;
   }
@@ -295,7 +301,7 @@ export function signInPages(setting: Setting) {
     signInOf,
     metadata: () => ({
       resource: mcp,
-      authorization_servers: [pages],
+      authorization_servers: [issuer],
       scopes_supported: ["read"],
       bearer_methods_supported: ["header"],
       ...lie.resource,
@@ -315,6 +321,11 @@ export function signInPages(setting: Setting) {
     changes: {
       "/enter-app": ({ id, secret, callback }: { id: string; secret: string; callback: string }) =>
         void apps.set(id, { secret, callbacks: [callback] }),
+      "/change-client-secret": ({ id, secret }: { id: string; secret: string }) => void (apps.get(id)!.secret = secret),
+      "/name-accounts-anew": () => {
+        issuer = `${pages}/`;
+        naming += 1;
+      },
       "/wait": (seconds: number) => void (later += seconds),
       "/refuse": (refuse: boolean) => void (refusesAnyAccess = refuse),
       "/end": (account: string) =>

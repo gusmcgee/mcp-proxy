@@ -10,7 +10,7 @@ pub(super) static CLIENT_FOR_CALLS_AT_ONCE: LazyLock<reqwest::Client> = LazyLock
 
 pub struct Proxy {
     backend: Child,
-    _forwarder: Forwarder,
+    forwarder: Forwarder,
     pub(super) ports: Ports,
     pub(super) database: Database,
     pub(super) folder: PathBuf,
@@ -111,7 +111,7 @@ impl Proxy {
         };
         Self {
             backend: start_backend(&database, &folder, &ports).await,
-            _forwarder: Forwarder::start_at(localhost_socket(&folder)).await,
+            forwarder: Forwarder::start_at(localhost_socket(&folder)).await,
             ports,
             database,
             folder,
@@ -137,6 +137,26 @@ impl Proxy {
             self.backend.try_wait().unwrap()
         })
         .await;
+    }
+
+    pub async fn stop_like_docker(&mut self) -> Duration {
+        let start = Instant::now();
+        self.forwarder.ask_to_stop();
+        self.ask_to_stop();
+        self.stopped().await;
+        self.forwarder.stopped().await;
+        start.elapsed()
+    }
+
+    pub async fn start_all_again(&mut self) {
+        self.forwarder.restart().await;
+        self.start_again().await;
+    }
+
+    pub async fn kill_and_start_again(&mut self) {
+        self.backend.kill().unwrap();
+        self.backend.wait().unwrap();
+        self.start_again().await;
     }
 
     pub async fn start_again(&mut self) {
@@ -485,6 +505,7 @@ async fn start_backend(database: &Database, folder: &Path, ports: &Ports) -> Chi
         .env("PUBLIC_ADDRESS", ports.public())
         .env("DASHBOARD_PORT", ports.dashboard.to_string())
         .env("TEST_CLOCK", folder.join("clock"))
+        .env("TEST_RUNNING_CLOCK", folder.join("running-clock"))
         .stdout(log.try_clone().unwrap())
         .stderr(log)
         .spawn()

@@ -101,6 +101,31 @@ impl Browser {
         self.see("Test server");
     }
 
+    pub fn start_to_sign_in_again(&mut self, login: &str) {
+        self.go("/logins");
+        self.tell(json!({ "do": "pick", "section": login, "name": "Sign in again" }));
+    }
+
+    pub fn change_permissions(&mut self, login: &str, permissions: &str) {
+        self.go("/logins");
+        self.tell(json!({ "do": "pick", "section": login, "name": "Change permissions" }));
+        self.fill("Permissions", permissions);
+        assert_eq!(self.leave_by("Sign in"), None);
+    }
+
+    pub fn change_client(&mut self, login: &str, id: &str, secret: &str) {
+        self.go("/logins");
+        self.tell(json!({ "do": "pick", "section": login, "name": "Change client ID" }));
+        self.fill("Client ID", id);
+        self.fill("Client secret", secret);
+        assert_eq!(self.leave_by("Sign in"), None);
+    }
+
+    pub fn leave_it_as_it_was(&mut self) {
+        self.tell(json!({ "do": "follow", "name": "Cancel" }));
+        self.back_at_the_logins();
+    }
+
     pub fn back_at_the_logins(&mut self) {
         self.see("New login");
     }

@@ -101,7 +101,16 @@ impl Proxy {
     }
 
     pub fn wait(&self, seconds: i64) {
-        let clock = self.folder.join("clock");
+        self.move_clock("clock", seconds);
+    }
+
+    pub fn be_silent_for(&self, seconds: i64) {
+        self.move_clock("clock", seconds);
+        self.move_clock("running-clock", seconds);
+    }
+
+    fn move_clock(&self, name: &str, seconds: i64) {
+        let clock = self.folder.join(name);
         let already = fs::read_to_string(&clock).unwrap_or("0".into());
         let seconds = already.parse::<i64>().unwrap() + seconds;
         fs::write(clock, seconds.to_string()).unwrap();

@@ -1,7 +1,13 @@
 use super::{CLIENT_FOR_CALLS_AT_ONCE, Call, Proxy, TestServer, key_of};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+use tokio::time::timeout;
+
+const LONGEST_WAIT: Duration = Duration::from_secs(15);
 
 pub struct OldApp {
     pub url: String,
@@ -38,6 +44,10 @@ impl OldApp {
 
     pub async fn open_at(url: &str, key: &str) -> Self {
         Self::open_at_with(url, key, json!({})).await
+    }
+
+    pub async fn with_forms_at(url: &str, key: &str) -> Self {
+        Self::open_at_with(url, key, json!({ "elicitation": {} })).await
     }
 
     async fn open_at_with(url: &str, key: &str, capabilities: Value) -> Self {
@@ -104,6 +114,15 @@ impl OldApp {
         self.start("tools/call", parameters).await
     }
 
+    pub async fn begin_with_progress(&self, call: &Call) -> Running {
+        let parameters = json!({
+            "name": call.name(),
+            "arguments": { "text": call.text },
+            "_meta": { "progressToken": call.text },
+        });
+        self.start("tools/call", parameters).await
+    }
+
     pub async fn tools(&self) -> Vec<String> {
         let mut asked = self.start("tools/list", json!({})).await;
         let answer = asked.next().await.unwrap();
@@ -131,6 +150,12 @@ impl OldApp {
     pub async fn answer(&self, question: &Value, action: &str) -> StatusCode {
         let result = answer(action);
         let message = json!({ "jsonrpc": "2.0", "id": question["id"], "result": result });
+        self.post(&message).await.status()
+    }
+
+    pub async fn answer_with_an_error(&self, question: &Value) -> StatusCode {
+        let error = json!({ "code": -32603, "message": "Nobody is there" });
+        let message = json!({ "jsonrpc": "2.0", "id": question["id"], "error": error });
         self.post(&message).await.status()
     }
 
@@ -167,8 +192,23 @@ impl Running {
         }
     }
 
+    pub async fn hear(&mut self) -> Value {
+        let heard = timeout(LONGEST_WAIT, self.next()).await;
+        let heard = heard.expect("nothing came in 15 seconds");
+        heard.expect("the stream ended")
+    }
+
+    pub async fn end(&mut self) -> Value {
+        loop {
+            let message = self.hear().await;
+            if message["id"] == self.id && message["method"].is_null() {
+                return message;
+            }
+        }
+    }
+
     pub async fn question(&mut self) -> Value {
-        let question = self.next().await.expect("the stream ended");
+        let question = self.hear().await;
         assert_eq!(question["method"], "elicitation/create", "{question}");
         question
     }
