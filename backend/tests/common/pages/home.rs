@@ -79,6 +79,15 @@ impl Browser {
         self.see_in(profile, login);
     }
 
+    pub fn take_out(&mut self, profile: &str, login: &str) {
+        self.go("/");
+        self.see_in(profile, login);
+        let out = "Take out of this profile";
+        self.tell(json!({ "do": "pick", "section": profile, "item": login, "name": out }));
+        self.tell(json!({ "do": "gone", "section": profile, "value": login }));
+        self.see_in(profile, "/p/");
+    }
+
     pub fn remove_app(&mut self, profile: &str, app: &str) {
         self.open_profile(profile);
         self.tell(json!({ "do": "pick", "section": profile, "item": app, "name": "Remove" }));

@@ -712,6 +712,17 @@ async fn a_profile_shows_only_its_logins() {
     assert_eq!(server.calls().await, before);
     let work = Call::new("work", "search", "from the office");
     assert!(Proxy::call_at(&one, &clerk, &work).await.worked());
+
+    me.take_out("Garden", "home");
+    assert!(!me.profile("Garden").contains("home"));
+    assert_eq!(Proxy::tools_of(&both, &gardener).await, ["work__search"]);
+    let before = server.calls().await;
+    let home = Call::new("home", "search", "after it was taken out");
+    let refused = Proxy::call_at(&both, &gardener, &home).await;
+    assert!(!refused.worked(), "{refused:?}");
+    assert_eq!(server.calls().await, before);
+    let work = Call::new("work", "search", "still there");
+    assert!(Proxy::call_at(&both, &gardener, &work).await.worked());
 }
 
 #[tokio::test]
