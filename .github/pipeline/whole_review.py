@@ -31,7 +31,7 @@ def start(repository):
 
 
 def file(repository):
-    for finding in json.loads(os.environ["FINDINGS"]):
+    for finding in github.handed_on("whole")["findings"]:
         print(github.call("POST", f"repos/{repository}/issues", write_issue(finding, os.environ["RUN"]))["html_url"])
     for milestone in json.loads(os.environ["MILESTONES"]):
         github.call("PATCH", f"repos/{repository}/milestones/{milestone}", {"state": "closed"}, safe_to_repeat=True)

@@ -24,7 +24,6 @@ jobs:
       issues: read
     outputs:
       milestones: ${{ steps.start.outputs.milestones }}
-      findings: ${{ steps.review.outputs.findings }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,6 +44,21 @@ jobs:
           task: whole
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           known: ${{ steps.start.outputs.known }}
+      - name: Refuse an answer that holds a token of this job
+        if: steps.start.outputs.milestones != '[]'
+        env:
+          ANSWER: ${{ steps.review.outputs.answer }}
+          CLAUDES_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUBS_TOKEN: ${{ github.token }}
+        run: uv run .github/pipeline/review.py hand-on whole
+      - name: Hand on the answer
+        if: steps.start.outputs.milestones != '[]'
+        uses: actions/upload-artifact@v7
+        with:
+          name: whole
+          path: handed-on/whole.json
+          if-no-files-found: error
+          retention-days: 1
 
   file:
     name: File issues and close the milestone
@@ -60,9 +74,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
+      - uses: actions/download-artifact@v8
+        with:
+          name: whole
+          path: handed-on
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MILESTONES: ${{ needs.review.outputs.milestones }}
-          FINDINGS: ${{ needs.review.outputs.findings }}
         run: uv run .github/pipeline/whole_review.py file

@@ -231,7 +231,7 @@ def prepare(task):
     else:
         schema, parts = (
             ANSWERS if task == "confirm" else FINDINGS,
-            about_the_change(task, repo, config, json.loads((github.HANDED_ON / "gate.json").read_text()), findings),
+            about_the_change(task, repo, config, github.handed_on("gate"), findings),
         )
     prompt = write_prompt(instructions, how_to_find_the_word, parts)
     if len(prompt) > MOST_CHARACTERS_FOR_ONE_SESSION:
