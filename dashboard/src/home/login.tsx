@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
@@ -56,7 +57,19 @@ export function LoginRow({
         </p>
       )}
       {columns.problem && (
-        <p className="max-lg:col-start-2 max-lg:row-start-1">{problem && <Warning>{PROBLEMS[problem]}</Warning>}</p>
+        <p className="max-lg:col-start-2 max-lg:row-start-1">
+          {problem && (
+            <Warning>
+              {problem === "no_answer" ? (
+                PROBLEMS[problem]
+              ) : (
+                <Link to="/logins" className="relative underline">
+                  {PROBLEMS[problem]}
+                </Link>
+              )}
+            </Warning>
+          )}
+        </p>
       )}
       {tools.length > 0 ? (
         counts.map(({ title, names, on }) => (

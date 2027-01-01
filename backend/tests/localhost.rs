@@ -54,7 +54,10 @@ async fn a_server_on_localhost_works_like_any_other() {
              and not only on [::1]."
         );
         let reply = proxy.call(&call).await;
-        let state = format!("Its state is in the dashboard, at {}.", proxy.dashboard());
+        let state = format!(
+            "Its state is in the dashboard, at {}/logins.",
+            proxy.dashboard()
+        );
         let message = format!(
             "The server of the login {login:?} can't be reached. {nothing_answers} {state}"
         );

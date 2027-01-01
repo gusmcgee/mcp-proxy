@@ -76,8 +76,8 @@ export function OptionalSettings({ typed, onTyped, readOnly }: Props) {
         label="Parameters"
         hint={
           <>
-            Optional. Only if the server's instructions name some, such as{" "}
-            <span className="font-mono text-xs">access_type=offline</span>.
+            Optional. Only if the server's instructions name some, with &amp; between them, such as{" "}
+            <span className="font-mono text-xs">access_type=offline&amp;login_hint=me</span>.
           </>
         }
         value={typed.extra}
