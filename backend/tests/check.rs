@@ -369,7 +369,7 @@ async fn an_address_that_no_server_should_have_is_named() {
     let reply = proxy.call(&Call::new("work", "send", "hello")).await;
     let expected = format!(
         "The server of the login \"work\" can't be reached. Its address is one that no server should have, \
-         such as 169.254.1.1, so nothing was sent to it. Change the address in the dashboard, at {}/logins.",
+         such as 169.254.1.1, so nothing was sent to it. Add it again by another address in the dashboard, at {}/logins.",
         proxy.dashboard()
     );
     let message = reply.message["error"]["message"].as_str().unwrap();

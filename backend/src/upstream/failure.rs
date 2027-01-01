@@ -167,7 +167,7 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         ),
         Failure::LeadsNowhere => format!(
             "{unreachable} Its address is one that no server should have, such as 169.254.1.1, so nothing was sent to it. \
-             Change the address in the dashboard, at {logins}."
+             Add it again by another address in the dashboard, at {logins}."
         ),
         Failure::InvalidCertificate => format!(
             "The certificate of the login {name:?}'s server isn't valid, so nothing was sent to it. \
