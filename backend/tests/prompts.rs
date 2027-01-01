@@ -200,6 +200,65 @@ async fn an_answer_that_is_no_yes_does_nothing() {
     assert_eq!(server.deleted().await, [""; 0]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_does_nothing_once_the_call_isnt_allowed_anymore() {
+    let mut random = random();
+    for (change, why) in [
+        (
+            "delete from tool_switches using logins where id = login_id and label = 'LOGIN'",
+            "is switched off in this profile",
+        ),
+        (
+            "delete from profile_logins using logins where id = login_id and label = 'LOGIN'",
+            "No single login has a tool called",
+        ),
+        (
+            "delete from logins where label = 'LOGIN'",
+            "No single login has a tool called",
+        ),
+        (
+            "delete from logins where label = 'LOGIN';
+             update logins set label = 'LOGIN' where label = 'spare'",
+            "was deleted, so nothing was done",
+        ),
+    ] {
+        let server = TestServer::asking(&["work", "home"]).await;
+        let names = ["work", "home", "spare"];
+        let mut logins = logins(&names[..2]);
+        logins.push(Login {
+            label: "spare",
+            account: "work",
+        });
+        let proxy = Proxy::start(&server, &logins, &names).await;
+        let mut calls = [0, 1].map(|one| Call::new(names[one], "delete", names[one]));
+        random.shuffle(&mut calls);
+        let [stopped, allowed] = &calls;
+
+        let app = OldApp::open(&proxy, APP_KEY).await;
+        let mut running = Vec::new();
+        for call in &calls {
+            let mut call = app.begin(call).await;
+            let question = call.question().await;
+            running.push((call, question));
+        }
+        proxy.sql(&change.replace("LOGIN", &stopped.login));
+        let mut ends = Vec::new();
+        for (mut call, question) in running {
+            app.answer(&question, "accept").await;
+            ends.push(call.next().await.unwrap());
+        }
+
+        let refusal = ends[0]["error"]["message"].as_str();
+        assert!(
+            refusal.is_some_and(|text| text.contains(why)),
+            "{change}: {ends:?}"
+        );
+        assert!(deleted(&ends[1]), "{ends:?}");
+        assert_eq!(accounts_that_sent(&server, &stopped.text).await.len(), 1);
+        assert_eq!(server.deleted().await, [&*allowed.text]);
+    }
+}
+
 #[tokio::test]
 async fn a_session_belongs_to_its_app() {
     let server = TestServer::asking(&["work"]).await;

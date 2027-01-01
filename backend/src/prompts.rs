@@ -1,7 +1,9 @@
 use crate::{
     api::App,
+    proxy::profile,
     signin::access::Access,
     store::{Login, Route},
+    tools,
     upstream::{
         Connection, Failure, connect_for_one_call, explain_failure, learn_headers, never_connected,
         unanswered, unusable,
@@ -98,6 +100,21 @@ pub async fn call(
             call.input_responses = Some(ask_in_older_app(forms, login, &context).await?);
         }
         call.request_state = wanted.request_state;
+        check_it_is_still_allowed(app, login, &request.name, &context).await?;
+    }
+}
+
+async fn check_it_is_still_allowed(
+    app: &Arc<App>,
+    login: &Login,
+    tool: &str,
+    context: &RequestContext<RoleServer>,
+) -> Result<(), ErrorData> {
+    let now = tools::find(app, profile(context)?, tool).await?;
+    if now.login.id == login.id {
+        Ok(())
+    } else {
+        Err(explain_failure(app, login, &Failure::Deleted).await)
     }
 }
 
