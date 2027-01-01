@@ -14,6 +14,7 @@ pub mod api;
 pub mod callers;
 pub mod check;
 pub mod clock;
+pub mod forward;
 pub mod http;
 mod prompts;
 mod proxy;

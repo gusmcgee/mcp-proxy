@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use std::{
     collections::HashSet,
     fs,
+    net::TcpListener,
     path::Path,
     process::Stdio,
     time::{Duration, Instant},
@@ -28,16 +29,35 @@ use std::{
 
 const KEY_FILE: [u8; 32] = [7; 32];
 
-async fn try_to_open(database_url: String) -> anyhow::Result<Store> {
+const ANOTHER_KEY_FILE: [u8; 32] = [251; 32];
+
+async fn try_to_open(database_url: String, key_file: [u8; 32]) -> anyhow::Result<Store> {
     let settings = Settings {
         database_url: database_url.into(),
-        key: SecretBox::new(Box::new(KEY_FILE)),
+        key: SecretBox::new(Box::new(key_file)),
     };
     Store::open(&settings).await
 }
 
 pub(crate) async fn open(database: &Database) -> Store {
-    try_to_open(database.url()).await.unwrap()
+    try_to_open(database.url(), KEY_FILE).await.unwrap()
+}
+
+async fn fits(database: &Database, key_file: [u8; 32]) -> bool {
+    match try_to_open(database.url(), key_file).await {
+        Ok(_) => true,
+        Err(error) => {
+            assert!(error.to_string().contains("doesn't fit"), "{error:?}");
+            false
+        }
+    }
+}
+
+fn make_it_as_the_version_before_left_it(database: &Database) {
+    database.sql(
+        "drop table key_check;
+         delete from _sqlx_migrations where description = 'key check'",
+    );
 }
 
 pub(crate) async fn add_login(store: &Store, label: &str) -> i64 {
@@ -556,6 +576,87 @@ async fn a_wrong_key_file_is_explained() {
 }
 
 #[tokio::test]
+async fn the_backend_doesnt_start_with_a_key_that_doesnt_fit() {
+    let database = empty_database().await;
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-key-that-doesnt-fit");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address_that_ends_every_start = taken.local_addr().unwrap().to_string();
+    let start_with = |key_file: [u8; 32]| {
+        fs::write(folder.join("key"), key_file).unwrap();
+        let done = program("backend", &database, &folder)
+            .env("LISTEN", &address_that_ends_every_start)
+            .env("LISTEN_DASHBOARD", "127.0.0.1:0")
+            .env("PUBLIC_ADDRESS", "http://localhost:8000")
+            .env("DASHBOARD_PORT", "8001")
+            .output()
+            .unwrap();
+        assert!(!done.status.success());
+        String::from_utf8([done.stdout, done.stderr].concat()).unwrap()
+    };
+    let only_the_address_is_wrong = format!("{address_that_ends_every_start} can't be used");
+
+    let first = start_with(KEY_FILE);
+    let swapped = start_with(ANOTHER_KEY_FILE);
+    let put_back = start_with(KEY_FILE);
+    fs::remove_dir_all(&folder).unwrap();
+
+    assert!(first.contains(&only_the_address_is_wrong), "{first}");
+    assert!(
+        swapped.contains("KEY_FILE doesn't fit this database"),
+        "{swapped}"
+    );
+    assert!(swapped.contains("Put the key back"), "{swapped}");
+    assert!(!swapped.contains("251"), "{swapped}");
+    assert!(!swapped.contains("fbfb"), "{swapped}");
+    assert!(put_back.contains(&only_the_address_is_wrong), "{put_back}");
+}
+
+#[tokio::test]
+async fn a_database_from_the_version_before_keeps_the_key_that_opens_its_logins() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    make_it_as_the_version_before_left_it(&database);
+
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    assert!(fits(&database, KEY_FILE).await);
+    database.sql("delete from logins");
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    assert!(fits(&database, KEY_FILE).await);
+}
+
+#[tokio::test]
+async fn one_login_that_cant_be_opened_doesnt_stop_an_older_database() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    for label in ["damaged", "work", "damaged-too"] {
+        add_login(&store, label).await;
+    }
+    add_profile(&store, "a", &["work"]).await;
+    database.sql("update logins set key_encrypted = 'x' where label like 'damaged%'");
+    make_it_as_the_version_before_left_it(&database);
+
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    let store = open(&database).await;
+    assert_eq!(logins(&store, "a").await[0].key, key_of("work"));
+}
+
+#[tokio::test]
+async fn of_several_keys_at_once_only_one_gets_an_empty_database() {
+    let database = empty_database().await;
+    open(&database).await;
+    for _ in 0..10 {
+        database.sql("delete from key_check");
+        let starts = (0..8).map(|key| fits(&database, [key; 32]));
+        let fitting = join_all(starts).await.into_iter().filter(|fits| *fits);
+        assert_eq!(fitting.count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn odd_text_from_outside_breaks_nothing() {
     let database = empty_database().await;
     let store = open(&database).await;
@@ -581,7 +682,10 @@ async fn odd_text_from_outside_breaks_nothing() {
 async fn an_app_hears_soon_that_the_database_is_down() {
     let nobody_listens = "postgres://postgres:postgres@127.0.0.1:1/postgres";
     let started = Instant::now();
-    let error = try_to_open(nobody_listens.to_owned()).await.err().unwrap();
+    let error = try_to_open(nobody_listens.to_owned(), KEY_FILE)
+        .await
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("can't be reached"), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
 }

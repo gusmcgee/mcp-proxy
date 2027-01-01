@@ -38,7 +38,9 @@ impl Store {
             .await
             .context("the database can't be brought up to date")?;
         let cipher = XChaCha20Poly1305::new(settings.key.expose_secret().into());
-        Ok(Self { pool, cipher })
+        let store = Self { pool, cipher };
+        store.check_key().await?;
+        Ok(store)
     }
 
     pub async fn check(&self) -> anyhow::Result<()> {

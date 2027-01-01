@@ -7,14 +7,12 @@ use backend::store::{Found, Store};
 use common::*;
 use rmcp::model::Tool;
 use serde_json::{Value, json};
-use sqlx::{PgPool, migrate::Migrator};
+use sqlx::PgPool;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
 use tokio::time::timeout;
-
-const LAST_MIGRATION_WITHOUT_SWITCHES: i64 = 20261230110000;
 
 fn tool(name: &str, says: Value) -> Tool {
     let tool = json!({ "name": name, "inputSchema": { "type": "object" }, "annotations": says });
@@ -420,23 +418,20 @@ async fn a_tool_with_a_zero_in_its_text_is_left_out() {
 #[tokio::test]
 async fn profiles_from_before_the_switches_start_with_only_read_only_tools() {
     let database = empty_database().await;
-    let pool = PgPool::connect(&database.url()).await.unwrap();
-    let all: Migrator = sqlx::migrate!();
-    all.run_to(LAST_MIGRATION_WITHOUT_SWITCHES, &pool)
-        .await
-        .unwrap();
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "old", &["work"]).await;
+    drop(store);
     database.sql(
-        "insert into logins (label, url, key_encrypted, tools_read)
-           values ('work', 'http://example.com/mcp', '', true);
+        "drop table tool_switches;
+         alter table tools drop definition, drop effect, drop listed;
+         alter table logins drop tools_read_at;
+         alter table profile_logins drop started;
+         delete from _sqlx_migrations where description = 'tool switches';
+         update logins set tools_read = true;
          insert into tools (login_id, name, wants_headers)
-           select id, unnest(array['search', 'send']), false from logins;
-         insert into profiles (id) values ('old');
-         insert into profile_logins (profile_id, login_id) select 'old', id from logins",
+           select id, unnest(array['search', 'send']), false from logins",
     );
-    let work: i64 = sqlx::query_scalar("select id from logins")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
 
     let store = open(&database).await;
     add_profile(&store, "new", &["work"]).await;
@@ -505,6 +500,18 @@ async fn a_first_list_and_a_new_profile_at_once_dont_miss_each_other() {
             assert!(is_on(&store, &profile, &name).await, "{name} in {profile}");
         }
     }
+}
+
+#[tokio::test]
+async fn tests_can_start_with_a_tool_switched_on() {
+    let server = TestServer::start(&["work", "home"]).await;
+    let proxy = Proxy::start(&server, &logins(&["work", "home"]), &["work"]).await;
+    assert_eq!(proxy.tools().await.len(), 2);
+    let on = "(select string_agg(profile_id || ' ' || tool, ', ' order by tool) from tool_switches
+               where profile_id = '{PROFILE}')";
+    let on = on.replace("{PROFILE}", PROFILE);
+    let expected = format!("{PROFILE} search, {PROFILE} send");
+    assert!(proxy.holds(&format!("{on} = '{expected}'")));
 }
 
 #[derive(Default)]

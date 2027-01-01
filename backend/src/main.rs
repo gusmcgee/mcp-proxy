@@ -12,7 +12,7 @@ use anyhow::{Context, bail, ensure};
 use backend::{
     access,
     api::{self, App, password, password::Password},
-    http, sessions,
+    forward, http, sessions,
     settings::{self, Addresses, Settings},
     store::Store,
     upstream,
@@ -21,6 +21,7 @@ use std::{
     env,
     io::{self, Write},
     net::{Ipv4Addr, SocketAddr},
+    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -34,10 +35,15 @@ async fn main() -> anyhow::Result<()> {
         None => serve().await,
         Some("health") => health().await,
         Some("reset-password") => reset_password().await,
+        Some("forward") => {
+            let socket = env::var_os("LOCALHOST_SOCKET").context("LOCALHOST_SOCKET isn't set")?;
+            forward::run(Path::new(&socket)).await
+        }
         Some(other) => {
             bail!(
                 "{other:?} isn't a command. `backend` runs the proxy, `backend health` says whether the one that runs \
-                 here works, and `backend reset-password` prints a code that sets a new password for the dashboard"
+                 here works, `backend reset-password` prints a code that sets a new password for the dashboard, and \
+                 `backend forward` passes requests on to this computer's localhost"
             )
         }
     }
