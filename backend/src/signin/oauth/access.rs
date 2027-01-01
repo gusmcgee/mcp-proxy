@@ -49,6 +49,8 @@ const NO_ACCESS: Wrong = Wrong::Unusable("This server's sign-in gave no access t
 pub struct Asked {
     pub scopes: Vec<String>,
     pub more: Vec<String>,
+    #[serde(default)]
+    pub accepted: Vec<String>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -210,7 +212,10 @@ pub async fn exchange(
     Ok(SignIn {
         server: at.clone(),
         client: once.client.clone(),
-        asked: once.asked.clone(),
+        asked: Asked {
+            accepted: once.asked.more.clone(),
+            ..once.asked.clone()
+        },
         tokens,
         account,
     })

@@ -182,7 +182,7 @@ async fn it_asks_for_what_is_needed() {
         let wanted = Wanted {
             scopes: list(by_hand),
             more: list(more),
-            extra: vec![],
+            ..Wanted::default()
         };
         let once = Once::new(found.clone(), client_at(&at, None), wanted, url(BACK)).unwrap();
         let asks = asks(&once.page());
@@ -279,13 +279,15 @@ async fn everything_that_was_agreed_is_kept() {
             registered,
             ..client_at(&at, Some(&at.key("secret")))
         };
-        let wanted = Wanted {
+        let mut wanted = Wanted {
             scopes: vec![at.own("all")],
             more: vec![at.own("more")],
+            accepted: vec![],
             extra: vec![("team".into(), at.own("a"))],
         };
         let once = Once::new(server.clone(), client, wanted.clone(), url(BACK)).unwrap();
         let found = signed_in(&at, &once).await.unwrap();
+        wanted.accepted.clone_from(&wanted.more);
         assert_eq!((&found.server, &found.asked), (&server, &wanted));
         assert_eq!(
             (&found.client.issuer, &found.client.id),

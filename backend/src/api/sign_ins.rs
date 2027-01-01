@@ -99,10 +99,10 @@ async fn start(
 ) -> Result<Json<SignInPage>, Problem> {
     let asked = Asked {
         scopes: new.scopes.split_whitespace().map(Into::into).collect(),
-        more: Vec::new(),
         extra: form_urlencoded::parse(new.extra.trim().as_bytes())
             .into_owned()
             .collect(),
+        ..Asked::default()
     };
     let login = logins::NewLogin {
         url: new.url,

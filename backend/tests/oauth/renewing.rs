@@ -17,6 +17,7 @@ async fn sign_in(at: &MadeUp) -> SignIn {
         asked: Wanted {
             scopes: vec!["read".into()],
             more: vec!["send".into()],
+            accepted: vec!["send".into()],
             extra: vec![("access_type".into(), "offline".into())],
         },
         tokens: Tokens {

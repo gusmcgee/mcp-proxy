@@ -740,24 +740,40 @@ async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
     let mail = it.keep(&finished).await.message;
     it.proxy.turn_on("send");
     it.proxy.call(&Call::new("mail", "send", "hello")).await;
-    it.server.lie(json!({ "refusedScope": "write" })).await;
+    let scopes_of = async |page: &str| {
+        let finished = it.finish(&press(page, "work").await).await;
+        assert_eq!(finished.status, 200, "{finished:?}");
+        asked(page, "scope").unwrap()
+    };
+    let granted = go(&it.start_again(&mail, json!({})).await);
+    let with_write = "read openid write email offline_access";
+    assert_eq!(scopes_of(&granted).await, with_write);
 
-    let asks_too_much = go(&it.start_again(&mail, json!({})).await);
-    assert!(asked(&asks_too_much, "scope").unwrap().contains("write"));
-    let refused = it.finish(&press(&asks_too_much, "work").await).await;
+    it.server.lie(json!({ "scopeForSend": "admin" })).await;
+    it.proxy.call(&Call::new("mail", "send", "again")).await;
+    let page = go(&it.start_again(&mail, json!({})).await);
+    assert!(asked(&page, "scope").unwrap().contains("admin"));
+    let refused = it.finish(&press(&page, "work").await).await;
     assert_refused(&refused, "sign in again");
     it.assert_calls_reach(&[("mail", "work")]).await;
     let page = go(&it.start_again(&mail, json!({})).await);
-    assert_eq!(
-        asked(&page, "scope").unwrap(),
-        "read openid email offline_access"
-    );
-    assert_eq!(it.finish(&press(&page, "work").await).await.status, 200);
+    assert_eq!(scopes_of(&page).await, with_write);
+
+    it.server.lie(json!({ "refusedScope": "write" })).await;
+    let page = go(&it.start_again(&mail, json!({})).await);
+    let refused = it.finish(&press(&page, "work").await).await;
+    assert_refused(&refused, "sign in again");
+    let page = go(&it.start_again(&mail, json!({})).await);
+    assert_eq!(scopes_of(&page).await, "read openid email offline_access");
 
     it.server.lie(json!({ "refusedScope": "read" })).await;
-    let page = go(&it.start_at(&it.server, "more", set).await);
-    let refused = it.finish(&press(&page, "work").await).await;
-    assert_refused(&refused, "refuses a permission");
+    for started in [
+        it.start_at(&it.server, "more", set).await,
+        it.start_again(&mail, json!({})).await,
+    ] {
+        let refused = it.finish(&press(&go(&started), "work").await).await;
+        assert_refused(&refused, "A new login can ask for others");
+    }
 }
 
 #[tokio::test]

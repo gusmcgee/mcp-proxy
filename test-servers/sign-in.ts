@@ -60,6 +60,7 @@ export function signInPages(setting: Setting) {
     resource?: Json;
     server?: Json;
     refusedScope?: string;
+    scopeForSend?: string;
   } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
@@ -305,10 +306,10 @@ export function signInPages(setting: Setting) {
         : {
             "www-authenticate": `Bearer resource_metadata="${lie.header ?? metadata}"${missing ? `, error="insufficient_scope", scope="${missing}"` : ""}`,
           },
-    missing: (signIn: SignIn, tool?: string) =>
-      tool === "send" && setting.scopeForSend && !signIn.scopes.includes(setting.scopeForSend)
-        ? setting.scopeForSend
-        : undefined,
+    missing: (signIn: SignIn, tool?: string) => {
+      const needed = lie.scopeForSend ?? setting.scopeForSend;
+      return tool === "send" && needed && !signIn.scopes.includes(needed) ? needed : undefined;
+    },
     visits: () => visits,
     status: () => lie.status,
     changes: {
