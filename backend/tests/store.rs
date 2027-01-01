@@ -3,7 +3,7 @@ use crate::common;
 use backend::{
     callers::Caller,
     settings::Settings,
-    store::{Found, Route, Store},
+    store::{Credential, Found, Login, NewLogin, NotAdded, Route, Store},
 };
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -15,9 +15,8 @@ use rmcp::{
     model::{InitializeRequestParams, Tool},
     transport::streamable_http_server::session::{SessionState, SessionStore},
 };
-use secrecy::{ExposeSecret, SecretBox, SecretString};
+use secrecy::{ExposeSecret, SecretBox};
 use serde_json::json;
-use sqlx::PgPool;
 use std::{
     collections::HashSet,
     fs,
@@ -26,6 +25,7 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
+use url::Url;
 
 const KEY_FILE: [u8; 32] = [7; 32];
 
@@ -60,11 +60,26 @@ fn make_it_as_the_version_before_left_it(database: &Database) {
     );
 }
 
+pub(crate) fn new_login(label: &str) -> NewLogin {
+    NewLogin {
+        label: label.into(),
+        url: "http://example.com/mcp".parse().unwrap(),
+        credential: Credential::Key {
+            key: key_of(label).into(),
+        },
+        profiles: Vec::new(),
+    }
+}
+
 pub(crate) async fn add_login(store: &Store, label: &str) -> i64 {
-    store
-        .add_login(label, "http://example.com/mcp", &key_of(label).into())
-        .await
-        .unwrap()
+    store.add_login(&new_login(label)).await.unwrap().unwrap()
+}
+
+fn key(login: &Login) -> String {
+    match &login.credential {
+        Credential::Key { key } => key.expose_secret().into(),
+        _ => panic!("the login {:?} has no key", login.label),
+    }
 }
 
 pub(crate) async fn add_profile(store: &Store, id: &str, labels: &[&str]) {
@@ -105,8 +120,8 @@ async fn find(store: &Store, profile: &str, name: &str) -> Option<Target> {
         ..
     } = route(store, profile, name).await?;
     Some(Target {
+        key: key(&login),
         label: login.label,
-        key: login.key.unwrap().expose_secret().into(),
         name_on_server,
     })
 }
@@ -148,11 +163,11 @@ async fn logins(store: &Store, profile: &str) -> Vec<SavedLogin> {
     logins
         .into_iter()
         .map(|login| {
-            assert_eq!(login.url, "http://example.com/mcp");
+            assert_eq!(login.url.as_str(), "http://example.com/mcp");
             SavedLogin {
                 id: login.id,
+                key: key(&login),
                 label: login.label,
-                key: login.key.unwrap().expose_secret().to_owned(),
                 tools_read: login.tools_read,
             }
         })
@@ -267,8 +282,13 @@ async fn only_the_start_of_a_server_url_is_readable() {
         ["user", "password", "path", "query", "part"].map(key_of);
     let start = "http://example.com:81";
     let url = format!("http://{user}:{password}@example.com:81/{path}?key={query}#{part}");
-    let added = store.add_server("a", "notes", &url).await.unwrap();
-    assert!(added.is_some());
+    let url: Url = url.parse().unwrap();
+    let login = NewLogin {
+        url: url.clone(),
+        profiles: vec!["a".into()],
+        ..new_login("notes")
+    };
+    store.add_login(&login).await.unwrap().unwrap();
 
     assert_eq!(store.logins("a").await.unwrap()[0].url, url);
     assert_eq!(names_and_servers(&store).await, [shown("notes", start)]);
@@ -421,27 +441,16 @@ async fn the_error_about_a_damaged_key_doesnt_hold_it() {
 }
 
 #[tokio::test]
-async fn the_version_before_can_still_use_its_logins() {
+async fn a_login_whose_address_was_saved_readable_still_works() {
     let database = empty_database().await;
     let store = open(&database).await;
     add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    let added = store.add_server("a", "notes", "http://example.com/mcp?part=1");
-    assert!(added.await.unwrap().is_some());
-    let store = open(&database).await;
+    database.sql("update logins set url = 'http://example.com/mcp', url_encrypted = null");
 
-    let pool = PgPool::connect(&database.url()).await.unwrap();
-    let query_of_the_version_before = "select label, url, key_encrypted from logins order by label";
-    let logins: Vec<(String, String, Vec<u8>)> = sqlx::query_as(query_of_the_version_before)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(logins[0].0, "notes");
-    assert_eq!(logins[1].0, "work");
-    assert_eq!(logins[1].1, "http://example.com/mcp");
-
-    let both = ["notes", "work"].map(|name| shown(name, "http://example.com"));
-    assert_eq!(names_and_servers(&store).await, both);
+    assert_eq!(logins(&store, "a").await[0].key, key_of("work"));
+    let expected = [shown("work", "http://example.com")];
+    assert_eq!(names_and_servers(&store).await, expected);
 }
 
 #[tokio::test]
@@ -516,28 +525,19 @@ async fn only_a_profiles_own_key_opens_it() {
 async fn bad_labels_are_refused() {
     let database = empty_database().await;
     let store = open(&database).await;
-    let key = SecretString::from(key_of("work"));
-    let url = "http://example.com/mcp";
 
     let taken = "work";
     for label in ["a", "_a_", "a_b-c1", "abcdefghijklmnop", taken] {
-        let added = store.add_login(label, url, &key).await;
-        assert!(added.is_ok(), "{label:?}: {added:?}");
+        let added = store.add_login(&new_login(label)).await;
+        assert!(matches!(added, Ok(Ok(_))), "{label:?}: {added:?}");
     }
-    let bad = [
-        "",
-        "Work",
-        "a__b",
-        "a b",
-        "é",
-        "b\n",
-        "abcdefghijklmnopq",
-        taken,
-    ];
+    let bad = ["", "Work", "a__b", "a b", "é", "b\n", "abcdefghijklmnopq"];
     for label in bad {
-        let added = store.add_login(label, url, &key).await;
+        let added = store.add_login(&new_login(label)).await;
         assert!(added.is_err(), "{label:?}");
     }
+    let again = store.add_login(&new_login(taken)).await.unwrap();
+    assert_eq!(again, Err(NotAdded::NameTaken));
 }
 
 #[tokio::test]

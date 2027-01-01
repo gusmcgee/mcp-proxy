@@ -6,12 +6,32 @@ use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use url::Url;
 
+#[derive(Clone)]
 pub struct Login {
     pub id: i64,
     pub label: String,
-    pub url: String,
-    pub key: Option<SecretString>,
+    pub url: Url,
+    pub credential: Credential,
     pub tools_read: bool,
+}
+
+#[derive(Clone)]
+pub enum Credential {
+    Open,
+    Key { key: SecretString },
+}
+
+pub struct NewLogin {
+    pub label: String,
+    pub url: Url,
+    pub credential: Credential,
+    pub profiles: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NotAdded {
+    NameTaken,
+    ProfileGone,
 }
 
 #[derive(FromRow)]
@@ -25,27 +45,42 @@ pub(super) struct LoginRow {
 }
 
 impl Store {
-    pub async fn add_login(
-        &self,
-        label: &str,
-        url: &str,
-        key: &SecretString,
-    ) -> anyhow::Result<i64> {
-        let mut transaction = self.pool.begin().await?;
-        let id = sqlx::query_scalar(
-            "insert into logins (label, url, key_encrypted) values ($1, $2, '') returning id",
+    pub async fn add_login(&self, new: &NewLogin) -> anyhow::Result<Result<i64, NotAdded>> {
+        let key = match &new.credential {
+            Credential::Open => "",
+            Credential::Key { key } => key.expose_secret(),
+        };
+        let mut change = self.pool.begin().await?;
+        let id: Option<i64> = sqlx::query_scalar(
+            "insert into logins (label, url, key_encrypted) values ($1, $2, '')
+             on conflict (label) do nothing returning id",
         )
-        .bind(label)
-        .bind(url)
-        .fetch_one(&mut *transaction)
+        .bind(&new.label)
+        .bind(new.url.origin().ascii_serialization())
+        .fetch_optional(&mut *change)
         .await?;
-        sqlx::query("update logins set key_encrypted = $2 where id = $1")
+        let Some(id) = id else {
+            return Ok(Err(NotAdded::NameTaken));
+        };
+        sqlx::query("update logins set url_encrypted = $2, key_encrypted = $3 where id = $1")
             .bind(id)
-            .bind(self.encrypt_for(id, key.expose_secret())?)
-            .execute(&mut *transaction)
+            .bind(self.encrypt_for(id, new.url.as_str())?)
+            .bind(self.encrypt_for(id, key)?)
+            .execute(&mut *change)
             .await?;
-        transaction.commit().await?;
-        Ok(id)
+        for profile in &new.profiles {
+            let is_there = Self::can_hold(profile)
+                && sqlx::query_scalar("select exists (select from profiles where id = $1)")
+                    .bind(profile)
+                    .fetch_one(&mut *change)
+                    .await?;
+            if !is_there {
+                return Ok(Err(NotAdded::ProfileGone));
+            }
+            self.put_in_profile(&mut change, profile, id).await?;
+        }
+        change.commit().await?;
+        Ok(Ok(id))
     }
 
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
@@ -105,23 +140,34 @@ impl Store {
         Ok(logins.collect())
     }
 
+    fn open_part(&self, id: i64, label: &str, stored: &[u8]) -> anyhow::Result<SecretString> {
+        self.decrypt_for(id, stored)
+            .with_context(|| format!("the key of the login {label:?} can't be used"))
+    }
+
     pub(super) fn login(&self, row: LoginRow) -> anyhow::Result<Login> {
-        let open = |stored: Vec<u8>| {
-            self.decrypt_for(row.id, &stored)
-                .with_context(|| format!("the key of the login {:?} can't be used", row.label))
+        let url = match &row.url_encrypted {
+            Some(url) => self.open_part(row.id, &row.label, url)?,
+            None => row.url.into(),
         };
-        let url = row.url_encrypted.map(open).transpose()?;
-        let key = open(row.key_encrypted)?;
+        let key = self.open_part(row.id, &row.label, &row.key_encrypted)?;
+        let credential = if key.expose_secret().is_empty() {
+            Credential::Open
+        } else {
+            Credential::Key { key }
+        };
         Ok(Login {
             id: row.id,
-            url: url.map_or(row.url, |url| url.expose_secret().to_owned()),
-            key: (!key.expose_secret().is_empty()).then_some(key),
+            url: Url::parse(url.expose_secret()).with_context(|| {
+                format!("the address of the login {:?} can't be used", row.label)
+            })?,
+            credential,
             label: row.label,
             tools_read: row.tools_read,
         })
     }
 }
 
-pub(super) fn origin(url: &str) -> String {
+fn origin(url: &str) -> String {
     Url::parse(url).map_or_else(|_| String::new(), |url| url.origin().ascii_serialization())
 }

@@ -1,28 +1,20 @@
 Must fail: each_login_gets_its_own_call
 diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index 6e900f5..f2fd359 100644
+index e8ba26b..d1c0910 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -75,13 +75,21 @@ async fn open(
-     url: &str,
-     key: Option<&SecretString>,
+@@ -92,6 +92,14 @@ async fn open(
+     url: &Url,
+     credential: &Credential,
  ) -> Result<Connection, Failure> {
-+    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<String, Option<String>>> =
++    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<Url, Credential>> =
 +        tokio::sync::Mutex::const_new(std::collections::BTreeMap::new());
 +    let mut keys = KEYS.lock().await;
-+    let key = keys
-+        .entry(url.to_owned())
-+        .or_insert_with(|| key.map(|key| key.expose_secret().into()))
++    let credential = &keys
++        .entry(url.clone())
++        .or_insert_with(|| credential.clone())
 +        .clone();
 +    drop(keys);
-     let mut config = StreamableHttpClientTransportConfig::with_uri(url)
+     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
          .max_json_response_size(MAX_MESSAGE)
          .max_sse_event_size(MAX_MESSAGE)
-         // rmcp would send a call again when the server has ended the session.
-         .reinit_on_expired_session(false);
-     if let Some(key) = key {
--        config = config.auth_header(key.expose_secret());
-+        config = config.auth_header(key);
-     }
-     let address = Url::parse(url).map_err(|_| Failure::Unusable)?;
-     let client = clients

@@ -1,29 +1,29 @@
-use crate::upstream::{self, Clients, Failure, is_localhost, nothing_answers};
+use crate::{
+    settings::Addresses,
+    store::Credential,
+    upstream::{self, Clients, Failure, is_localhost, nothing_answers},
+};
 use rmcp::model::Tool;
 use url::Url;
 
-pub struct Usable {
-    pub url: Url,
-    pub tools: Vec<Tool>,
+pub async fn tools(clients: &Clients, url: &Url) -> Result<Vec<Tool>, String> {
+    let tools = upstream::tools(clients, url, &Credential::Open).await;
+    tools.map_err(|failure| why_not(clients, url, &failure))
 }
 
-pub async fn usable(clients: &Clients, url: &str) -> Result<Usable, String> {
-    let url = allowed_address(url)?;
-    match upstream::tools(clients, url.as_str(), None).await {
-        Ok(tools) => Ok(Usable { url, tools }),
-        Err(failure) => Err(match failure {
-            Failure::NothingOnLocalhost { port } => return Err(nothing_answers(port)),
-            Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
-            Failure::LeadsToThisMachine if is_localhost(&url) => LOCALHOST_WITHOUT_HTTPS,
-            Failure::LeadsToThisMachine => ONLY_LOCALHOST,
-            Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
-            Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
-            Failure::SignIn => SIGN_IN,
-            Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
-            Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
-        }
-        .to_owned()),
+fn why_not(clients: &Clients, url: &Url, failure: &Failure) -> String {
+    match failure {
+        Failure::NothingOnLocalhost { port } => return nothing_answers(*port),
+        Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
+        Failure::LeadsToThisMachine if is_localhost(url) => LOCALHOST_WITHOUT_HTTPS,
+        Failure::LeadsToThisMachine => ONLY_LOCALHOST,
+        Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
+        Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
+        Failure::SignIn => "This server needs a sign-in, and that can't be set up here yet.",
+        Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
+        Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
     }
+    .to_owned()
 }
 
 const NO_LOCALHOST: &str = "A localhost address leads to the machine that this app runs on, so it can't be used. \
@@ -32,9 +32,8 @@ const LOCALHOST_WITHOUT_HTTPS: &str =
     "A server on localhost is reached without https. In the address, use http:// instead.";
 const ONLY_LOCALHOST: &str = "This address only means the computer that this app runs on. Use localhost instead, \
                               such as http://localhost:3000/mcp.";
-const SIGN_IN: &str = "This server needs a sign-in, and that can't be set up here yet.";
 
-fn allowed_address(text: &str) -> Result<Url, String> {
+pub fn address(own: &Addresses, text: &str) -> Result<Url, String> {
     let url = Url::parse(text).ok();
     let url = url.filter(|url| ["http", "https"].contains(&url.scheme()));
     let Some(mut url) = url else {
@@ -42,8 +41,19 @@ fn allowed_address(text: &str) -> Result<Url, String> {
     };
     let holds_a_login = !url.username().is_empty() || url.password().is_some();
     if holds_a_login {
-        return Err(SIGN_IN.into());
+        return Err(
+            "The address can't hold a name or password in front of an @. Take them out.".into(),
+        );
     }
     url.set_fragment(None);
+    if is_localhost(&url) {
+        url.set_host(Some("localhost"))
+            .map_err(|error| error.to_string())?;
+    }
+    if own.include(&url) {
+        return Err(
+            "This is the address of the proxy itself. Use the address of an MCP server.".into(),
+        );
+    }
     Ok(url)
 }

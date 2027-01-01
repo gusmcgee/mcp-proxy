@@ -1,4 +1,4 @@
-use super::{Store, logins::origin};
+use super::Store;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgTransaction, types::Json};
@@ -146,36 +146,6 @@ impl Store {
             logins: row.logins.into_iter().map(|Json(login)| login).collect(),
         });
         Ok(profiles.collect())
-    }
-
-    pub async fn add_server(
-        &self,
-        profile: &str,
-        name: &str,
-        url: &str,
-    ) -> anyhow::Result<Option<i64>> {
-        let mut transaction = self.pool.begin().await?;
-        let login: Option<i64> = sqlx::query_scalar(
-            "insert into logins (label, url, key_encrypted) values ($1, $2, '')
-             on conflict (label) do nothing returning id",
-        )
-        .bind(name)
-        .bind(origin(url))
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(login) = login else {
-            return Ok(None);
-        };
-        sqlx::query("update logins set url_encrypted = $2, key_encrypted = $3 where id = $1")
-            .bind(login)
-            .bind(self.encrypt_for(login, url)?)
-            .bind(self.encrypt_for(login, "")?)
-            .execute(&mut *transaction)
-            .await?;
-        self.put_in_profile(&mut transaction, profile, login)
-            .await?;
-        transaction.commit().await?;
-        Ok(Some(login))
     }
 }
 

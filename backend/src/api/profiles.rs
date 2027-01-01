@@ -1,7 +1,7 @@
 use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp, refused};
 use crate::{
-    check::{Usable, usable},
-    store::{self, LoginInProfile, NotMade, Store},
+    check,
+    store::{self, Credential, LoginInProfile, NewLogin, NotAdded, NotMade, Store},
 };
 use axum::{
     Json,
@@ -96,18 +96,25 @@ async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<St
             "A server's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
         ));
     }
-    if app.store.profile(&new.profile).await?.is_none() {
-        return Err(refused("This profile is gone. Reload the page."));
-    }
-    let Usable { url, tools } = usable(&app.clients, &new.url).await.map_err(refused)?;
-    let added = app.store.add_server(&new.profile, &new.name, url.as_str());
-    let Some(login) = added.await? else {
-        return Err(refused("There's already a server with this name."));
+    let login = NewLogin {
+        url: check::address(&app.addresses, &new.url).map_err(refused)?,
+        label: new.name,
+        credential: Credential::Open,
+        profiles: vec![new.profile],
     };
-    if let Err(error) = app.store.save_tools(login, &tools).await {
+    let tools = check::tools(&app.clients, &login.url)
+        .await
+        .map_err(refused)?;
+    let id = app.store.add_login(&login).await?.map_err(|why| {
+        refused(match why {
+            NotAdded::NameTaken => "There's already a server with this name.",
+            NotAdded::ProfileGone => "This profile is gone. Reload the page.",
+        })
+    })?;
+    if let Err(error) = app.store.save_tools(id, &tools).await {
         tracing::warn!(
             "Added {:?}, but its tools can't be saved, so the first call reads them: {error:#}",
-            new.name
+            login.label
         );
     }
     Ok(StatusCode::CREATED)

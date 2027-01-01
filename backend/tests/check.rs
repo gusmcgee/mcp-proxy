@@ -8,15 +8,24 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::post,
 };
-use backend::{check::usable, upstream::Clients};
+use backend::{check, settings::Addresses, upstream::Clients};
 use common::*;
 use futures_util::{future::join_all, stream};
+use rmcp::model::Tool;
 use serde_json::{Value, json};
 use std::{
     io,
     time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
+use url::Url;
+
+async fn usable(clients: &Clients, url: &str) -> Result<(Url, Vec<Tool>), String> {
+    let own = Addresses::new("http://localhost:8801", 8800).unwrap();
+    let url = check::address(&own, url)?;
+    let tools = check::tools(clients, &url).await?;
+    Ok((url, tools))
+}
 
 async fn reason(clients: &Clients, url: &str) -> String {
     match usable(clients, url).await {
@@ -264,9 +273,9 @@ async fn each_reason_is_named() {
         ("notes.example:80/mcp".into(), "isn't a web address"),
         ("ftp://notes.example/mcp".into(), "isn't a web address"),
         (String::new(), "isn't a web address"),
-        (with_login("me:made-up-key-a"), "needs a sign-in"),
-        (with_login("made-up-key-a"), "needs a sign-in"),
-        (with_login(":made-up-key-a"), "needs a sign-in"),
+        (with_login("me:made-up-key-a"), "in front of an @"),
+        (with_login("made-up-key-a"), "in front of an @"),
+        (with_login(":made-up-key-a"), "in front of an @"),
     ];
     let started = Instant::now();
     let reasons = join_all(cases.iter().map(|(url, _)| reason(&clients, url))).await;
@@ -277,6 +286,33 @@ async fn each_reason_is_named() {
         assert!(!reason.contains(MARKERS[0]), "{url}: {reason}");
     }
     assert_eq!(trap.sprung(), 0);
+}
+
+#[test]
+fn the_proxys_own_addresses_are_refused() {
+    let at_home = Addresses::new("http://localhost:8801", 8800).unwrap();
+    let elsewhere = Addresses::new("https://machine.example", 8443).unwrap();
+    for (own, url) in [
+        (&at_home, "http://localhost:8800/"),
+        (&at_home, "http://LOCALHOST:8801/p/a/mcp"),
+        (&at_home, "http://127.0.0.1:8801/mcp"),
+        (&at_home, "http://[::1]:8800/mcp?a=b"),
+        (&elsewhere, "https://machine.example/p/a/mcp"),
+        (&elsewhere, "https://machine.example:443/mcp"),
+        (&elsewhere, "https://machine.example:8443/mcp"),
+    ] {
+        let refused = check::address(own, url).unwrap_err();
+        assert!(refused.contains("the proxy itself"), "{url}: {refused}");
+    }
+    for (own, url) in [
+        (&at_home, "http://localhost:8802/mcp"),
+        (&at_home, "http://machine.example:8801/mcp"),
+        (&elsewhere, "http://localhost:8443/mcp"),
+        (&elsewhere, "https://machine.example:8444/mcp"),
+        (&elsewhere, "https://other.example/mcp"),
+    ] {
+        assert_eq!(check::address(own, url).unwrap().as_str(), url);
+    }
 }
 
 #[tokio::test]
@@ -300,12 +336,12 @@ async fn a_server_that_can_be_used_shows_its_tools() {
     let server = TestServer::open().await;
     let clients = Clients::new(None).unwrap();
     let url = format!(" {}#part", server.url());
-    let found = usable(&clients, &url)
+    let (shown, tools) = usable(&clients, &url)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut tools: Vec<_> = found.tools.into_iter().map(|tool| tool.name).collect();
+    let mut tools: Vec<_> = tools.into_iter().map(|tool| tool.name).collect();
     tools.sort();
-    assert_eq!(found.url.as_str(), server.url());
+    assert_eq!(shown.as_str(), server.url());
     let expected = ["delete", "delete_all", "search", "send", "visit"];
     assert_eq!(tools, expected);
 }

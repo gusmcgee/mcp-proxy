@@ -7,7 +7,7 @@ use axum::{
     routing::get,
 };
 use backend::{
-    store::Login,
+    store::{Credential, Login},
     upstream::{self, Clients},
 };
 use common::*;
@@ -30,9 +30,14 @@ async fn a_server_on_localhost_works_like_any_other() {
     });
     let proxy = Proxy::start_with(&setup).await;
     let me = proxy.signed_in().await;
-    let notes = json!({ "url": open.url(), "name": "notes", "profile": PROFILE });
+    let by_number = open.url().replace("localhost", "127.0.0.1");
+    let notes = json!({ "url": by_number, "name": "notes", "profile": PROFILE });
     let added = me.api("POST", "/api/servers", &notes).await;
     assert_eq!(added.status, 201, "{added:?}");
+    let logins = me.api("GET", "/api/logins", &json!(null)).await;
+    let mut logins = logins.message.as_array().unwrap().iter();
+    let notes = logins.find(|it| it["name"] == "notes").unwrap();
+    assert_eq!(notes["server"], open.url().replace("/mcp", ""));
 
     for (login, server, account) in [("work", &locked, "work"), ("notes", &open, "open")] {
         let call = Call::new(login, "search", "invoice");
@@ -116,6 +121,7 @@ async fn finding_out_if_anything_is_there_takes_no_extra_time() {
     let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let url: Url = url.parse().unwrap();
     let slow_then_silent = async |method: Method| {
         if method == Method::HEAD {
             pending::<()>().await;
@@ -129,13 +135,13 @@ async fn finding_out_if_anything_is_there_takes_no_extra_time() {
         id: 1,
         label: "work".into(),
         url: url.clone(),
-        key: None,
+        credential: Credential::Open,
         tools_read: true,
     };
 
     let started = Instant::now();
     let (listed, connected) = join!(
-        upstream::tools(&clients, &url, None),
+        upstream::tools(&clients, &url, &Credential::Open),
         upstream::connect_for_one_call(&clients, &login),
     );
     assert!(listed.is_err());

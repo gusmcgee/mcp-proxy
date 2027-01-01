@@ -1,8 +1,11 @@
-use crate::common;
+use crate::{
+    common,
+    store::{add_login, new_login},
+};
 
 use backend::{
     settings::Settings,
-    store::{LoginInProfile, NotMade, Store},
+    store::{Credential, LoginInProfile, NewLogin, NotAdded, NotMade, Profile, Store},
 };
 use common::*;
 use futures_util::future::join_all;
@@ -39,17 +42,19 @@ async fn a_profile_comes_back_with_its_logins() {
     }
     assert_ne!(garden.id, attic.id);
 
-    let url = "http://machine.example:81/mcp?part=1";
-    let mut ids = Vec::new();
-    for (name, profile) in [("b", &garden), ("a", &garden), ("c", &attic)] {
-        ids.push(store.add_server(&profile.id, name, url).await.unwrap());
-    }
-    let [Some(b), Some(a), Some(c)] = ids[..] else {
-        panic!("not all were added: {ids:?}");
+    let add = async |name: &str, profile: &Profile| {
+        let login = NewLogin {
+            credential: Credential::Open,
+            profiles: vec![profile.id.clone()],
+            ..new_login(name)
+        };
+        store.add_login(&login).await.unwrap().unwrap()
     };
+    let b = add("b", &garden).await;
+    let a = add("a", &garden).await;
+    let c = add("c", &attic).await;
     for login in store.logins(&garden.id).await.unwrap() {
-        assert!(login.key.is_none() && !login.tools_read);
-        assert_eq!(login.url, url);
+        assert!(matches!(login.credential, Credential::Open) && !login.tools_read);
     }
     let without_a_name = PROFILE;
     let labels = ["a".to_owned()];
@@ -86,10 +91,13 @@ async fn a_taken_name_changes_nothing() {
     let taken = store.make_profile("Garden", &[]).await.unwrap().err();
     assert_eq!(taken, Some(NotMade::NameTaken));
 
-    let first = store.add_server(&garden.id, "notes", "http://one.example/mcp");
-    let notes = first.await.unwrap().unwrap();
-    let second = store.add_server(&attic.id, "notes", "http://two.example/mcp");
-    assert!(second.await.unwrap().is_none());
+    let notes_in = |profile: &Profile| NewLogin {
+        profiles: vec![profile.id.clone()],
+        ..new_login("notes")
+    };
+    let notes = store.add_login(&notes_in(&garden)).await.unwrap().unwrap();
+    let second = store.add_login(&notes_in(&attic)).await.unwrap();
+    assert_eq!(second, Err(NotAdded::NameTaken));
 
     let all = store.profiles().await.unwrap();
     let logins: Vec<_> = all.into_iter().map(|it| (it.name, it.logins)).collect();
@@ -427,10 +435,8 @@ async fn every_login_shows_its_tools() {
         }
         serde_json::from_value(tool).unwrap()
     };
-    let key = key_of("work").into();
-    let url = "http://machine.example:81/mcp?part=1";
-    let work = store.add_login("work", url, &key).await.unwrap();
-    store.add_login("home", url, &key).await.unwrap();
+    let work = add_login(&store, "work").await;
+    add_login(&store, "home").await;
     let gone = tool("gone", json!({ "annotations": { "readOnlyHint": true } }));
     store.save_tools(work, &[gone]).await.unwrap();
     let made = store.make_profile("Garden", &[work]).await.unwrap();
@@ -451,7 +457,7 @@ async fn every_login_shows_its_tools() {
 
     let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await;
     let logins = all_logins(&proxy.signed_in().await).await;
-    let server = "http://machine.example:81";
+    let server = "http://example.com";
     let tools = json!([
         { "name": "about", "description": "", "effect": "read" },
         { "name": "remove", "description": "", "effect": "delete" },
@@ -462,11 +468,11 @@ async fn every_login_shows_its_tools() {
     };
     assert_eq!(
         *home,
-        json!({ "id": home["id"], "name": "home", "server": server, "tools": [] })
+        json!({ "id": home["id"], "name": "home", "server": server,   "tools": [] })
     );
     assert_eq!(
         *work_again,
-        json!({ "id": work, "name": "work", "server": server, "tools": tools })
+        json!({ "id": work, "name": "work", "server": server,   "tools": tools })
     );
 }
 
@@ -550,9 +556,7 @@ async fn many_changes_at_once_dont_block_each_other() {
     let store = open(&database).await;
     let mut ids = Vec::new();
     for label in ["a", "b", "c", "d"] {
-        let key = key_of(label).into();
-        let added = store.add_login(label, "http://machine.example/mcp", &key);
-        ids.push(added.await.unwrap());
+        ids.push(add_login(&store, label).await);
     }
     let [one, other] = ["One", "Other"].map(|name| store.make_profile(name, &ids));
     let profiles = [one.await.unwrap().unwrap(), other.await.unwrap().unwrap()];
