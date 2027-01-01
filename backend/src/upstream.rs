@@ -3,7 +3,7 @@ mod failure;
 
 use crate::{
     prompts,
-    store::{Login, Store},
+    store::{Credential, Login, Store},
 };
 use rmcp::{
     ErrorData, RoleClient,
@@ -13,7 +13,7 @@ use rmcp::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use std::time::Duration;
 use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
@@ -28,19 +28,19 @@ const PATIENCE: Duration = Duration::from_secs(10);
 pub type Connection = RunningService<RoleClient, ClientConfig>;
 
 pub async fn list(clients: &Clients, login: &Login) -> Result<Vec<Tool>, ErrorData> {
-    tools(clients, &login.url, login.key.as_ref())
+    tools(clients, &login.url, &login.credential)
         .await
         .map_err(|failure| explain_failure(login, &failure))
 }
 
 pub async fn tools(
     clients: &Clients,
-    url: &str,
-    key: Option<&SecretString>,
+    url: &Url,
+    credential: &Credential,
 ) -> Result<Vec<Tool>, Failure> {
     let deadline = Instant::now() + PATIENCE;
     let list = async {
-        let connection = open(clients, url, key).await?;
+        let connection = open(clients, url, credential).await?;
         Ok(connection.list_all_tools().await?)
     };
     let mut tools = match timeout_at(deadline, list).await {
@@ -67,7 +67,7 @@ pub async fn connect_for_one_call(
     login: &Login,
 ) -> Result<Connection, ErrorData> {
     let deadline = Instant::now() + PATIENCE;
-    match open(clients, &login.url, login.key.as_ref()).await {
+    match open(clients, &login.url, &login.credential).await {
         Ok(connection) => Ok(connection),
         Err(failure) => {
             let failure = look_closer(clients, &login.url, failure, deadline).await;
@@ -77,11 +77,11 @@ pub async fn connect_for_one_call(
 }
 
 // rmcp passes on no header of a 502, and a server can answer 502 itself.
-async fn look_closer(clients: &Clients, url: &str, failure: Failure, deadline: Instant) -> Failure {
-    let (Failure::BadGateway, Ok(url)) = (&failure, Url::parse(url)) else {
+async fn look_closer(clients: &Clients, url: &Url, failure: Failure, deadline: Instant) -> Failure {
+    if !matches!(failure, Failure::BadGateway) {
         return failure;
-    };
-    match timeout_at(deadline, clients.silent_port_on_localhost(&url)).await {
+    }
+    match timeout_at(deadline, clients.silent_port_on_localhost(url)).await {
         Ok(Some(port)) => Failure::NothingOnLocalhost { port },
         _ => failure,
     }
@@ -89,20 +89,19 @@ async fn look_closer(clients: &Clients, url: &str, failure: Failure, deadline: I
 
 async fn open(
     clients: &Clients,
-    url: &str,
-    key: Option<&SecretString>,
+    url: &Url,
+    credential: &Credential,
 ) -> Result<Connection, Failure> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(url)
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
         .max_json_response_size(MAX_MESSAGE)
         .max_sse_event_size(MAX_MESSAGE)
         // rmcp would send a call again when the server has ended the session.
         .reinit_on_expired_session(false);
-    if let Some(key) = key {
+    if let Credential::Key { key } = credential {
         config = config.auth_header(key.expose_secret());
     }
-    let address = Url::parse(url).map_err(|_| Failure::Unusable)?;
     let client = clients
-        .for_server(&address)
+        .for_server(url)
         .map_err(|LeadsHere| Failure::LeadsToThisMachine)?;
     let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
     let mode = ClientLifecycleMode::Auto {

@@ -21,6 +21,7 @@ use backend::{
         self, Answer, AuthServer, Client, Once, SecretIn, SignIn, Wrong, discover, exchange,
         register,
     },
+    store::Credential,
     upstream::{self, Clients, Failure},
 };
 use common::*;
@@ -183,8 +184,10 @@ async fn use_server(
         let now = sign_in
             .await
             .map_err(|wrong| failed(format!("{wrong:?}")))?;
-        let access = Some(&now.tokens.access);
-        let tools = upstream::tools(&clients, server.as_str(), access).await;
+        let access = Credential::Key {
+            key: now.tokens.access.clone(),
+        };
+        let tools = upstream::tools(&clients, &server, &access).await;
         if let Err(failure) = tools {
             match failure {
                 Failure::SignIn => continue,

@@ -56,6 +56,10 @@ impl Addresses {
         })
     }
 
+    pub fn include(&self, url: &Url) -> bool {
+        [&self.public, &self.dashboard].contains(&&url.origin().ascii_serialization())
+    }
+
     pub fn profile(&self, id: &str) -> String {
         format!("{}/p/{id}/mcp", self.public)
     }
