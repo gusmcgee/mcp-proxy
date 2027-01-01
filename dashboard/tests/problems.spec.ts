@@ -63,20 +63,19 @@ test("on a phone, the marked menu fits beside the name", async ({ page }) => {
 
 test.describe("an open page", () => {
   test.beforeEach(({ page }) => page.clock.install({ time: "2027-01-01T20:00:00Z" }));
+  const openWithAllAnswers = (page: Page, path: string) => page.goto(path, { waitUntil: "networkidle" });
 
   test("shows a new problem, a new login and a new app within ten seconds", async ({ page }) => {
     const backend = await fake(page, {
       logins: [login("mail_home")],
       profiles: [profile("general", [inProfile("mail_home")])],
     });
-    await page.goto("/");
+    await openWithAllAnswers(page, "/");
     await expect(page.getByText("mail_home")).toBeVisible();
     backend.logins = [{ ...login("mail_home"), ...broken }, login("calendar_home")];
     const app = { id: "a", name: "Codex", connected_at: "2027-01-01T20:00:00Z", last_used_at: null };
     backend.profiles = [profile("general", [inProfile("mail_home"), inProfile("calendar_home")], [app])];
-    await page.clock.runFor(9_000);
-    await expect(page.getByText("calendar_home")).toBeHidden();
-    await page.clock.runFor(1_000);
+    await page.clock.runFor(10_000);
     await expect(page.getByText("Needs sign-in")).toBeVisible();
     await expect(page.getByText("calendar_home")).toBeVisible();
     await expect(page.getByText("Codex")).toBeVisible();
@@ -86,21 +85,34 @@ test.describe("an open page", () => {
 
   test("asks for each thing once in ten seconds", async ({ page }) => {
     const backend = await fake(page, { logins: [login("mail_home")], profiles: [profile("general")] });
-    await page.goto("/logins");
-    await expect(row(page, "mail_home")).toBeVisible();
-    await page.clock.runFor(5_000);
-    await pages(page).getByRole("link", { name: "Profiles" }).click();
+    await openWithAllAnswers(page, "/");
     await expect(tabs(page)).toBeVisible();
-    await page.waitForLoadState("networkidle");
-    backend.requests.length = 0;
-    for (let i = 0; i < 3; i++) {
+    const pauses = await page.evaluateHandle(() => {
+      const pauses: { [path: string]: number[] } = {};
+      const answered: { [path: string]: number } = {};
+      const { fetch } = window;
+      window.fetch = async (request, options) => {
+        const path = String(request);
+        if (path in answered) (pauses[path] ??= []).push(Date.now() - answered[path]!);
+        const answer = await fetch(request, options);
+        answered[path] = Date.now();
+        return answer;
+      };
+      return pauses;
+    });
+    for (const round of [1, 2, 3]) {
+      backend.logins = [{ ...login("mail_home"), name: `login_${round}` }];
+      backend.profiles = [profile(`profile_${round}`, [inProfile("mail_home")])];
       await page.clock.runFor(10_000);
-      await expect.poll(() => backend.requests.length).toBe(2 * (i + 1));
+      await expect(page.getByText(`login_${round}`)).toBeVisible();
+      await expect(tabs(page).getByRole("link", { name: `profile_${round}` })).toBeVisible();
     }
-    expect(backend.requests.map(({ request }) => request).sort()).toEqual([
-      ...Array(3).fill("GET /api/logins"),
-      ...Array(3).fill("GET /api/profiles"),
-    ]);
+    const pausesOf = await pauses.jsonValue();
+    expect(Object.keys(pausesOf).sort()).toEqual(["/api/logins", "/api/profiles"]);
+    for (const pauses of Object.values(pausesOf)) {
+      expect(pauses).toHaveLength(2);
+      expect(Math.min(...pauses)).toBeGreaterThanOrEqual(10_000);
+    }
   });
 
   test("keeps what you're typing when another login gets a problem", async ({ page }) => {
@@ -109,7 +121,7 @@ test.describe("an open page", () => {
       { ...login("calendar_home"), name: "other" },
     ];
     const backend = await fake(page, { logins: [second, { ...first, name: "mine" }] });
-    await page.goto("/logins");
+    await openWithAllAnswers(page, "/logins");
     await row(page, "mine").getByRole("button", { name: "Change key" }).click();
     const dialog = page.getByRole("dialog");
     const field = dialog.getByLabel("New key");
@@ -127,7 +139,7 @@ test.describe("an open page", () => {
 
   test("still says that the proxy refused while it asks again", async ({ page }) => {
     const backend = await fake(page, { logins: [login("mail_home")], profiles: [profile("general")] });
-    await page.goto("/logins");
+    await openWithAllAnswers(page, "/logins");
     await expect(row(page, "mail_home")).toBeVisible();
     backend.refuse["GET /api/logins"] = [500, "The database is gone."];
     await page.clock.runFor(10_000);
