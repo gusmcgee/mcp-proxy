@@ -37,13 +37,27 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
   expect(await ask("GET", "/api/logins")).toEqual([
     200,
-    [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools: [] }],
+    [
+      {
+        id: 1,
+        name: "maps",
+        server: "https://maps.example",
+        kind: "open",
+        account: null,
+        own_client: false,
+        note: "",
+        problem: null,
+        tools: [],
+      },
+    ],
   ]);
   const noted = {
     id: 1,
     name: "maps",
     server: "https://maps.example",
     kind: "open",
+    account: null,
+    own_client: false,
     note: "Trips",
     problem: null,
     tools: [],
@@ -75,7 +89,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     says: "Codex",
     name: "Codex",
     profile: "trip",
-    logins: [{ name: "maps", problem: null }],
+    logins: [{ name: "maps", account: null, problem: null }],
     can_change: [],
     returns_to: "http://localhost:1/",
   };

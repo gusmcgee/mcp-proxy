@@ -27,6 +27,7 @@ const on = (server: string, tools: Api.Tool[], name: string, rest: Partial<Login
   tools,
   account: `sam@${name.split("_")[1]}.example`,
   kind: "key" as const,
+  own_client: false,
   note: "",
   problem: null,
   ...rest,

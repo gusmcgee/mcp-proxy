@@ -1,7 +1,7 @@
 use super::Store;
 use crate::{
     api::{apps::ProfileLogin, logins},
-    signin::oauth::SignIn,
+    signin::oauth::{Client, SignIn},
 };
 use anyhow::Context;
 use reqwest::header::HeaderName;
@@ -28,6 +28,11 @@ impl Login {
             Credential::SignIn(sign_in) => Some(sign_in),
             _ => None,
         }
+    }
+
+    pub fn own_client(&self) -> Option<&Client> {
+        let client = self.sign_in().map(|sign_in| &sign_in.client);
+        client.filter(|client| !client.registered)
     }
 }
 
@@ -76,6 +81,14 @@ pub(super) struct LoginRow {
     sign_in_encrypted: Option<Vec<u8>>,
     tools_read: bool,
     access_version: i32,
+}
+
+#[derive(FromRow)]
+struct RowToApprove {
+    id: i64,
+    label: String,
+    problem: Option<LoginProblem>,
+    sign_in_encrypted: Option<Vec<u8>>,
 }
 
 #[derive(FromRow)]
@@ -225,11 +238,24 @@ impl Store {
     }
 
     pub async fn logins_to_approve(&self, profile: &str) -> anyhow::Result<Vec<ProfileLogin>> {
-        let logins = sqlx::query_as(
-            "select label as name, problem from logins join profile_logins on login_id = id
+        let rows: Vec<RowToApprove> = sqlx::query_as(
+            "select id, label, problem, sign_in_encrypted
+             from logins join profile_logins on login_id = id
              where profile_id = $1 order by problem is null, label",
-        );
-        Ok(logins.bind(profile).fetch_all(&self.pool).await?)
+        )
+        .bind(profile)
+        .fetch_all(&self.pool)
+        .await?;
+        let show = |row: RowToApprove| {
+            let sign_in = (row.sign_in_encrypted).map(|sealed| self.open_sign_in(row.id, &sealed));
+            let account = sign_in.transpose()?.and_then(|sign_in| sign_in.account);
+            Ok(ProfileLogin {
+                name: row.label,
+                account: account.map(|account| account.shown),
+                problem: row.problem,
+            })
+        };
+        rows.into_iter().map(show).collect()
     }
 
     pub async fn logins_not_listed_between(
@@ -269,6 +295,7 @@ impl Store {
         .await?;
         let show = |row: ShownRow| {
             let login = self.login(row.login)?;
+            let account = login.sign_in().and_then(|sign_in| sign_in.account.as_ref());
             Ok(logins::Login {
                 id: login.id,
                 server: login.url.origin().ascii_serialization(),
@@ -278,6 +305,8 @@ impl Store {
                     Credential::Open if login.url.query().is_some() => logins::Kind::Address,
                     Credential::Open => logins::Kind::Open,
                 },
+                account: account.map(|account| account.shown.clone()),
+                own_client: login.own_client().is_some(),
                 name: login.label,
                 note: row.note,
                 problem: row.problem,

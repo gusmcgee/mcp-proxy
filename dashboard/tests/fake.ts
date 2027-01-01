@@ -122,6 +122,8 @@ export async function fake(page: Page, given: Partial<Backend>) {
           name,
           server: new URL(url).origin,
           kind: "open",
+          account: null,
+          own_client: false,
           note: "",
           problem: null,
           tools: [],

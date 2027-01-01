@@ -74,9 +74,10 @@ function Asked({ says, profile, logins, can_change, returns_to }: Approval) {
         <dd>
           {logins.length ? (
             <ul>
-              {logins.map(({ name, problem }) => (
-                <li key={name} className="flex gap-4">
+              {logins.map(({ name, account, problem }) => (
+                <li key={name} className="flex flex-wrap gap-x-4">
                   {name}
+                  {account && <bdi className="text-muted-foreground">{account}</bdi>}
                   {problem && <Warning>{PROBLEMS[problem]}</Warning>}
                 </li>
               ))}

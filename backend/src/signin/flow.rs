@@ -3,14 +3,14 @@ use super::oauth::{
 };
 use crate::{
     access::unguessable,
-    api::{App, Problem, logins, refused, sign_ins::OwnClient},
+    api::{App, Problem, logins, refused},
     check, clock,
-    store::{Credential, NewLogin, hash},
+    store::{Credential, Login, NewLogin, hash},
     upstream::{self, Failure},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use rmcp::model::Tool;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -74,62 +74,109 @@ impl<T> Waiting<T> {
     }
 }
 
+#[derive(Clone)]
+pub enum Goal {
+    New(NewLogin),
+    Again(Login),
+}
+
+impl Goal {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::New(new) => &new.label,
+            Self::Again(login) => &login.label,
+        }
+    }
+
+    fn url(&self) -> &Url {
+        match self {
+            Self::New(new) => &new.url,
+            Self::Again(login) => &login.url,
+        }
+    }
+}
+
+pub enum OwnClient {
+    Typed {
+        id: String,
+        secret: Option<SecretString>,
+    },
+    OfLogin(i64),
+}
+
 struct Started {
     once: Once,
-    new: NewLogin,
+    goal: Goal,
 }
 
 pub struct Finished {
-    pub new: NewLogin,
+    pub goal: Goal,
     pub sign_in: SignIn,
     pub tools: Option<Vec<Tool>>,
     pub may_be_the_same: Vec<String>,
 }
 
+pub fn return_address(app: &App) -> String {
+    format!("{}/signed-in", app.addresses.dashboard)
+}
+
 pub async fn start(
     app: &App,
     session: &str,
-    new: NewLogin,
+    goal: Goal,
     own: Option<OwnClient>,
     asked: Asked,
 ) -> Result<Url, Problem> {
-    let back = Url::parse(&format!("{}/signed-in", app.addresses.dashboard))
-        .map_err(anyhow::Error::from)?;
-    let found = discover(&app.clients, &new.url).await.map_err(refuse)?;
+    let back = Url::parse(&return_address(app)).map_err(anyhow::Error::from)?;
+    let found = discover(&app.clients, goal.url()).await.map_err(refuse)?;
     let found = found.ok_or_else(|| refused("This server has no sign-in page."))?;
-    let client = match own {
-        Some(own) => own_client(own, &found)?,
-        None => register(&app.clients, &new.url, &found, &back)
+    let client = match (own, &goal) {
+        (Some(own), _) => Some(own_client(app, own, &found).await?),
+        (None, Goal::Again(login)) => login.own_client().cloned(),
+        (None, Goal::New(_)) => None,
+    };
+    let client = match client {
+        Some(client) => client,
+        None => register(&app.clients, goal.url(), &found, &back)
             .await
             .map_err(refuse)?,
     };
     let once = Once::new(found, client, asked, back).map_err(refuse)?;
     let page = once.page();
     let state = once.state().to_owned();
-    let started = Started { once, new };
+    let started = Started { once, goal };
     app.sign_ins.started.add(&state, session, started);
     Ok(page)
 }
 
-fn own_client(own: OwnClient, at: &AuthServer) -> Result<Client, Problem> {
-    let (id, secret) = (own.id.trim(), own.secret.unwrap_or_default());
-    if id.is_empty() {
-        return Err(refused("Enter the client ID."));
+async fn own_client(app: &App, own: OwnClient, at: &AuthServer) -> Result<Client, Problem> {
+    match own {
+        OwnClient::Typed { id, secret } => {
+            let (id, secret) = (id.trim(), secret.unwrap_or_default());
+            if id.is_empty() {
+                return Err(refused("Enter the client ID."));
+            }
+            let secret = secret.expose_secret().trim();
+            Ok(Client {
+                issuer: at.issuer.clone(),
+                id: id.to_owned(),
+                secret: (!secret.is_empty()).then(|| secret.into()),
+                registered: false,
+            })
+        }
+        OwnClient::OfLogin(id) => {
+            let login = app.store.saved_login(id).await?;
+            let client = login.as_ref().and_then(Login::own_client).cloned();
+            client.ok_or_else(|| refused("This login has no client ID of its own."))
+        }
     }
-    let secret = secret.expose_secret().trim();
-    Ok(Client {
-        issuer: at.issuer.clone(),
-        id: id.to_owned(),
-        secret: (!secret.is_empty()).then(|| secret.into()),
-        registered: false,
-    })
 }
 
 pub async fn finish(
     app: &App,
     session: &str,
     query: &str,
-) -> Result<(Arc<Finished>, String), Problem> {
+) -> Result<(Arc<Finished>, Option<String>), Problem> {
     let one = |name: &str| {
         let pairs = form_urlencoded::parse(query.as_bytes());
         let mut values = pairs.filter(|(one, _)| one == name);
@@ -150,31 +197,32 @@ pub async fn finish(
         return Err(refuse(Wrong::Forged));
     }
     app.sign_ins.started.use_up(&state)?;
-    let new = started.new.clone();
-    let sign_in = exchange(&app.clients, &new.url, &started.once, &answer).await;
+    let goal = started.goal.clone();
+    let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
     let sign_in = sign_in.map_err(refuse)?;
-    let tools = tools(app, &new.url, &sign_in).await?;
-    let may_be_the_same = compare(app, &new.url, sign_in.account.as_ref()).await?;
+    let tools = tools(app, goal.url(), &sign_in).await?;
+    let _saving = app.sign_ins.saving.lock().await;
+    let compared = compare(app, &goal, sign_in.account.as_ref()).await?;
     let finished = Finished {
-        new,
+        goal,
         sign_in,
         tools,
-        may_be_the_same,
+        may_be_the_same: compared.may_be_the_same,
     };
+    if compared.is_same_as_before {
+        save(app, &finished).await?;
+        return Ok((Arc::new(finished), None));
+    }
     let id = BASE64.encode(unguessable()?);
     let finished = app.sign_ins.finished.add(&id, session, finished);
-    Ok((finished, id))
+    Ok((finished, Some(id)))
 }
 
 pub async fn keep(app: &App, session: &str, id: &str) -> Result<i64, Problem> {
     let _saving = app.sign_ins.saving.lock().await;
     let finished = app.sign_ins.finished.find(id, session)?;
-    compare(app, &finished.new.url, finished.sign_in.account.as_ref()).await?;
-    let new = NewLogin {
-        credential: Credential::SignIn(Box::new(finished.sign_in.clone())),
-        ..finished.new.clone()
-    };
-    let login = logins::save_new(app, &new, finished.tools.as_deref()).await?;
+    compare(app, &finished.goal, finished.sign_in.account.as_ref()).await?;
+    let login = save(app, &finished).await?;
     app.sign_ins.finished.use_up(id)?;
     Ok(login)
 }
@@ -199,9 +247,31 @@ async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool
     }
 }
 
-async fn compare(app: &App, url: &Url, new: Option<&Account>) -> Result<Vec<String>, Problem> {
+struct Compared {
+    is_same_as_before: bool,
+    may_be_the_same: Vec<String>,
+}
+
+async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compared, Problem> {
     let mut others = app.store.every_login().await?;
-    others.retain(|login| is_same_server(&login.url, url));
+    let mut old = None;
+    if let Goal::Again(Login { id, .. }) = goal {
+        let at = others.iter().position(|login| login.id == *id);
+        let login = others.remove(at.ok_or_else(logins::gone)?);
+        old = login.sign_in().and_then(|sign_in| sign_in.account.clone());
+    }
+    if let (Some(old), Some(new)) = (&old, new)
+        && !is_same(old, new)
+    {
+        return Err(refused(format!(
+            "You signed in as {}, but the login {:?} is for {}. It stays as it was. To use the other account, add a \
+             new login.",
+            new.shown,
+            goal.name(),
+            old.shown
+        )));
+    }
+    others.retain(|login| is_same_server(&login.url, goal.url()));
     let mut may_be_the_same = Vec::new();
     for login in others {
         let account = login.sign_in().map(|sign_in| sign_in.account.as_ref());
@@ -217,7 +287,10 @@ async fn compare(app: &App, url: &Url, new: Option<&Account>) -> Result<Vec<Stri
             (None, _) | (Some(_), Some(None)) => may_be_the_same.push(login.label),
         }
     }
-    Ok(may_be_the_same)
+    Ok(Compared {
+        is_same_as_before: old.is_some() && new.is_some(),
+        may_be_the_same,
+    })
 }
 
 fn is_same(one: &Account, other: &Account) -> bool {
@@ -229,12 +302,37 @@ fn is_same_server(one: &Url, other: &Url) -> bool {
     one.origin() == other.origin() && path == other_path && one.query() == other.query()
 }
 
+async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
+    let tools = finished.tools.as_deref();
+    match &finished.goal {
+        Goal::New(new) => {
+            let new = NewLogin {
+                credential: Credential::SignIn(Box::new(finished.sign_in.clone())),
+                ..new.clone()
+            };
+            logins::save_new(app, &new, tools).await
+        }
+        Goal::Again(login) => {
+            let replaced = app.store.replace_sign_in(login.id, &finished.sign_in).await;
+            let access_version = replaced?.ok_or_else(logins::gone)?;
+            if let Some(tools) = tools {
+                logins::save_tools(app, login.id, access_version, tools).await;
+            }
+            Ok(login.id)
+        }
+    }
+}
+
 fn unknown() -> Problem {
     refused("This sign-in isn't known anymore. Start it again.")
 }
 
 fn refuse(wrong: Wrong) -> Problem {
-    refused(match wrong {
+    refused(explain(&wrong))
+}
+
+pub fn explain(wrong: &Wrong) -> &'static str {
+    match wrong {
         Wrong::NoAnswer => "This server's sign-in doesn't answer. Try again in a moment.",
         Wrong::Ended => "This server didn't accept the sign-in, so nothing was saved. Try again.",
         Wrong::ClientId => {
@@ -246,7 +344,7 @@ fn refuse(wrong: Wrong) -> Problem {
              still open, go on there."
         }
         Wrong::Unusable(why) => why,
-    })
+    }
 }
 
 #[cfg(test)]
