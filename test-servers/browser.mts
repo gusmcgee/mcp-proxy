@@ -40,7 +40,9 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
       .waitFor();
   },
   switches: async (instruction) => {
-    const found = await within(page, instruction).getByRole("switch").all();
+    const switches = within(page, instruction).locator(`[role="switch"][aria-label^="${instruction.name}__"]`);
+    await switches.first().waitFor();
+    const found = await switches.all();
     return Promise.all(found.map(async (one) => [await one.getAttribute("aria-label"), await one.isChecked()]));
   },
   see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),

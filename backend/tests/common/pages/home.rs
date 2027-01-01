@@ -60,7 +60,7 @@ impl Browser {
     pub fn switches(&mut self, profile: &str, login: &str) -> Vec<(String, bool)> {
         self.go("/");
         self.see_in(profile, login);
-        let found = self.tell(json!({ "do": "switches", "section": profile }));
+        let found = self.tell(json!({ "do": "switches", "section": profile, "name": login }));
         let found: Vec<(String, bool)> = serde_json::from_value(found).unwrap();
         let own = found.into_iter().filter_map(|(name, on)| {
             let tool = name.strip_prefix(&format!("{login}__"))?;
