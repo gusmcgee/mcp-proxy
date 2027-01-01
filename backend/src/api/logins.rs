@@ -1,7 +1,7 @@
 use super::{App, Body, Problem, Refusal, Shared, refused};
 use crate::{
     check,
-    store::{Credential, Effect, NewLogin as Saved, NotAdded, Store, listed},
+    store::{Credential, Effect, NewLogin as Saved, NotAdded, Store},
     tools,
     upstream::{self, Failure},
 };
@@ -114,7 +114,7 @@ async fn check_server(
 }
 
 fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
-    let listed = listed(tools)?.into_iter();
+    let listed = Store::listed(tools)?.into_iter();
     let shown = listed.map(|(name, tool)| Tool {
         name: name.to_owned(),
         description: tool.description().to_owned(),

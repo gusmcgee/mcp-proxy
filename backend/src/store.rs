@@ -16,7 +16,7 @@ use std::time::Duration;
 
 pub use logins::{Credential, Login, NewLogin, NotAdded};
 pub use profiles::{LoginInProfile, NotMade, Profile};
-pub use tools::{Effect, Found, Route, listed};
+pub use tools::{Effect, Found, Route};
 pub(crate) use vault::hash;
 
 #[derive(Clone)]

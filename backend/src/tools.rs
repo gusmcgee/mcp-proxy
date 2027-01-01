@@ -136,7 +136,7 @@ pub async fn find(app: &Arc<App>, profile: &str, name: &str) -> Result<Route, Er
         if is_old(route.listed_at) {
             read_in_the_background(app, route.login.clone());
         }
-        return Ok(route);
+        return Ok(*route);
     }
     let logins = app.store.logins(profile).await;
     let may_have_it_but_gave_no_list = logins
@@ -145,7 +145,7 @@ pub async fn find(app: &Arc<App>, profile: &str, name: &str) -> Result<Route, Er
         .filter(|login| !login.tools_read && own_name(&login.label, name).is_some());
     let lists = join_all(may_have_it_but_gave_no_list.map(|login| first_list(app, login))).await;
     let message = match find().await? {
-        Found::Route(route) => return Ok(route),
+        Found::Route(route) => return Ok(*route),
         Found::Off { login } => format!(
             "The tool {:?} of the login {login:?} is switched off in this profile. \
              It can be switched on in the dashboard, at {}.",

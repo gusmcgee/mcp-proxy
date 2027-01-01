@@ -109,7 +109,7 @@ pub(crate) async fn is_known(store: &Store, profile: &str, name: &str) -> bool {
 
 async fn route(store: &Store, profile: &str, name: &str) -> Option<Route> {
     match store.find(profile, name).await.unwrap() {
-        Found::Route(route) => Some(route),
+        Found::Route(route) => Some(*route),
         Found::Off { .. } => panic!("{name} is off"),
         Found::Unknown => None,
     }

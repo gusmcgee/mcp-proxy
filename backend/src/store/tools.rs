@@ -20,7 +20,7 @@ pub struct Route {
 }
 
 pub enum Found {
-    Route(Route),
+    Route(Box<Route>),
     Off { login: String },
     Unknown,
 }
@@ -76,37 +76,37 @@ impl Listed {
     }
 }
 
-pub fn listed(tools: &[Tool]) -> anyhow::Result<BTreeMap<&str, Listed>> {
-    let mut listed = BTreeMap::new();
-    for tool in tools.iter().filter(|tool| Store::can_hold(&tool.name)) {
-        let definition = serde_json::to_value(tool)?;
-        if holds_a_zero(&definition) {
-            continue;
-        }
-        let wants_headers = mentions_headers(&definition["inputSchema"]);
-        let effect = Effect::of(tool);
-        listed
-            .entry(&*tool.name)
-            .and_modify(|same_name: &mut Listed| {
-                same_name.wants_headers |= wants_headers;
-                same_name.effect = same_name.effect.max(effect);
-            })
-            .or_insert(Listed {
-                definition,
-                wants_headers,
-                effect,
-            });
-    }
-    Ok(listed)
-}
-
 impl Store {
+    pub fn listed(tools: &[Tool]) -> anyhow::Result<BTreeMap<&str, Listed>> {
+        let mut listed = BTreeMap::new();
+        for tool in tools.iter().filter(|tool| Self::can_hold(&tool.name)) {
+            let definition = serde_json::to_value(tool)?;
+            if holds_a_zero(&definition) {
+                continue;
+            }
+            let wants_headers = mentions_headers(&definition["inputSchema"]);
+            let effect = Effect::of(tool);
+            listed
+                .entry(&*tool.name)
+                .and_modify(|same_name: &mut Listed| {
+                    same_name.wants_headers |= wants_headers;
+                    same_name.effect = same_name.effect.max(effect);
+                })
+                .or_insert(Listed {
+                    definition,
+                    wants_headers,
+                    effect,
+                });
+        }
+        Ok(listed)
+    }
+
     pub async fn save_tools(&self, login: i64, tools: &[Tool]) -> anyhow::Result<()> {
         let mut names = Vec::new();
         let mut definitions = Vec::new();
         let mut wants = Vec::new();
         let mut effects = Vec::new();
-        for (name, tool) in listed(tools)? {
+        for (name, tool) in Self::listed(tools)? {
             names.push(name);
             definitions.push(tool.definition);
             wants.push(tool.wants_headers);
@@ -259,7 +259,7 @@ impl Store {
 
     pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Found> {
         Ok(match self.find_row(profile, name).await? {
-            Some(row) if row.switched_on => Found::Route(self.route(row)?),
+            Some(row) if row.switched_on => Found::Route(Box::new(self.route(row)?)),
             Some(row) => Found::Off {
                 login: row.login.label,
             },
