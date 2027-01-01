@@ -237,6 +237,7 @@ for (const { kind, offers } of [
   { kind: "key", offers: ["Change note", "Change key", "Delete"] },
   { kind: "address", offers: ["Change note", "Change address", "Delete"] },
   { kind: "open", offers: ["Change note", "Delete"] },
+  { kind: "sign_in", offers: ["Change note", "Delete"] },
 ] as const) {
   test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
     await fake(page, { logins: [{ ...login("mail_home"), kind }] });

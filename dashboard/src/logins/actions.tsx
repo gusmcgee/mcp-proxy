@@ -13,6 +13,7 @@ export const ACCESS = {
   key: { action: "Change key", title: "Change the key of", asks: "New key" },
   address: { action: "Change address", title: "Change the address of", asks: "New address" },
   open: { action: "Add key", title: "Add a key to", asks: "Key" },
+  sign_in: undefined,
 };
 
 const LIST = new Intl.ListFormat("en-GB");
@@ -48,7 +49,7 @@ export function Actions({
     <>
       <Menu label={`More for ${name}`}>
         <MenuItem onPick={askForNote}>Change note</MenuItem>
-        {kind !== "open" && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
+        {kind !== "open" && access && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
         <MenuItem onPick={() => onAsk("delete")}>Delete</MenuItem>
       </Menu>
       <Dialog
@@ -60,19 +61,21 @@ export function Actions({
       >
         <Field label="Note to apps" value={newNote} onValue={setNewNote} autoComplete="off" />
       </Dialog>
-      <Dialog
-        open={asking === "access"}
-        title={`${access.title} ${name}`}
-        action={access.action}
-        change={() => change(kind === "address" ? { url: newAccess } : { key: newAccess })}
-        onClose={forgetAccess}
-      >
-        {kind === "address" ? (
-          <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
-        ) : (
-          <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
-        )}
-      </Dialog>
+      {access && (
+        <Dialog
+          open={asking === "access"}
+          title={`${access.title} ${name}`}
+          action={access.action}
+          change={() => change(kind === "address" ? { url: newAccess } : { key: newAccess })}
+          onClose={forgetAccess}
+        >
+          {kind === "address" ? (
+            <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
+          ) : (
+            <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
+          )}
+        </Dialog>
+      )}
       <Dialog
         open={asking === "delete"}
         title={`Delete ${name}?`}

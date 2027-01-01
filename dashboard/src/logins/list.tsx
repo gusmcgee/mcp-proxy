@@ -53,6 +53,7 @@ function Row({
   profiles: Api.Profile[];
 }) {
   const { name, server, account, kind, note, problem } = login;
+  const access = ACCESS[kind];
   const [asking, setAsking] = useState<Question>();
   return (
     <section
@@ -72,9 +73,9 @@ function Row({
       {columns.problem && (
         <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
           {problem && <Warning>{PROBLEMS[problem]}</Warning>}
-          {problem === "sign_in" && (
+          {problem === "sign_in" && access && (
             <Button small className="max-lg:mb-1" onClick={() => setAsking("access")}>
-              {ACCESS[kind].action}
+              {access.action}
             </Button>
           )}
         </p>
