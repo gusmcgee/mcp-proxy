@@ -510,58 +510,79 @@ mod tests {
         assert!(found.await.is_err());
     }
 
-    #[test]
-    fn every_address_has_its_place() {
+    fn some_of_each(starts: &[(&str, Option<Place>)], end: u128) -> Vec<(u128, Place)> {
         let seed = env::var("TEST_SEED").map_or(1, |seed| seed.parse().unwrap());
         println!("TEST_SEED={seed}");
         let mut random = fastrand::Rng::with_seed(seed);
-        for (first, last, place) in [
-            ("0.0.0.0", "0.255.255.255", Place::Nowhere),
-            ("1.0.0.0", "9.255.255.255", Place::Internet),
-            ("10.0.0.0", "10.255.255.255", Place::HomeNetwork),
-            ("100.63.0.0", "100.63.255.255", Place::Internet),
-            ("100.64.0.0", "100.127.255.255", Place::HomeNetwork),
-            ("100.128.0.0", "100.255.255.255", Place::Internet),
-            ("127.0.0.0", "127.255.255.255", Place::Nowhere),
-            ("169.254.0.0", "169.254.255.255", Place::Nowhere),
-            ("172.15.0.0", "172.15.255.255", Place::Internet),
-            ("172.16.0.0", "172.31.255.255", Place::HomeNetwork),
-            ("172.32.0.0", "192.167.255.255", Place::Internet),
-            ("192.168.0.0", "192.168.255.255", Place::HomeNetwork),
-            ("198.17.0.0", "198.17.255.255", Place::Internet),
-            ("198.18.0.0", "198.19.255.255", Place::HomeNetwork),
-            ("198.20.0.0", "223.255.255.255", Place::Internet),
-            ("224.0.0.0", "239.255.255.255", Place::Nowhere),
-            ("240.0.0.0", "255.255.255.255", Place::Nowhere),
-        ] {
-            let [first, last] =
-                [first, last].map(|end| u32::from(end.parse::<Ipv4Addr>().unwrap()));
-            let some = (0..50).map(|_| random.u32(first..=last));
-            for number in [first, last].into_iter().chain(some) {
-                let [high, low] = [number >> 16, number & 0xffff];
-                for form in [
-                    Ipv4Addr::from(number).to_string(),
-                    format!("::ffff:{high:x}:{low:x}"),
-                    format!("64:ff9b::{high:x}:{low:x}"),
-                    format!("2002:{high:x}:{low:x}::1"),
-                ] {
-                    assert_eq!(Place::of(form.parse().unwrap()), place, "{form}");
-                }
+        let first = |start: &str| u128::from(start.parse::<Ipv6Addr>().unwrap());
+        let lasts = starts[1..].iter().map(|(next, _)| first(next) - 1);
+        let mut all = Vec::new();
+        for ((start, place), last) in starts.iter().zip(lasts.chain([end])) {
+            let some = (0..50).map(|_| random.u128(first(start)..=last));
+            let numbers = [first(start), last].into_iter().chain(some);
+            all.extend(numbers.filter_map(|number| Some((number, (*place)?))));
+        }
+        all
+    }
+
+    #[test]
+    fn every_address_has_its_place() {
+        use Place::{HomeNetwork, Internet, Nowhere};
+        let starts = [
+            ("::0.0.0.0", Some(Nowhere)),
+            ("::1.0.0.0", Some(Internet)),
+            ("::10.0.0.0", Some(HomeNetwork)),
+            ("::11.0.0.0", Some(Internet)),
+            ("::100.64.0.0", Some(HomeNetwork)),
+            ("::100.128.0.0", Some(Internet)),
+            ("::127.0.0.0", Some(Nowhere)),
+            ("::128.0.0.0", Some(Internet)),
+            ("::169.254.0.0", Some(Nowhere)),
+            ("::169.255.0.0", Some(Internet)),
+            ("::172.16.0.0", Some(HomeNetwork)),
+            ("::172.32.0.0", Some(Internet)),
+            ("::192.168.0.0", Some(HomeNetwork)),
+            ("::192.169.0.0", Some(Internet)),
+            ("::198.18.0.0", Some(HomeNetwork)),
+            ("::198.20.0.0", Some(Internet)),
+            ("::224.0.0.0", Some(Nowhere)),
+        ];
+        for (number, place) in some_of_each(&starts, u32::MAX.into()) {
+            let [high, low] = [number >> 16, number & 0xffff];
+            for form in [
+                Ipv4Addr::from(u32::try_from(number).unwrap()).to_string(),
+                format!("::{high:x}:{low:x}"),
+                format!("::ffff:{high:x}:{low:x}"),
+                format!("64:ff9b::{high:x}:{low:x}"),
+                format!("2002:{high:x}:{low:x}::1"),
+            ] {
+                assert_eq!(Place::of(form.parse().unwrap()), place, "{form}");
             }
         }
-        for (number, place) in [
-            ("::", Place::Nowhere),
-            ("::1", Place::Nowhere),
-            ("::10.0.0.1", Place::HomeNetwork),
-            ("fe80::1", Place::Nowhere),
-            ("ff02::1", Place::Nowhere),
-            ("2001:0:4136:e378::1", Place::Nowhere),
-            ("64:ff9b:1::a00:1", Place::Nowhere),
-            ("fc00::1", Place::HomeNetwork),
-            ("fdff::1", Place::HomeNetwork),
-            ("2001:db8::1", Place::Internet),
-        ] {
-            assert_eq!(Place::of(number.parse().unwrap()), place, "{number}");
+
+        let holds_ipv4 = None;
+        let starts = [
+            ("::", holds_ipv4),
+            ("::1:0:0", Some(Internet)),
+            ("::ffff:0:0", holds_ipv4),
+            ("::1:0:0:0", Some(Internet)),
+            ("64:ff9b::", holds_ipv4),
+            ("64:ff9b::1:0:0", Some(Internet)),
+            ("64:ff9b:1::", Some(Nowhere)),
+            ("64:ff9b:2::", Some(Internet)),
+            ("2001::", Some(Nowhere)),
+            ("2001:1::", Some(Internet)),
+            ("2002::", holds_ipv4),
+            ("2003::", Some(Internet)),
+            ("fc00::", Some(HomeNetwork)),
+            ("fe00::", Some(Internet)),
+            ("fe80::", Some(Nowhere)),
+            ("fec0::", Some(Internet)),
+            ("ff00::", Some(Nowhere)),
+        ];
+        for (number, place) in some_of_each(&starts, u128::MAX) {
+            let address = Ipv6Addr::from(number);
+            assert_eq!(Place::of(address.into()), place, "{address}");
         }
     }
 
