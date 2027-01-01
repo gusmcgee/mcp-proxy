@@ -6,6 +6,7 @@ mod callers;
 mod check;
 mod common;
 mod examples;
+mod forward;
 mod password;
 mod profiles;
 mod prompts;
