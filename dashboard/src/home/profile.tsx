@@ -6,6 +6,7 @@ import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
 import { anyAccount, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
+import { AddLogins } from "./pick-logins";
 import { Tools } from "./tools";
 
 export function Profile({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
@@ -33,9 +34,21 @@ export function Profile({ profile, logins }: { profile: Api.Profile; logins: Log
       ) : (
         <p className="border-t border-border px-3 mx-px py-1.5">
           No logins yet.{" "}
-          <Link to="/profiles/$profile/new-login" params={{ profile: id }} className="underline">
-            Add one
-          </Link>
+          {logins.length > 0 ? (
+            <AddLogins
+              profile={profile}
+              logins={logins}
+              opener={(open) => (
+                <button type="button" onClick={open} className="cursor-pointer underline">
+                  Add one
+                </button>
+              )}
+            />
+          ) : (
+            <Link to="/profiles/$profile/new-login" params={{ profile: id }} className="underline">
+              Add one
+            </Link>
+          )}
         </p>
       )}
     </section>

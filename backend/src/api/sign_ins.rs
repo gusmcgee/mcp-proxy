@@ -70,6 +70,7 @@ pub struct Finished {
     others: Vec<String>,
     #[schema(required)]
     tools: Option<Vec<Tool>>,
+    profiles: Vec<String>,
     #[schema(required)]
     keep: Option<String>,
 }
@@ -162,6 +163,7 @@ async fn finish(
         account: account.map(|account| account.shown.clone()),
         others: finished.may_be_the_same.clone(),
         tools: finished.tools.as_deref().map(logins::shown).transpose()?,
+        profiles: finished.goal.profiles().to_vec(),
         keep,
     }))
 }

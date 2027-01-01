@@ -19,6 +19,12 @@ export function Warning({ children }: { children: ReactNode }) {
   );
 }
 
+export const InNoProfile = () => (
+  <Warning>
+    <span className="text-foreground">No app can use this login until it's in a profile.</span>
+  </Warning>
+);
+
 export function Problem({ error, what = "" }: { error: Error | null; what?: ReactNode }) {
   const sessionEnded = error instanceof Refused && error.status === 401;
   if (!error || sessionEnded) return null;

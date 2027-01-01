@@ -89,6 +89,13 @@ impl Goal {
         }
     }
 
+    pub fn profiles(&self) -> &[String] {
+        match self {
+            Self::New(new) => &new.profiles,
+            Self::Again(_) => &[],
+        }
+    }
+
     fn url(&self) -> &Url {
         match self {
             Self::New(new) => &new.url,

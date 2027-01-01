@@ -62,6 +62,7 @@ export type Finished = {
   keep: string | null;
   name: string;
   others: Array<string>;
+  profiles: Array<string>;
   tools: Array<Tool> | null;
 };
 

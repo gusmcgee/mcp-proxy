@@ -1,6 +1,6 @@
 import { createRoute, Link } from "@tanstack/react-router";
 import type * as Api from "../api.gen";
-import { LOOKS_LIKE_A_BUTTON } from "../components/button";
+import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { Sign } from "../components/problem";
 import { FirstSteps, NewProfile } from "../home/new-profile";
 import { type Login, loginsOf, loginsQuery } from "../home/logins";
@@ -73,7 +73,16 @@ function TabsWithLogins({ profiles, shown, logins }: { profiles: Api.Profile[]; 
         </nav>
         <NewProfile logins={logins} />
         <div className="ml-auto flex gap-2">
-          <AddLogins key={shown.id} profile={shown} logins={logins} />
+          <AddLogins
+            key={shown.id}
+            profile={shown}
+            logins={logins}
+            opener={(open) => (
+              <Button variant="outline" onClick={open}>
+                Add logins
+              </Button>
+            )}
+          />
           <Link to="/profiles/$profile/new-login" params={{ profile: shown.id }} className={LOOKS_LIKE_A_BUTTON}>
             New login
           </Link>

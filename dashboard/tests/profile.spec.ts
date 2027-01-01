@@ -313,6 +313,20 @@ test("a whole group that couldn't be turned off says so at its login", async ({ 
   await expect(row(page, "mail_home")).toContainText("14 of 14");
 });
 
+test("an empty profile offers the logins you have", async ({ page }) => {
+  const backend = await fake(page, { logins: [login("mail_home")], profiles: [made("general")] });
+  await page.goto("/");
+  await button(page, "Add one").click();
+  const dialog = page.getByRole("dialog", { name: "Add logins" });
+  await box(page, "mail_home").check();
+  await button(page, "Add 1 login").click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "mail_home")).toBeVisible();
+  expect(sent(backend, "PUT")).toEqual([
+    ["PUT /api/profiles/id-of-general/logins", { logins: [login("mail_home").id] }],
+  ]);
+});
+
 test("logins are added from those that aren't in the profile yet, and the others keep their switches", async ({
   page,
 }) => {

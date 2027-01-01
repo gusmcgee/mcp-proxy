@@ -1,6 +1,5 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type * as Api from "../api.gen";
-import { Button } from "../components/button";
 import { Checkbox } from "../components/checkbox";
 import { Dialog } from "../components/dialog";
 import { Warning } from "../components/problem";
@@ -47,7 +46,15 @@ export function PickLogins({
     ));
 }
 
-export function AddLogins({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
+export function AddLogins({
+  profile,
+  logins,
+  opener,
+}: {
+  profile: Api.Profile;
+  logins: Login[];
+  opener: (open: () => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const here = profile.logins.map(({ login }) => login);
@@ -61,11 +68,7 @@ export function AddLogins({ profile, logins }: { profile: Api.Profile; logins: L
 
   return (
     <>
-      {others.length > 0 && (
-        <Button variant="outline" onClick={start}>
-          Add logins
-        </Button>
-      )}
+      {others.length > 0 && opener(start)}
       <Dialog
         open={open}
         title="Add logins"

@@ -7,7 +7,7 @@ import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { Checkbox } from "../components/checkbox";
 import { Choice } from "../components/choice";
 import { Field } from "../components/field";
-import { Problem } from "../components/problem";
+import { InNoProfile, Problem } from "../components/problem";
 import { reload } from "../home/logins";
 import { useSend } from "../send";
 import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
@@ -184,8 +184,8 @@ function Details({
         required
       />
       <NoteField labelBeside value={note} onValue={(note) => onTyped({ note })} readOnly={readOnly} />
-      {profiles.length > 0 && (
-        <Beside id={`${id}-profiles`} label="Profiles">
+      <Beside id={`${id}-profiles`} label="Profiles">
+        {profiles.length > 0 && (
           <fieldset
             aria-labelledby={`${id}-profiles`}
             aria-describedby={`${id}-tools`}
@@ -201,14 +201,18 @@ function Details({
               </Checkbox>
             ))}
           </fieldset>
-          {picked.length > 0 && (
-            <p id={`${id}-tools`} className="text-hint text-muted-foreground">
+        )}
+        <div id={`${id}-tools`} className="text-hint text-muted-foreground">
+          {picked.length > 0 ? (
+            <p>
               {count > 1 ? `Its ${count} tools will all be on` : "All its tools will be on"}. You turn off the ones you
               don't want on the profile's page.
             </p>
+          ) : (
+            <InNoProfile />
           )}
-        </Beside>
-      )}
+        </div>
+      </Beside>
       {way === "own_client" && <OptionalSettings {...{ typed, onTyped, readOnly }} />}
     </div>
   );

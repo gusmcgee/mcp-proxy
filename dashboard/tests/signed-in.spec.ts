@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type * as Api from "../src/api.gen";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
-import { LOGINS, login } from "./sample";
+import { LOGINS, login, profile } from "./sample";
 
 const QUERY = "code=made-up%2Bcode&state=12345678901234567890&iss=https%3A%2F%2Fmail.example&n=1e3";
 const FINISHED: Api.Finished = {
@@ -12,6 +12,7 @@ const FINISHED: Api.Finished = {
   account: "kim@example.com",
   others: [],
   tools: login("mail_home").tools,
+  profiles: ["id-of-work", "id-of-home"],
   keep: "kept/1",
 };
 const UNKNOWN = { ...FINISHED, account: null };
@@ -20,7 +21,12 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const text = (page: Page) => page.getByRole("main").innerText();
 
 async function comeBack(page: Page, given: Parameters<typeof fake>[1] = {}) {
-  const backend = await fake(page, { logins: LOGINS, finished: FINISHED, ...given });
+  const backend = await fake(page, {
+    logins: LOGINS,
+    profiles: [profile("home"), profile("work"), profile("trip")],
+    finished: FINISHED,
+    ...given,
+  });
   await page.goto(`/signed-in?${QUERY}`);
   return { backend, sent: () => backend.requests.filter(({ request }) => request.startsWith("POST")) };
 }
@@ -106,6 +112,23 @@ test("the same account again is saved already, so it leads straight to the login
   await expect(page, "and going back doesn't finish it twice").not.toHaveURL(/signed-in/);
   await page.goForward();
   await expect(page).toHaveURL("/logins");
+});
+
+test("before a login is kept, the page names its profiles", async ({ page }) => {
+  await comeBack(page);
+  await expect(page.getByRole("definition").filter({ hasText: "home" })).toHaveText("home, work");
+  await expect(page.getByText("No app can use")).toHaveCount(0);
+});
+
+test("before a login in no profile is kept, the page says that no app can use it", async ({ page }) => {
+  await comeBack(page, { finished: { ...FINISHED, profiles: [] } });
+  await expect(page.getByText("No app can use this login until it's in a profile.")).toBeVisible();
+});
+
+test("a sign-in for a login that you have says nothing about profiles", async ({ page }) => {
+  await comeBack(page, { finished: { ...FINISHED, is_new: false, account: null, profiles: [] } });
+  await expect(button(page, "Keep")).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText(/profile/i);
 });
 
 test("a refusal shows why, and leads on", async ({ page }) => {
