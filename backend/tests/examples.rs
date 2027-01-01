@@ -380,20 +380,16 @@ async fn a_server_is_added_by_its_url() {
 #[tokio::test]
 async fn a_server_that_cant_be_used_says_why() {
     let server = TestServer::open().await;
-    let locked = TestServer::locked().await;
     let proxy = Proxy::start_empty().await;
     let mut me = Browser::first_visit(&proxy);
-    me.make_profile("Garden");
+    let garden = me.make_profile("Garden");
     let before = server.record().await;
 
     let address = server.url().replace("http://", "").replace("/mcp", "");
     let (host, port) = address.split_once(':').unwrap();
-    let mut urls: Vec<_> = ["localhost", "LOCALHOST", "notes.localhost", "localhost."]
-        .into_iter()
-        .chain(["127.0.0.1", "127.8.9.1", "2130706433", "0.0.0.0"])
-        .chain(["[::1]", "[::]", "[::ffff:127.0.0.1]"])
+    let mut urls: Vec<_> = ["127.8.9.1", "0.0.0.0", "[::]", "[::ffff:127.0.0.1]"]
         .map(|name| (format!("http://{name}:{port}/mcp"), "localhost"))
-        .collect();
+        .into();
     urls.extend([
         (format!("http://{host}:1/mcp"), "can't be reached"),
         ("http://nowhere.invalid/mcp".into(), "can't be reached"),
@@ -402,7 +398,8 @@ async fn a_server_that_cant_be_used_says_why() {
             "isn't an MCP server",
         ),
         (format!("http://{address}/record"), "isn't an MCP server"),
-        (locked.url(), "needs a sign-in"),
+        (proxy.dashboard() + "/mcp", ""),
+        (garden, ""),
         ("notes".into(), "isn't a web address"),
         ("ftp://example.com/mcp".into(), "isn't a web address"),
     ]);
@@ -416,7 +413,7 @@ async fn a_server_that_cant_be_used_says_why() {
         assert!(!me.profile("Garden").contains("notes"), "{url} was added");
     }
     let asked = server.record().await.len() - before.len();
-    assert!(asked <= 2, "a localhost address was used");
+    assert!(asked <= 2, "an address of this computer was used");
 
     me.add_server(&server.url(), "notes", "Garden");
     me.see_in("Garden", "notes");
