@@ -64,7 +64,9 @@ pub(crate) fn new_login(label: &str) -> NewLogin {
     NewLogin {
         label: label.into(),
         url: "http://example.com/mcp".parse().unwrap(),
+        note: String::new(),
         credential: Credential::Key {
+            header: None,
             key: key_of(label).into(),
         },
         profiles: Vec::new(),
@@ -77,8 +79,8 @@ pub(crate) async fn add_login(store: &Store, label: &str) -> i64 {
 
 fn key(login: &Login) -> String {
     match &login.credential {
-        Credential::Key { key } => key.expose_secret().into(),
-        _ => panic!("the login {:?} has no key", login.label),
+        Credential::Key { header: None, key } => key.expose_secret().into(),
+        _ => panic!("the login {:?} has no usual key", login.label),
     }
 }
 
@@ -107,7 +109,7 @@ pub(crate) async fn is_known(store: &Store, profile: &str, name: &str) -> bool {
 
 async fn route(store: &Store, profile: &str, name: &str) -> Option<Route> {
     match store.find(profile, name).await.unwrap() {
-        Found::Route(route) => Some(route),
+        Found::Route(route) => Some(*route),
         Found::Off { .. } => panic!("{name} is off"),
         Found::Unknown => None,
     }
@@ -265,7 +267,7 @@ async fn a_tool_is_only_found_in_its_own_profile() {
 }
 
 async fn names_and_servers(store: &Store) -> Vec<(String, String)> {
-    let logins = store.all_logins().await.unwrap().into_iter();
+    let logins = store.shown_logins(None).await.unwrap().into_iter();
     logins.map(|login| (login.name, login.server)).collect()
 }
 
@@ -333,6 +335,21 @@ async fn saving_tools_replaces_the_old_ones() {
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
     assert!(is_known(&store, "a", "work__z").await);
     assert_eq!(find(&store, "a", "home__x").await, found("home", "x"));
+}
+
+#[tokio::test]
+async fn a_list_of_a_login_deleted_meanwhile_is_dropped() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    store.save_tools(work, &plain(&["x"])).await.unwrap();
+    assert!(store.delete_login(work).await.unwrap());
+
+    store.save_tools(work, &plain(&["late"])).await.unwrap();
+    let stored = database.stored();
+    assert!(!stored.contains("late"), "{stored}");
+    assert!(!is_known(&store, "a", "work__x").await);
 }
 
 #[tokio::test]

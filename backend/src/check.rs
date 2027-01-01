@@ -6,12 +6,16 @@ use crate::{
 use rmcp::model::Tool;
 use url::Url;
 
-pub async fn tools(clients: &Clients, url: &Url) -> Result<Vec<Tool>, String> {
-    let tools = upstream::tools(clients, url, &Credential::Open).await;
-    tools.map_err(|failure| why_not(clients, url, &failure))
+pub async fn tools(
+    clients: &Clients,
+    url: &Url,
+    credential: &Credential,
+) -> Result<Vec<Tool>, String> {
+    let tools = upstream::tools(clients, url, credential).await;
+    tools.map_err(|failure| why_not(clients, url, credential, &failure))
 }
 
-fn why_not(clients: &Clients, url: &Url, failure: &Failure) -> String {
+pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &Failure) -> String {
     match failure {
         Failure::NothingOnLocalhost { port } => return nothing_answers(*port),
         Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
@@ -19,7 +23,11 @@ fn why_not(clients: &Clients, url: &Url, failure: &Failure) -> String {
         Failure::LeadsToThisMachine => ONLY_LOCALHOST,
         Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
         Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
-        Failure::SignIn => "This server needs a sign-in, and that can't be set up here yet.",
+        Failure::SignIn => match credential {
+            Credential::Open if url.query().is_some() => "The server refuses this address. If its key is in there, check that it's complete and still valid.",
+            Credential::Open => "This server needs a sign-in, so it can't be added without one.",
+            Credential::Key { .. } => "The server refuses this key. Check that it's complete and still valid.",
+        },
         Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
         Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
     }

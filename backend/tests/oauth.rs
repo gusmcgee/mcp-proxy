@@ -185,6 +185,7 @@ async fn use_server(
             .await
             .map_err(|wrong| failed(format!("{wrong:?}")))?;
         let access = Credential::Key {
+            header: None,
             key: now.tokens.access.clone(),
         };
         let tools = upstream::tools(&clients, &server, &access).await;

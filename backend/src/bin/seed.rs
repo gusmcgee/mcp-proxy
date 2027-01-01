@@ -55,7 +55,11 @@ async fn main() -> anyhow::Result<()> {
         let new = NewLogin {
             label: login.label,
             url: login.url,
-            credential: Credential::Key { key: login.key },
+            note: String::new(),
+            credential: Credential::Key {
+                header: None,
+                key: login.key,
+            },
             profiles: Vec::new(),
         };
         store
