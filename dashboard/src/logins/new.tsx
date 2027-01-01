@@ -8,7 +8,7 @@ import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { reload } from "../home/logins";
 import { useSend } from "../send";
-import { KeyField, UrlField } from "./fields";
+import { HeaderField, KeyField, UrlField } from "./fields";
 
 const WAYS = [
   { way: "key", title: "With a key" },
@@ -155,19 +155,7 @@ function Details({
       {way === "key" && (
         <>
           <KeyField labelBeside label="Key" value={key} onValue={(key) => onTyped({ key })} readOnly={readOnly} />
-          <Field
-            {...plain}
-            label="Header"
-            hint={
-              <>
-                Only if the server's instructions name one. Otherwise the key is sent as{" "}
-                <span className="font-mono text-xs">Authorization: Bearer</span>.
-              </>
-            }
-            value={header}
-            onValue={(header) => onTyped({ header })}
-            autoComplete="off"
-          />
+          <HeaderField labelBeside value={header} onValue={(header) => onTyped({ header })} readOnly={readOnly} />
         </>
       )}
       <Field
