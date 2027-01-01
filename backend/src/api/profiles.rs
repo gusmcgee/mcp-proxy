@@ -1,9 +1,13 @@
-use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp};
+use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp, refused};
 use crate::{
     check::{Usable, usable},
-    store::{self, Store},
+    store::{self, LoginInProfile, NotMade, Store},
 };
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -15,6 +19,7 @@ pub struct Profile {
     name: String,
     url: String,
     servers: Vec<Server>,
+    logins: Vec<LoginInProfile>,
     apps: Vec<ConnectedApp>,
 }
 
@@ -27,6 +32,13 @@ pub struct Server {
 #[derive(Deserialize, ToSchema)]
 pub struct NewProfile {
     name: String,
+    #[serde(default)]
+    logins: Vec<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LoginsOfProfile {
+    logins: Vec<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -39,6 +51,7 @@ pub struct NewServer {
 pub fn routes() -> OpenApiRouter<Arc<App>> {
     OpenApiRouter::new()
         .routes(routes!(profiles, make_profile))
+        .routes(routes!(set_logins))
         .routes(routes!(add_server))
 }
 
@@ -60,10 +73,28 @@ async fn make_profile(
     if !(1..=60).contains(&name.chars().count()) || name.contains(char::is_control) {
         return Err(refused("A profile's name needs 1 to 60 characters."));
     }
-    let Some(profile) = app.store.make_profile(name).await? else {
-        return Err(refused("There's already a profile with this name."));
-    };
+    let made = app.store.make_profile(name, &new.logins).await?;
+    let profile = made.map_err(|problem| {
+        refused(match problem {
+            NotMade::NameTaken => "There's already a profile with this name.",
+            NotMade::LoginGone => "One of these logins is gone. Reload the page.",
+        })
+    })?;
     Ok((StatusCode::CREATED, Json(show(&app, profile).await?)))
+}
+
+#[utoipa::path(put, path = "/api/profiles/{id}/logins", params(("id" = String, Path)), request_body = LoginsOfProfile, responses((status = OK, body = Profile), (status = "default", body = Refusal)))]
+async fn set_logins(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Body(wanted): Body<LoginsOfProfile>,
+) -> Result<Json<Profile>, Problem> {
+    let gone = || refused("This profile or one of these logins is gone. Reload the page.");
+    if !app.store.set_logins(&id, &wanted.logins).await? {
+        return Err(gone());
+    }
+    let profile = app.store.profile(&id).await?.ok_or_else(gone)?;
+    Ok(Json(show(&app, profile).await?))
 }
 
 #[utoipa::path(post, path = "/api/servers", request_body = NewServer, responses((status = CREATED), (status = "default", body = Refusal)))]
@@ -95,12 +126,9 @@ async fn show(app: &App, profile: store::Profile) -> anyhow::Result<Profile> {
     Ok(Profile {
         url: app.addresses.profile(&profile.id),
         servers: servers.map(|(name, url)| Server { name, url }).collect(),
+        logins: profile.logins,
         apps: app.store.connected(&profile.id).await?,
         id: profile.id,
         name: profile.name,
     })
-}
-
-fn refused(reason: impl Into<String>) -> Problem {
-    Problem(StatusCode::UNPROCESSABLE_ENTITY, reason.into())
 }

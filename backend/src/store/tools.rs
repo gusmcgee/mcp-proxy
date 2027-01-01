@@ -4,9 +4,11 @@ use super::{
 };
 use crate::clock;
 use rmcp::model::Tool;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgTransaction, types::Json};
 use std::collections::BTreeMap;
+use utoipa::ToSchema;
 
 pub struct Route {
     pub login: Login,
@@ -29,8 +31,9 @@ struct FoundRow {
     switched_on: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Effect {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
     Read,
     Change,
     Delete,

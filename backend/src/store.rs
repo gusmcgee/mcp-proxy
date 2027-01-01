@@ -15,8 +15,8 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 
 pub use logins::Login;
-pub use profiles::Profile;
-pub use tools::{Found, Route};
+pub use profiles::{LoginInProfile, NotMade, Profile};
+pub use tools::{Effect, Found, Route};
 pub(crate) use vault::hash;
 
 #[derive(Clone)]

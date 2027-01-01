@@ -19,6 +19,7 @@ const made = (name: string) => ({
   name,
   url: `https://machine.example/p/${name}/mcp`,
   servers: [],
+  logins: [],
   apps: [],
 });
 const connected = (name: string, last_used_at: string | null = "2026-12-28T04:30:00Z") => ({
