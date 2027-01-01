@@ -52,12 +52,29 @@ export const reload = () =>
     [profilesQuery, loginsQuery].map(({ queryKey }) => queryClient.invalidateQueries({ queryKey, refetchType: "all" })),
   );
 
+const keep = (id: string, change: (profile: Api.Profile) => Api.Profile) =>
+  queryClient.setQueryData(profilesQuery.queryKey, (profiles) =>
+    profiles?.map((profile) => (profile.id === id ? change(profile) : profile)),
+  );
+
 export async function putLogins(id: string, logins: number[]) {
   try {
     const changed = await api("PUT /api/profiles/{id}/logins", { path: { id }, body: { logins } });
-    queryClient.setQueryData(profilesQuery.queryKey, (profiles) =>
-      profiles?.map((profile) => (profile.id === id ? changed : profile)),
-    );
+    keep(id, () => changed);
+  } finally {
+    void reload();
+  }
+}
+
+export async function putSwitches(id: string, login: number, { on = [], off = [] }: Partial<Api.Switches>) {
+  const path = { id, login };
+  try {
+    await api("PUT /api/profiles/{id}/logins/{login}/tools", { path, body: { on, off } });
+    const change = (tools: string[]) => [...new Set([...tools, ...on])].filter((tool) => !off.includes(tool));
+    keep(id, (profile) => ({
+      ...profile,
+      logins: profile.logins.map((one) => (one.login === login ? { login, tools_on: change(one.tools_on) } : one)),
+    }));
   } finally {
     void reload();
   }

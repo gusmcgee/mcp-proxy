@@ -53,13 +53,18 @@ impl Browser {
     fn switch(&mut self, profile: &str, login: &str, tool: &str, to: &str) {
         let name = format!("{login}__{tool}");
         self.go("/");
-        self.open_profile(profile);
+        self.open_login(profile, login);
         self.tell(json!({ "do": "switch", "section": profile, "name": name, "value": to }));
+    }
+
+    fn open_login(&mut self, profile: &str, login: &str) {
+        self.open_profile(profile);
+        self.tell(json!({ "do": "press", "section": profile, "name": login }));
     }
 
     pub fn switches(&mut self, profile: &str, login: &str) -> Vec<(String, bool)> {
         self.go("/");
-        self.see_in(profile, login);
+        self.open_login(profile, login);
         let found = self.tell(json!({ "do": "switches", "section": profile, "name": login }));
         let found: Vec<(String, bool)> = serde_json::from_value(found).unwrap();
         let own = found.into_iter().filter_map(|(name, on)| {
@@ -72,7 +77,7 @@ impl Browser {
     pub fn add_login(&mut self, profile: &str, login: &str) {
         self.go("/");
         self.see_in(profile, "/p/");
-        self.tell(json!({ "do": "press", "section": profile, "name": "Add logins" }));
+        self.press("Add logins");
         self.tell(json!({ "do": "tick", "name": login }));
         self.press("Add 1 login");
         self.tell(json!({ "do": "gone", "value": "Add 1 login" }));
@@ -84,6 +89,7 @@ impl Browser {
         self.see_in(profile, login);
         let out = "Take out of this profile";
         self.tell(json!({ "do": "pick", "section": profile, "item": login, "name": out }));
+        self.press("Take out");
         self.tell(json!({ "do": "gone", "section": profile, "value": login }));
         self.see_in(profile, "/p/");
     }

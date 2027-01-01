@@ -1,12 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
 import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
 import { columnsFor, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
+import { Tools } from "./tools";
 
 export function Profile({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
   const { id, name, url, apps } = profile;
@@ -16,7 +17,7 @@ export function Profile({ profile, logins }: { profile: Api.Profile; logins: Log
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 py-2 pl-[13px]">
         {apps.length > 0 ? (
           <>
-            <p className="text-muted-foreground max-sm:w-full">These apps get the logins below</p>
+            <p className="text-muted-foreground max-sm:w-full">These apps get the tools below</p>
             <ul aria-label="Apps" className="contents">
               {apps.map((app) => (
                 <App key={app.id} profile={name} {...app} />
@@ -43,6 +44,7 @@ export function Profile({ profile, logins }: { profile: Api.Profile; logins: Log
 }
 
 function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[] }) {
+  const [opened, setOpened] = useState<number[]>([]);
   const columns = columnsFor(logins);
   const heads = [
     ["Login", "minmax(0,200px)"],
@@ -59,18 +61,47 @@ function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[]
           <span key={head}>{head}</span>
         ))}
       </div>
-      {inOrderByServer(logins).map((group) => (
-        <ul
-          key={group[0]!.id}
-          aria-label={`Logins on ${shortAddress(group[0]!.server)}`}
-          className="mx-px border-b border-border lg:col-span-full lg:grid lg:grid-cols-subgrid"
-        >
-          {group.map((login) => (
-            <LoginRow key={login.id} {...{ login, profile, columns }} />
-          ))}
-        </ul>
-      ))}
+      {inOrderByServer(logins).map((group) => {
+        const ids = group.map(({ id }) => id);
+        const open = opened.some((id) => ids.includes(id));
+        const openOrClose = () => setOpened(open ? opened.filter((id) => !ids.includes(id)) : [...opened, ...ids]);
+        return (
+          <div
+            key={Math.min(...ids)}
+            className={`lg:col-span-full lg:grid lg:grid-cols-subgrid ${open ? "my-2 panel lg:[.panel+&]:mt-0" : "mx-px border-b border-border hover:bg-card"}`}
+          >
+            <div className="relative lg:col-span-full lg:grid lg:grid-cols-subgrid">
+              <ul
+                aria-label={`Logins on ${shortAddress(group[0]!.server)}`}
+                className="lg:col-span-full lg:grid lg:grid-cols-subgrid"
+              >
+                {group.map((login) => (
+                  <LoginRow key={login.id} {...{ login, profile, open, columns }} onOpen={openOrClose} />
+                ))}
+              </ul>
+              {group[0]!.tools.length > 0 && <Chevron open={open} />}
+            </div>
+            {open && (
+              <div className="min-w-0 lg:col-span-full">
+                <Tools profile={profile.id} logins={group} />
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 fill-none stroke-muted-foreground stroke-[1.6]"
+    >
+      <path d={open ? "M3 9l4-4 4 4" : "M3 5l4 4 4-4"} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
