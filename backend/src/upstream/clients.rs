@@ -19,14 +19,6 @@ use std::{
 use tokio::net::lookup_host;
 use url::{Host, Url};
 
-pub fn client() -> anyhow::Result<reqwest::Client> {
-    let names = NamesOfOtherMachines {
-        look_up: look_up_here(),
-        may_lead_to: |_| true,
-    };
-    client_with(names, Policy::custom(follow_on_same_server))
-}
-
 pub struct Clients {
     look_up: LookUp,
     servers: reqwest::Client,
@@ -78,11 +70,23 @@ impl Clients {
         })
     }
 
-    pub fn for_server(&self, url: &Url) -> &reqwest::Client {
+    pub fn for_server(&self, url: &Url) -> Result<&reqwest::Client, LeadsHere> {
+        let number = match url.host() {
+            Some(Host::Ipv4(number)) => Some(number.into()),
+            Some(Host::Ipv6(number)) => Some(number.into()),
+            _ => None,
+        };
         match &self.localhost {
-            Some(localhost) if is_localhost(url) => &localhost.servers,
-            _ => &self.servers,
+            Some(localhost) if is_localhost(url) && url.scheme() == "http" => {
+                Ok(&localhost.servers)
+            }
+            _ if number.is_some_and(always_means_this_machine) => Err(LeadsHere),
+            _ => Ok(&self.servers),
         }
+    }
+
+    pub fn reach_localhost(&self) -> bool {
+        self.localhost.is_some()
     }
 
     pub async fn for_sign_in(
@@ -136,7 +140,7 @@ impl Clients {
     }
 }
 
-fn is_localhost(url: &Url) -> bool {
+pub fn is_localhost(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
@@ -264,7 +268,7 @@ fn look_up_here() -> LookUp {
     Arc::new(|name| Box::pin(async move { Ok(lookup_host((name, 0)).await?.collect()) }))
 }
 
-pub fn always_means_this_machine(address: IpAddr) -> bool {
+fn always_means_this_machine(address: IpAddr) -> bool {
     let address = address.to_canonical();
     address.is_loopback() || address.is_unspecified()
 }
@@ -281,7 +285,7 @@ impl fmt::Display for NotAllowed {
 impl Error for NotAllowed {}
 
 #[derive(Debug)]
-pub(super) struct LeadsHere;
+pub struct LeadsHere;
 
 impl fmt::Display for LeadsHere {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {

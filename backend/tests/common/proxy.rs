@@ -10,6 +10,7 @@ pub(super) static CLIENT_FOR_CALLS_AT_ONCE: LazyLock<reqwest::Client> = LazyLock
 
 pub struct Proxy {
     backend: Child,
+    _forwarder: Forwarder,
     pub(super) ports: Ports,
     pub(super) database: Database,
     pub(super) folder: PathBuf,
@@ -119,6 +120,7 @@ impl Proxy {
         };
         Self {
             backend: start_backend(&database, &folder, &ports).await,
+            _forwarder: Forwarder::start_at(localhost_socket(&folder)).await,
             ports,
             database,
             folder,
@@ -420,6 +422,10 @@ impl Reply {
 
 const WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK: &str = "http://127.0.0.1:9";
 
+fn localhost_socket(folder: &Path) -> PathBuf {
+    folder.join("localhost")
+}
+
 pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     let path = env::var(format!("CARGO_BIN_EXE_{name}"))
         .unwrap_or_else(|_| panic!("the program `{name}` doesn't exist yet"));
@@ -427,6 +433,7 @@ pub fn program(name: &str, database: &Database, folder: &Path) -> Command {
     program
         .env("DATABASE_URL", database.url())
         .env("KEY_FILE", folder.join("key"))
+        .env("LOCALHOST_SOCKET", localhost_socket(folder))
         .env("http_proxy", WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK)
         .env("https_proxy", WEB_PROXY_THAT_SKIPS_THE_ADDRESS_CHECK)
         .env_remove("NO_PROXY")

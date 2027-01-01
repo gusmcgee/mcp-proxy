@@ -529,8 +529,9 @@ type Texts = Arc<Mutex<Vec<Value>>>;
 
 impl OddServer {
     async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("http://{}:{port}/mcp", outside());
         let texts = Arc::default();
         let server = Self::router(&texts);
         tokio::spawn(async { axum::serve(listener, server).await });
@@ -598,6 +599,8 @@ impl OddServer {
                         let body = Body::from_stream(futures_util::stream::iter([cut]));
                         return (events, body).into_response();
                     }
+                    "answer 502" => return StatusCode::BAD_GATEWAY.into_response(),
+                    "answer 504" => return StatusCode::GATEWAY_TIMEOUT.into_response(),
                     "ask for a sign-in" => {
                         return (StatusCode::UNAUTHORIZED, [("www-authenticate", "Bearer")])
                             .into_response();
@@ -628,22 +631,32 @@ impl OddServer {
 #[tokio::test]
 async fn a_failed_call_is_explained_and_not_repeated() {
     let server = OddServer::start().await;
-    let proxy = Proxy::start_with(&setup(&[("work", &server.url)])).await;
+    let on_localhost = server.url.replace(&outside().to_string(), "localhost");
+    let logins = [("work", &*server.url), ("here", &*on_localhost)];
+    let proxy = Proxy::start_with(&setup(&logins)).await;
     let unknown =
         "The login \"work\" didn't answer, so it isn't known whether the call went through.";
     let failed = "The login \"work\" didn't work.";
     let cases = [
         ("end without an answer", unknown),
         ("cut the connection", unknown),
+        ("answer 502", unknown),
+        ("answer 504", unknown),
         ("ask for a sign-in", failed),
         ("repeat the key", unknown),
         ("refuse without an ID", "Not today."),
     ];
 
     for (text, expected) in cases {
-        let reply = proxy.call(&Call::new("work", "send", text)).await;
-        assert_eq!(error(&reply), expected, "{text}");
-        assert!(!reply.text.contains(MARKERS[0]), "{text}: {reply:?}");
+        for (login, _) in logins {
+            let reply = proxy.call(&Call::new(login, "send", text)).await;
+            assert_eq!(
+                error(&reply),
+                expected.replace("\"work\"", &format!("{login:?}")),
+                "{text}"
+            );
+            assert!(!reply.text.contains(MARKERS[0]), "{text}: {reply:?}");
+        }
     }
     let logs = proxy.logs();
     assert!(
@@ -655,7 +668,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     let result = json!({ "resultType": "input_required", "requestState": "waiting" });
     assert_eq!(reply.message["result"], result, "{reply:?}");
 
-    let texts = cases.iter().map(|(text, _)| *text).chain([approval]);
+    let twice = cases.iter().flat_map(|(text, _)| [*text; 2]);
+    let texts = twice.chain([approval]);
     assert_eq!(*server.texts.lock().unwrap(), texts.collect::<Vec<_>>());
 }
 
@@ -739,12 +753,10 @@ impl Connected<IncomingStream<'_, TlsListener>> for Connection {
 
 #[tokio::test]
 async fn logins_share_no_connection_and_no_session() {
-    let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
-    let server = TlsListener::listen("127.0.0.1", showing(&made.cert, &made.signing_key)).await;
-    let url = format!(
-        "https://127.0.0.1:{}/mcp",
-        server.local_addr().unwrap().port()
-    );
+    let outside = outside().to_string();
+    let made = rcgen::generate_simple_self_signed([outside.clone()]).unwrap();
+    let server = TlsListener::listen(&outside, showing(&made.cert, &made.signing_key)).await;
+    let url = format!("https://{}/mcp", server.local_addr().unwrap());
     let seen: Arc<Mutex<HashSet<(Connection, String)>>> = Arc::default();
     let note = async |State(seen): State<Arc<Mutex<HashSet<_>>>>,
                       ConnectInfo(connection): ConnectInfo<Connection>,

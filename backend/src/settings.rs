@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow, ensure};
 use secrecy::{SecretBox, SecretString};
-use std::{env, fs, net::SocketAddr, num::NonZeroU16};
+use std::{env, fs, net::SocketAddr, num::NonZeroU16, path::PathBuf};
 use url::Url;
 
 pub struct Settings {
@@ -59,6 +59,10 @@ impl Addresses {
     pub fn profile(&self, id: &str) -> String {
         format!("{}/p/{id}/mcp", self.public)
     }
+}
+
+pub fn localhost_socket() -> Option<PathBuf> {
+    env::var_os("LOCALHOST_SOCKET").map(PathBuf::from)
 }
 
 pub fn listen(variable_name: &str) -> anyhow::Result<SocketAddr> {

@@ -4,7 +4,9 @@ pub mod password;
 mod profiles;
 mod tools;
 
-use crate::{http::asks_for, settings::Addresses, store::Store, tools::ToolLists};
+use crate::{
+    http::asks_for, settings::Addresses, store::Store, tools::ToolLists, upstream::Clients,
+};
 use axum::{
     Json, Router,
     extract::{FromRequest, Request, State, rejection::JsonRejection},
@@ -25,7 +27,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 pub struct App {
     pub store: Store,
-    pub client: reqwest::Client,
+    pub clients: Clients,
     pub addresses: Addresses,
     pub password: password::Password,
     pub lists: ToolLists,

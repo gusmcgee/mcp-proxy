@@ -32,7 +32,7 @@ struct Site {
 }
 
 pub struct MadeUp {
-    _computer: ThisComputer,
+    _forwarder: Forwarder,
     pub clients: Clients,
     pub here: String,
     pub mcp: String,
@@ -42,7 +42,7 @@ pub struct MadeUp {
 
 impl MadeUp {
     pub async fn start() -> Self {
-        let computer = ThisComputer::reachable().await;
+        let forwarder = Forwarder::start().await;
         let site = Arc::<Site>::default();
         let mut random = random();
         let salt: String = (0..8).map(|_| random.alphanumeric()).collect();
@@ -51,11 +51,11 @@ impl MadeUp {
             Router::new().fallback(answer).with_state(site.clone()),
         );
         let made_up = Self {
-            clients: computer.clients(),
+            clients: Clients::new(Some(forwarder.socket.clone())).unwrap(),
             here: format!("http://localhost:{}", port.await),
             mcp: format!("/mcp-{salt}"),
             salt,
-            _computer: computer,
+            _forwarder: forwarder,
             site,
         };
         made_up.be_usual();

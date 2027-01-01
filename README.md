@@ -79,7 +79,7 @@ The backend is written in Rust, the dashboard in React, and the data is in Postg
 - [x] Approval prompts from servers on the newest MCP version, also in older apps
 - [ ] Logins to servers, with several accounts on one server
 - [x] A switch for every tool
-- [ ] Servers on `localhost`
+- [x] Servers on `localhost`
 - [ ] Approval prompts from servers on older MCP versions
 - [ ] Access from your other devices, and backups
 
