@@ -24,13 +24,13 @@ Claude Code, Codex and other AI apps each keep their own list of MCP servers. Wi
 You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.39 or newer.
 
 ```sh
-git clone https://github.com/gusmcgee/mcp-proxy.git
-cd mcp-proxy
+git clone https://github.com/gusmcgee/mcp-trunk.git
+cd mcp-trunk
 git checkout $(git describe --tags --abbrev=0)
 docker compose up -d
 ```
 
-The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/releases), whose notes say what works and what to know first. The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
+The third line picks the newest [release](https://github.com/gusmcgee/mcp-trunk/releases), whose notes say what works and what to know first. The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
 1. Open `http://localhost:8800` and set a password with that code.
 2. Make a profile, press "New login" and paste a server's URL. If it needs a login, you sign in on the server's own page or enter a key. If you don't have a server, [try it with test servers](docs/running.md#trying-it-with-test-servers). All its tools start switched on, also those that send or delete something. Switch off the ones your apps shouldn't use.
@@ -83,7 +83,7 @@ The backend is written in Rust, the dashboard in React, and the data is in Postg
 - [ ] Approval prompts from servers on older MCP versions
 - [ ] Access from your other devices, and backups
 
-The [milestones](https://github.com/gusmcgee/mcp-proxy/milestones) show what is being built now.
+The [milestones](https://github.com/gusmcgee/mcp-trunk/milestones) show what is being built now.
 
 ## Contributing
 

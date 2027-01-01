@@ -59,7 +59,7 @@ A new issue has the label `triage` until it's sorted. Then it has a milestone an
 
 ## Releases
 
-Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-proxy/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
+Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-trunk/releases): a version tag with notes, on `main`. It can already hold unfinished parts of the next milestone.
 
 `issues.py` asks for it once the whole app was reviewed and what had to be fixed first is fixed. Whoever coordinates the work prepares it, and the maintainer publishes it, because Claude's cloud threads may not. The coordinator:
 
@@ -67,20 +67,20 @@ Each finished milestone becomes a [release](https://github.com/gusmcgee/mcp-prox
 2. starts CI by hand on `main`, because that runs every check, while a run after a merge only runs what that merge needed:
 
    ```
-   gh api -X POST repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/dispatches -f ref=main
+   gh api -X POST repos/gusmcgee/mcp-trunk/actions/workflows/ci.yml/dispatches -f ref=main
    ```
 
-3. writes the notes in a file `notes.md` outside the repository, for someone who doesn't know the project: what you can do now, what changes for you when you update, and what wasn't tested. They don't mention a security hole that isn't fixed. They end with a link to all changes since the last release, `https://github.com/gusmcgee/mcp-proxy/compare/v0.1.0...v0.2.0` with the right two numbers. GitHub's own list of merged pull requests is left out, because most of them are about how the app is built.
+3. writes the notes in a file `notes.md` outside the repository, for someone who doesn't know the project: what you can do now, what changes for you when you update, and what wasn't tested. They don't mention a security hole that isn't fixed. They end with a link to all changes since the last release, `https://github.com/gusmcgee/mcp-trunk/compare/v0.1.0...v0.2.0` with the right two numbers. GitHub's own list of merged pull requests is left out, because most of them are about how the app is built.
 4. makes the link to GitHub's form, filled in with the commit that the run tested, once it passed:
 
    ```
    git fetch origin main
-   commit=$(gh api 'repos/gusmcgee/mcp-proxy/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=1' \
+   commit=$(gh api 'repos/gusmcgee/mcp-trunk/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=1' \
      --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha')
    version=$(git show "$commit:backend/Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
    jq --null-input --raw-output --arg tag "v$version" --arg target "${commit:?CI started by hand has not passed}" --arg title "v$version: The milestone's title" \
      --rawfile body notes.md '$ARGS.named | map_values(@uri)
-       | "https://github.com/gusmcgee/mcp-proxy/releases/new?tag=\(.tag)&target=\(.target)&title=\(.title)&body=\(.body)"'
+       | "https://github.com/gusmcgee/mcp-trunk/releases/new?tag=\(.tag)&target=\(.target)&title=\(.title)&body=\(.body)"'
    ```
 
 5. gives the maintainer that link, who reads the page and presses "Publish release".
