@@ -1,4 +1,4 @@
-use super::clients::LeadsHere;
+use super::clients::{LeadsHere, NotAllowed};
 use crate::{
     api::App,
     proxy::OWN_PROBLEM,
@@ -11,9 +11,10 @@ use rmcp::{
 };
 use std::{error::Error, io, iter::successors};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Failure {
     LeadsToThisMachine,
+    LeadsNowhere,
     InvalidCertificate,
     Unreachable,
     BadGateway,
@@ -60,6 +61,7 @@ impl From<DynamicTransportError> for Failure {
         };
         match error {
             StreamableHttpError::Client(error) if leads_here(error) => Self::LeadsToThisMachine,
+            StreamableHttpError::Client(error) if leads_nowhere(error) => Self::LeadsNowhere,
             StreamableHttpError::Client(error) if distrusts(error) => Self::InvalidCertificate,
             StreamableHttpError::HttpStatus(error) if error.status == 502 => Self::BadGateway,
             // rmcp uses `HttpStatus` only for 429 and from 500 on.
@@ -86,6 +88,10 @@ impl From<DynamicTransportError> for Failure {
 
 pub(super) fn leads_here(error: &reqwest::Error) -> bool {
     causes(error).any(|error| error.is::<LeadsHere>())
+}
+
+pub(super) fn leads_nowhere(error: &reqwest::Error) -> bool {
+    causes(error).any(|error| error.is::<NotAllowed>())
 }
 
 fn distrusts(error: &reqwest::Error) -> bool {
@@ -126,6 +132,7 @@ impl Failure {
             Self::SignIn | Self::Forbidden => Some(LoginProblem::SignIn),
             Self::ClientId => Some(LoginProblem::ClientId),
             Self::LeadsToThisMachine
+            | Self::LeadsNowhere
             | Self::InvalidCertificate
             | Self::Unreachable
             | Self::BadGateway
@@ -157,6 +164,10 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         Failure::LeadsToThisMachine => format!(
             "{unreachable} Its address leads to the computer that the proxy runs on. \
              Add it again by its localhost address in the dashboard, at {logins}."
+        ),
+        Failure::LeadsNowhere => format!(
+            "{unreachable} Its address is one that no server should have, such as 169.254.1.1, so nothing was sent to it. \
+             Add it again by another address in the dashboard, at {logins}."
         ),
         Failure::InvalidCertificate => format!(
             "The certificate of the login {name:?}'s server isn't valid, so nothing was sent to it. \
