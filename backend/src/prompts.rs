@@ -81,7 +81,7 @@ pub async fn call(
         let mut wanted = match answer {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
-            _ => return Err(unusable(app, login)),
+            _ => return Err(unusable(login)),
         };
         let forms = labeled_forms(&mut wanted, login)?;
         if !forms.is_empty() && !shows_forms {
@@ -92,7 +92,7 @@ pub async fn call(
         }
         if forms.is_empty() {
             if times_not_ready == MAX_TIMES_NOT_READY {
-                return Err(unusable(app, login));
+                return Err(unusable(login));
             }
             times_not_ready += 1;
             sleep(PAUSE_WHEN_NOT_READY).await;
@@ -172,7 +172,7 @@ async fn send_once(
     };
     let answer = answer.await;
     if answer.is_ok() {
-        app.report(login, None).await;
+        app.report_working_call(login).await;
     }
     let error = match answer {
         Ok(ServerResult::CallToolResult(result)) => return Ok(result.into()),
@@ -181,7 +181,7 @@ async fn send_once(
         Ok(ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_)) => {
             return Ok(CallToolResult::success(Vec::new()).into());
         }
-        Ok(ServerResult::CreateTaskResult(_)) => unusable(app, login),
+        Ok(ServerResult::CreateTaskResult(_)) => unusable(login),
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {

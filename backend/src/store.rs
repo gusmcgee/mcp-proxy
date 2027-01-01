@@ -15,7 +15,7 @@ use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 
-pub use logins::{Credential, Login, LoginProblem, NewLogin, NotAdded};
+pub use logins::{Credential, Login, LoginProblem, NewLogin, NotAdded, Reason};
 pub use profiles::{LoginInProfile, NotMade, Profile};
 pub use tools::{Effect, Found, Route};
 pub(crate) use vault::hash;

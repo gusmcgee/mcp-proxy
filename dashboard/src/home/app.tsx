@@ -3,6 +3,7 @@ import { api, queryClient } from "../api";
 import type { ConnectedApp } from "../api.gen";
 import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
+import { When } from "../components/when";
 import { profilesQuery } from "./profiles";
 
 export function App({ id, name, last_used_at, profile }: ConnectedApp & { profile: string }) {
@@ -20,7 +21,7 @@ export function App({ id, name, last_used_at, profile }: ConnectedApp & { profil
         <span className="ml-1 text-muted-foreground">
           {last_used_at ? (
             <>
-              used <LastUsed at={last_used_at} />
+              used <When at={last_used_at} />
             </>
           ) : (
             "not used yet"
@@ -43,15 +44,4 @@ export function App({ id, name, last_used_at, profile }: ConnectedApp & { profil
       </Dialog>
     </li>
   );
-}
-
-function LastUsed({ at }: { at: string }) {
-  const [now] = useState(() => new Date());
-  const date = new Date(at);
-  const isToday = date.toDateString() === now.toDateString();
-  const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  const shown = isToday
-    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { year, month: "short", day: "numeric" });
-  return <time dateTime={at}>{shown}</time>;
 }

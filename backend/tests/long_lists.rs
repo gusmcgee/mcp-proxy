@@ -236,6 +236,10 @@ async fn the_saved_list_stays_when_the_new_one_is_too_long() {
     let proxy = Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await;
     assert_eq!(proxy.tools().await, ["work__send"]);
     let saved = Proxy::list_tools(&proxy.url(), APP_KEY).await.message;
+    let me = proxy.signed_in().await;
+    let login = &me.api("GET", "/api/logins", &Value::Null).await.message[0];
+    let from = login["tools_from"].clone();
+    assert!(from.is_string(), "{login}");
 
     let too_long = format!(
         "The login \"work\" didn't work, because its server's list of tools is too long. \
@@ -254,7 +258,10 @@ async fn the_saved_list_stays_when_the_new_one_is_too_long() {
         .await;
         let list_now = Proxy::list_tools(&proxy.url(), APP_KEY).await.message;
         assert_eq!(list_now, saved, "{list:?}");
-        assert!(!proxy.holds(CANT_BE_REACHED), "{list:?}");
+        let login = &me.api("GET", "/api/logins", &Value::Null).await.message[0];
+        assert_eq!(login["problem"], "old_list", "{list:?}: {login}");
+        assert_eq!(login["reason"], "list_too_long", "{list:?}: {login}");
+        assert_eq!(login["tools_from"], from, "{list:?}: {login}");
     }
 
     let call = proxy.call(&Call::new("work", "send", "hello")).await;

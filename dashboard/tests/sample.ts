@@ -30,6 +30,8 @@ const on = (server: string, tools: Api.Tool[], name: string, rest: Partial<Login
   own_client: false,
   note: "",
   problem: null,
+  reason: null,
+  tools_from: "2027-01-01T12:03:00Z",
   ...rest,
 });
 const withIds = (logins: Omit<Login, "id">[]): Login[] => logins.map((login, i) => ({ id: i + 1, ...login }));

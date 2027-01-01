@@ -55,6 +55,8 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     own_client: false,
     note: "",
     problem: null,
+    reason: null,
+    tools_from: null,
     tools,
   };
   const sent = { url, name: "maps", note: "", profiles: [made.id] };

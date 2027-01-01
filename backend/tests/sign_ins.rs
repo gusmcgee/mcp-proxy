@@ -196,7 +196,9 @@ async fn a_new_login_is_saved_only_after_keep() {
         "own_client": false,
         "note": "For work",
         "problem": null,
+        "reason": null,
         "tools": tools,
+        "tools_from": kept.message["tools_from"],
     });
     assert_eq!(kept.message, expected);
     assert_eq!(it.logins().await["mail"], expected);
@@ -481,7 +483,8 @@ async fn signing_in_again_replaces_only_the_same_account() {
     assert_eq!(again.status, 200, "{again:?}");
     assert_eq!(again.message["keep"], Value::Null);
     assert_eq!(again.message["account"], "work@example.com");
-    assert_eq!(it.logins().await["office"], work);
+    let signed_in = &it.logins().await["office"];
+    assert_eq!(*signed_in, with_newer_tools(&work, signed_in));
     it.assert_calls_reach(&[("office", "work"), ("home", "home")])
         .await;
 }

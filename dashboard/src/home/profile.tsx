@@ -5,7 +5,7 @@ import { useCopy } from "../components/copy";
 import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
-import { columnsFor, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
+import { anyAccount, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
 import { Tools } from "./tools";
 
 export function Profile({ profile, logins }: { profile: Api.Profile; logins: Login[] }) {
@@ -44,12 +44,11 @@ export function Profile({ profile, logins }: { profile: Api.Profile; logins: Log
 
 function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[] }) {
   const [opened, setOpened] = useState<number[]>([]);
-  const columns = columnsFor(logins);
+  const withAccount = anyAccount(logins);
   const heads = [
     ["Login", "minmax(0,200px)"],
     ["Server", "minmax(0,280px)"],
-    ...(columns.account ? [["Account", "minmax(0,280px)"]] : []),
-    ...(columns.problem ? [["Problem", "150px"]] : []),
+    ...(withAccount ? [["Account", "minmax(0,280px)"]] : []),
     ...EFFECTS.map(({ title }) => [title, "max-content"]),
     ["", "1fr"],
   ];
@@ -75,7 +74,7 @@ function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[]
                 className="lg:col-span-full lg:grid lg:grid-cols-subgrid"
               >
                 {group.map((login) => (
-                  <LoginRow key={login.id} {...{ login, profile, open, columns }} onOpen={openOrClose} />
+                  <LoginRow key={login.id} {...{ login, profile, open, withAccount }} onOpen={openOrClose} />
                 ))}
               </ul>
               {group[0]!.tools.length > 0 && <Chevron open={open} />}

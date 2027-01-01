@@ -4,7 +4,7 @@ import { Button } from "../components/button";
 import { Checkbox } from "../components/checkbox";
 import { Dialog } from "../components/dialog";
 import { Warning } from "../components/problem";
-import { columnsFor, inOrderByServer, type Login, PROBLEMS, putLogins, shortAddress } from "./logins";
+import { anyAccount, inOrderByServer, type Login, PROBLEMS, putLogins, shortAddress } from "./logins";
 
 export function PickLogins({
   logins,
@@ -16,7 +16,7 @@ export function PickLogins({
   onPicked: (picked: number[]) => void;
 }) {
   const id = useId();
-  const columns = columnsFor(logins);
+  const columns = { account: anyAccount(logins), problem: logins.some(({ problem }) => problem) };
   const widths = ["2fr", "3fr", ...(columns.account ? ["3fr"] : []), ...(columns.problem ? ["130px"] : [])];
   return inOrderByServer(logins)
     .flat()

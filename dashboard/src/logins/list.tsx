@@ -2,21 +2,21 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
-import { Problem, Warning } from "../components/problem";
-import { columnsFor, inOrderByServer, type Login, PROBLEMS, shortAddress } from "../home/logins";
+import { Problem } from "../components/problem";
+import { anyAccount, inOrderByServer, type Login, shortAddress } from "../home/logins";
+import { needsAccess, ProblemOf } from "../home/problem";
 import { useSend } from "../send";
 import { ACCESS, Actions, type Question, signInAgain } from "./actions";
 
 const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-6 xl:gap-x-10";
 
 export function List({ logins, profiles }: { logins: Login[]; profiles: Api.Profile[] }) {
-  const columns = { ...columnsFor(logins), note: logins.some(({ note }) => note) };
+  const columns = { account: anyAccount(logins), note: logins.some(({ note }) => note) };
   const heads = [
     ["Name", "fit-content(170px)"],
     ["Server", "fit-content(250px)"],
     ...(columns.account ? [["Account", "fit-content(250px)"]] : []),
     ...(columns.note ? [["Note to apps", "fit-content(420px)"]] : []),
-    ...(columns.problem ? [["Problem", "max-content"]] : []),
     ["Profiles", "minmax(120px,1fr)"],
     ["", "22px"],
   ];
@@ -50,7 +50,7 @@ function Row({
   profiles,
 }: {
   login: Login;
-  columns: { account: boolean; note: boolean; problem: boolean };
+  columns: { account: boolean; note: boolean };
   profiles: Api.Profile[];
 }) {
   const { id, name, server, account, kind, own_client, note, problem } = login;
@@ -60,8 +60,8 @@ function Row({
     ({ go }) => location.assign(go),
   );
   const signsIn = kind === "sign_in";
-  const isSolvedByAccess = signsIn ? problem === "client_id" && own_client : problem === "sign_in";
-  const isSolvedBySignIn = signsIn && !isSolvedByAccess && (problem === "sign_in" || problem === "client_id");
+  const isSolvedByAccess = signsIn ? problem === "client_id" && own_client : needsAccess(login);
+  const isSolvedBySignIn = signsIn && !isSolvedByAccess && (needsAccess(login) || problem === "client_id");
   return (
     <section
       aria-label={name}
@@ -77,21 +77,6 @@ function Row({
       {columns.note && (
         <p className="text-muted-foreground empty:max-lg:hidden max-lg:col-span-3 max-lg:row-start-3">{note}</p>
       )}
-      {columns.problem && (
-        <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
-          {problem && <Warning>{PROBLEMS[problem]}</Warning>}
-          {isSolvedByAccess && (
-            <Button small className="max-lg:mb-1" onClick={() => setAsking("access")}>
-              {ACCESS[kind].action}
-            </Button>
-          )}
-          {isSolvedBySignIn && (
-            <Button small className="max-lg:mb-1" disabled={again.isPending} onClick={() => again.send()}>
-              Sign in again
-            </Button>
-          )}
-        </p>
-      )}
       <p className="max-lg:col-start-3 max-lg:row-start-2 max-lg:text-right">
         {profiles.length === 0 && <span className="text-muted-foreground">No profiles</span>}
         {profiles.map(({ id, name }, i) => (
@@ -106,6 +91,18 @@ function Row({
       <div className="relative -my-px self-center justify-self-end lg:self-start max-lg:col-start-4 max-lg:row-span-2 max-lg:row-start-1">
         <Actions {...{ login, profiles, asking }} onAsk={setAsking} onSignIn={() => again.send()} />
       </div>
+      <ProblemOf login={login}>
+        {isSolvedByAccess && (
+          <Button small onClick={() => setAsking("access")}>
+            {ACCESS[kind].action}
+          </Button>
+        )}
+        {isSolvedBySignIn && (
+          <Button small disabled={again.isPending} onClick={() => again.send()}>
+            Sign in again
+          </Button>
+        )}
+      </ProblemOf>
       <div className="col-span-full empty:hidden">
         <Problem error={again.error} />
       </div>

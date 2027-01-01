@@ -75,8 +75,10 @@ export type Login = {
   note: string;
   own_client: boolean;
   problem: LoginProblem | null;
+  reason: Reason | null;
   server: string;
   tools: Array<Tool>;
+  tools_from: string | null;
 };
 
 export type LoginInProfile = {
@@ -84,7 +86,7 @@ export type LoginInProfile = {
   tools_on: Array<string>;
 };
 
-export type LoginProblem = "sign_in" | "client_id" | "no_answer";
+export type LoginProblem = "sign_in" | "client_id" | "no_answer" | "unusable" | "old_list";
 
 export type LoginsOfProfile = {
   logins: Array<number>;
@@ -138,6 +140,8 @@ export type ProfileLogin = {
   name: string;
   problem: LoginProblem | null;
 };
+
+export type Reason = "server_error" | "nothing_on_localhost" | "invalid_certificate" | "bad_address" | "bad_answers" | "leads_elsewhere" | "list_too_long" | "list_needs_access";
 
 export type Refusal = {
   error: string;

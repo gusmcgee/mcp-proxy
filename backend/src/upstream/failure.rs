@@ -2,7 +2,7 @@ use super::clients::{LeadsHere, NotAllowed};
 use crate::{
     api::App,
     proxy::OWN_PROBLEM,
-    store::{Credential, Login, LoginProblem},
+    store::{Credential, Login, LoginProblem, Reason},
 };
 use rmcp::{
     ErrorData,
@@ -17,7 +17,8 @@ pub enum Failure {
     LeadsNowhere,
     InvalidCertificate,
     Unreachable,
-    BadGateway,
+    Silent,
+    ServerError(u16),
     NothingOnLocalhost { port: u16 },
     SignIn,
     Forbidden,
@@ -63,11 +64,11 @@ impl From<DynamicTransportError> for Failure {
             StreamableHttpError::Client(error) if leads_here(error) => Self::LeadsToThisMachine,
             StreamableHttpError::Client(error) if leads_nowhere(error) => Self::LeadsNowhere,
             StreamableHttpError::Client(error) if distrusts(error) => Self::InvalidCertificate,
-            StreamableHttpError::HttpStatus(error) if error.status == 502 => Self::BadGateway,
+            // In HTTP, a 504 says that the server behind a gateway didn't answer.
+            StreamableHttpError::HttpStatus(error) if error.status == 504 => Self::Unreachable,
             // rmcp uses `HttpStatus` only for 429 and from 500 on.
-            StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
-                Self::Unreachable
-            }
+            StreamableHttpError::HttpStatus(error) => Self::ServerError(error.status),
+            StreamableHttpError::Client(_) => Self::Unreachable,
             StreamableHttpError::AuthRequired(_) => Self::SignIn,
             StreamableHttpError::InsufficientScope(error) => Self::NeedsMoreAccess {
                 scope: error.required_scope.clone(),
@@ -127,35 +128,38 @@ pub fn nothing_answers(port: u16) -> String {
 }
 
 impl Failure {
-    fn problem(&self) -> Option<LoginProblem> {
-        match self {
-            Self::SignIn | Self::Forbidden => Some(LoginProblem::SignIn),
-            Self::ClientId => Some(LoginProblem::ClientId),
-            Self::LeadsToThisMachine
-            | Self::LeadsNowhere
-            | Self::InvalidCertificate
-            | Self::Unreachable
-            | Self::BadGateway
-            | Self::NothingOnLocalhost { .. } => Some(LoginProblem::NoAnswer),
-            Self::NeedsMoreAccess { .. }
-            | Self::Deleted
-            | Self::OwnProblem
-            | Self::LeadsToAnotherServer
-            | Self::ListTooLong
-            | Self::Unusable => None,
-        }
+    fn problem(&self) -> Option<(LoginProblem, Option<Reason>)> {
+        use LoginProblem::{ClientId, NoAnswer, SignIn, Unusable};
+        use Reason::*;
+        Some(match self {
+            Self::SignIn | Self::Forbidden => (SignIn, None),
+            Self::ClientId => (ClientId, None),
+            Self::Unreachable | Self::Silent => (NoAnswer, None),
+            Self::ServerError(_) => (NoAnswer, Some(ServerError)),
+            Self::NothingOnLocalhost { .. } => (NoAnswer, Some(NothingOnLocalhost)),
+            Self::InvalidCertificate => (NoAnswer, Some(InvalidCertificate)),
+            Self::LeadsToThisMachine | Self::LeadsNowhere => (NoAnswer, Some(BadAddress)),
+            Self::LeadsToAnotherServer => (Unusable, Some(LeadsElsewhere)),
+            Self::ListTooLong => (Unusable, Some(ListTooLong)),
+            Self::Unusable => (Unusable, Some(BadAnswers)),
+            Self::NeedsMoreAccess { .. } | Self::Deleted | Self::OwnProblem => return None,
+        })
     }
 }
 
 pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> ErrorData {
-    if let Some(problem) = failure.problem() {
-        app.report(login, Some(problem)).await;
+    if let Some((problem, reason)) = failure.problem() {
+        app.report_problem(login, problem, reason).await;
     }
     let (name, logins) = (&login.label, page_of_the_logins(app));
     let unreachable = format!("The server of the login {name:?} can't be reached.");
     let state = state(app);
     explain(match failure {
-        Failure::Unreachable | Failure::BadGateway => {
+        Failure::ServerError(status) => format!(
+            "The server of the login {name:?} answers with an error ({status}). \
+             The login works again when its server does. {state}"
+        ),
+        Failure::Unreachable | Failure::Silent => {
             format!("{unreachable} The login works again when its server does. {state}")
         }
         Failure::NothingOnLocalhost { port } => {
@@ -215,7 +219,7 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
             "The login {name:?} didn't work, because its server's list of tools is too long. \
              It can have up to 2 MB on 64 pages. {state}"
         ),
-        Failure::Unusable => return unusable(app, login),
+        Failure::Unusable => format!("{} {state}", didnt_work(login)),
     })
 }
 
@@ -228,24 +232,37 @@ fn page_of_the_logins(app: &App) -> String {
     format!("{}/logins", app.addresses.dashboard)
 }
 
-pub fn unusable(app: &App, login: &Login) -> ErrorData {
-    explain(format!(
+pub fn unusable(login: &Login) -> ErrorData {
+    explain(didnt_work(login))
+}
+
+fn didnt_work(login: &Login) -> String {
+    format!(
         "The login {:?} didn't work, because its server gave an answer that can't be used. \
-         Check that the server works. {}",
-        login.label,
-        state(app)
-    ))
+         Check that the server works.",
+        login.label
+    )
 }
 
 pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> ErrorData {
-    if let Some(problem) = failure.problem() {
-        app.report(login, Some(problem)).await;
+    let what_happened = match failure {
+        Failure::ServerError(status) => {
+            format!("got an error from its server instead of an answer ({status})")
+        }
+        _ if matches!(failure.problem(), Some((LoginProblem::NoAnswer, _))) => {
+            "didn't answer".into()
+        }
+        _ => "got an answer from its server that can't be used".into(),
+    };
+    let mut state_if_saved = String::new();
+    if let Some((problem @ LoginProblem::NoAnswer, reason)) = failure.problem() {
+        app.report_problem(login, problem, reason).await;
+        state_if_saved = format!(" {}", state(app));
     }
     explain(format!(
-        "The login {:?} didn't answer, so it isn't known whether the call went through. \
-         Check that before you try again. {}",
+        "The login {:?} {what_happened}, so it isn't known whether the call went through. \
+         Check that before you try again.{state_if_saved}",
         login.label,
-        state(app)
     ))
 }
 

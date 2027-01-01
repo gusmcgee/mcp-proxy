@@ -72,6 +72,13 @@ pub const MARKERS: [&str; 5] = [
     MARKER_IN_BASE64_AFTER_TWO_BYTES,
 ];
 
+pub fn with_newer_tools(before: &Value, after: &Value) -> Value {
+    assert_ne!(before["tools_from"], after["tools_from"], "{after}");
+    let mut expected = before.clone();
+    expected["tools_from"] = after["tools_from"].clone();
+    expected
+}
+
 pub fn secrets_in(text: &str) -> Vec<&str> {
     let marked = |line: &&str| MARKERS.iter().any(|marker| line.contains(marker));
     text.lines().filter(marked).collect()

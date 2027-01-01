@@ -669,16 +669,20 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     let on_localhost = server.url.replace(&outside().to_string(), "localhost");
     let logins = [("work", &*server.url), ("here", &*on_localhost)];
     let proxy = Proxy::start_with(&setup(&logins)).await;
-    let unknown =
+    let unanswered =
         "The login \"work\" didn't answer, so it isn't known whether the call went through.";
+    let failed = "The login \"work\" got an error from its server instead of an answer (502), \
+                  so it isn't known whether the call went through.";
+    let unusable = "The login \"work\" got an answer from its server that can't be used, \
+                    so it isn't known whether the call went through.";
     let refused = "The server of the login \"work\" refuses its key.";
     let cases = [
-        ("end without an answer", unknown),
-        ("cut the connection", unknown),
-        ("answer 502", unknown),
-        ("answer 504", unknown),
+        ("end without an answer", unanswered),
+        ("cut the connection", unanswered),
+        ("answer 502", failed),
+        ("answer 504", unanswered),
         ("ask for a sign-in", refused),
-        ("repeat the key", unknown),
+        ("repeat the key", unusable),
         ("refuse without an ID", "Not today."),
     ];
 
@@ -692,7 +696,7 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     }
     let logs = proxy.logs();
     assert!(
-        logs.contains(unknown) && !logs.contains(MARKERS[0]),
+        logs.contains(unanswered) && !logs.contains(MARKERS[0]),
         "{logs}"
     );
     let approval = "ask for approval";
@@ -717,8 +721,8 @@ async fn a_call_isnt_repeated_when_the_server_has_ended_the_session() {
         .call(&Call::new("work", "send", "end the session"))
         .await;
 
-    let expected =
-        "The login \"work\" didn't answer, so it isn't known whether the call went through.";
+    let expected = "The login \"work\" got an answer from its server that can't be used, \
+                    so it isn't known whether the call went through.";
     assert!(error(&ended).starts_with(expected), "{ended:?}");
     assert_eq!(*server.texts.lock().unwrap(), ["work", "end the session"]);
 }
@@ -972,9 +976,12 @@ async fn a_call_isnt_sent_without_its_headers() {
 
     let sent = proxy.call(&Call::new("work", "plain", "work")).await;
     assert!(sent.worked(), "{sent:?}");
-    for login in ["work", "home"] {
+    for (login, why) in [
+        ("work", "answers with an error (500)"),
+        ("home", "can't be reached"),
+    ] {
         let refused = proxy.call(&Call::new(login, "route", "work")).await;
-        let expected = format!("The server of the login {login:?} can't be reached.");
+        let expected = format!("The server of the login {login:?} {why}.");
         assert!(error(&refused).starts_with(&expected), "{refused:?}");
     }
 

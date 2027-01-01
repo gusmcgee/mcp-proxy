@@ -257,6 +257,8 @@ for (const width of [1280, 390]) {
       own_client: false,
       note: "",
       problem: "client_id" as const,
+      reason: null,
+      tools_from: null,
     }));
     const inside = logins.map(({ id }) => ({ login: id, tools_on: [tools[0]!.name] }));
     const apps = [connected("X".repeat(200)), connected("Codex")];
