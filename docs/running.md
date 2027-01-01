@@ -43,7 +43,7 @@ This deletes everything, and nothing brings the logins back. It's also the way o
 
 ```sh
 docker compose down
-docker volume rm mcp-proxy_postgres mcp-proxy_key mcp-proxy_passwords
+docker volume rm mcp-proxy_postgres mcp-proxy_key mcp-proxy_passwords mcp-proxy_localhost
 ```
 
 ## Trying it with test servers
@@ -71,12 +71,12 @@ To delete the copy and its data:
 
 ```sh
 docker compose -f test-servers/try.yaml down
-docker volume rm mcp-proxy-try_postgres mcp-proxy-try_key mcp-proxy-try_passwords
+docker volume rm mcp-proxy-try_postgres mcp-proxy-try_key mcp-proxy-try_passwords mcp-proxy-try_localhost
 ```
 
 The images and Docker's build cache stay, up to about 4.5 GB, so the next start takes seconds. This frees most of it. It also empties the build cache of your other projects, so their next build takes longer:
 
 ```sh
-docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-test-server
+docker image rm mcp-proxy-try-backend mcp-proxy-try-seed mcp-proxy-try-dashboard mcp-proxy-try-localhost mcp-proxy-try-test-server
 docker builder prune --all
 ```

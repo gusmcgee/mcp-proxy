@@ -23,3 +23,6 @@ services:
       ASKS: "yes"
     ports:
       - 127.0.0.1:8813:8000
+
+  localhost:
+    network_mode: service:dashboard

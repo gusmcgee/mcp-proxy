@@ -5,7 +5,10 @@ from urllib.request import Request, urlopen
 from started import ROOT, Copy, docker
 
 TRY = Copy(
-    "mcp-proxy-try", "test-servers/try.yaml", 8810, ["backend", "dashboard", "test-server", "open-server", "seed"]
+    "mcp-proxy-try",
+    "test-servers/try.yaml",
+    8810,
+    ["backend", "dashboard", "localhost", "test-server", "open-server", "seed"],
 )
 PROFILE = "http://localhost:8811/p/try/mcp"
 
@@ -75,8 +78,12 @@ class TryItOut(unittest.TestCase):
         ask = "fetch('http://open-server:8000/deleted').then((answer) => answer.text()).then(console.log)"
         self.assertEqual(docker("exec", TRY.container("test-server"), "node", "-e", ask), "[]\n")
 
+        self.assertIn("<title>mcp-proxy</title>", TRY.asks_localhost("localhost:8080"))
+        on_this_computer = TRY.asks_localhost("localhost:8812")
+        self.assertIn(" 502 ", on_this_computer, "the copy for trying things out reaches the real computer")
+
         TRY.works("down")
-        docker("volume", "rm", *(f"mcp-proxy-try_{name}" for name in ("postgres", "key", "passwords")))
+        docker("volume", "rm", *(f"mcp-proxy-try_{name}" for name in ("postgres", "key", "passwords", "localhost")))
         self.assertEqual((TRY.containers(), TRY.volumes()), ([], []))
 
 

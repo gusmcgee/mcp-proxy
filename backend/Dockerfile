@@ -16,5 +16,6 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 # Without these, reqwest can't call any server, not even one without https.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /built/bin/backend /usr/local/bin/
+RUN install --directory --owner=65532 --group=65532 /run/localhost
 USER 65532:65532
 CMD ["backend"]

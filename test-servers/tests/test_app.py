@@ -2,10 +2,12 @@ import json
 import os
 import re
 import shutil
+import socket
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from threading import Thread
 
 from started import PASSWORD, ROOT, Copy, docker, run
 
@@ -16,7 +18,7 @@ APP = Copy(
     f"mcp-proxy-test-{COPY}",
     "compose.yaml",
     DASHBOARD_PORT,
-    ["backend", "dashboard"],
+    ["backend", "dashboard", "localhost"],
     DASHBOARD_PORT=str(DASHBOARD_PORT),
     APP_PORT=str(APP_PORT),
 )
@@ -49,6 +51,20 @@ def sql(statement, user="postgres"):
         "--command",
         statement,
     ).split()
+
+
+def repeat_what_it_was_asked(server):
+    connection, _ = server.accept()
+    with connection:
+        connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n" + connection.recv(1000))
+
+
+def has_ipv6():
+    try:
+        socket.create_server(("::1", 0), family=socket.AF_INET6).close()
+    except OSError:
+        return False
+    return True
 
 
 class TheApp(unittest.TestCase):
@@ -146,7 +162,7 @@ class TheApp(unittest.TestCase):
 
     def test_a_part_that_answers_requests_can_change_nothing_but_its_volumes(self):
         APP.works("up", "--wait")
-        for part in ("backend", "dashboard"):
+        for part in ("backend", "dashboard", "localhost"):
             with self.subTest(part):
                 rights = APP.works(
                     "exec", "--no-TTY", part, "grep", "-E", "CapBnd|NoNewPrivs", "/proc/1/status"
@@ -154,6 +170,26 @@ class TheApp(unittest.TestCase):
                 self.assertEqual(rights, ["CapBnd:", "0000000000000000", "NoNewPrivs:", "1"])
                 code, output = APP.compose("exec", "--no-TTY", "--user", "root", part, "touch", "/made-up")
                 self.assertEqual((code, "Read-only file system" in output), (1, True), output)
+
+    def test_the_backend_reaches_servers_that_only_this_computer_can_reach(self):
+        APP.works("up", "--wait")
+        for address, family in {
+            "127.0.0.1": socket.AF_INET,
+            **({"::1": socket.AF_INET6} if has_ipv6() else {}),
+        }.items():
+            with self.subTest(address), socket.create_server((address, 0), family=family) as server:
+                Thread(target=repeat_what_it_was_asked, args=[server], daemon=True).start()
+                host = f"localhost:{server.getsockname()[1]}"
+                self.assertIn(f"host: {host}\n", APP.asks_localhost(host))
+
+        volumes = {
+            container["Config"]["Labels"]["com.docker.compose.service"]: {
+                mount["Name"].removeprefix(f"{APP.project}_") for mount in container["Mounts"]
+            }
+            for container in json.loads(docker("inspect", *APP.containers()))
+        }
+        self.assertEqual(volumes["localhost"], {"localhost"}, "the forwarder gets more than it needs")
+        self.assertEqual({part for part in volumes if "localhost" in volumes[part]}, {"backend", "localhost"})
 
     def test_the_backend_has_a_database_user_of_its_own(self):
         APP.works("up", "--wait")

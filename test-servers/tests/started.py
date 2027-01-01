@@ -41,6 +41,13 @@ def how_tests_build(services):
     )
 
 
+ASK_THROUGH_THE_SOCKET = """
+    my $server = IO::Socket::UNIX->new("/run/localhost/socket") or die "no socket: $!";
+    print $server "GET / HTTP/1.1\\r\\nHost: $ARGV[0]\\r\\nConnection: close\\r\\n\\r\\n";
+    print <$server>;
+"""
+
+
 class Copy:
     def __init__(self, project, file, dashboard, builds, **environment):
         self.project, self.file, self.environment = project, file, environment
@@ -90,6 +97,10 @@ class Copy:
             Request(f"{self.dashboard}/api/{path}", body and json.dumps(body).encode(), headers), timeout=30
         ) as answer:
             return json.loads(answer.read() or "null")
+
+    def asks_localhost(self, host):
+        ask = ["perl", "-MIO::Socket::UNIX", "-e", ASK_THROUGH_THE_SOCKET, host]
+        return self.works("exec", "--no-TTY", "backend", *ask)
 
     def page(self):
         with urlopen(self.dashboard, timeout=30) as answer:
