@@ -410,18 +410,30 @@ async fn an_unknown_account_is_asked_about() {
     assert_eq!(finished.message["account"], Value::Null);
     assert_eq!(finished.message["others"], json!(["office"]));
     assert_eq!(it.names().await, ["elsewhere", "office"]);
+    assert_eq!(it.keep(&finished).await.status, 201);
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+}
 
-    let again = it.sign_in_again(&office, "work").await;
+#[tokio::test]
+async fn an_unknown_account_replaces_another_only_after_keep() {
+    let who = Who::Nobody;
+    let it = Setup::start(Habits {
+        who,
+        ..Habits::default()
+    })
+    .await;
+    let office = it.add("office", "work").await;
+    let again = it.sign_in_again(&office, "home").await;
     assert_eq!(again.message["account"], Value::Null, "{again:?}");
     assert_eq!(again.message["others"], json!([]));
     assert_eq!(again.message["is_new"], false);
-    it.server.end_access("home").await;
     it.assert_calls_reach(&[("office", "work")]).await;
     let kept = it.keep(&again).await;
     assert_eq!(kept.status, 201, "{kept:?}");
     assert_eq!(kept.message["id"], office["id"]);
-    assert_eq!(it.names().await, ["elsewhere", "office"]);
-    it.assert_calls_reach(&[("office", "work")]).await;
+    assert_eq!(it.names().await, ["office"]);
+    it.assert_calls_reach(&[("office", "home")]).await;
 }
 
 #[tokio::test]
