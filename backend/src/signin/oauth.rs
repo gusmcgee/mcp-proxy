@@ -63,6 +63,7 @@ pub enum Wrong {
     Ended,
     ClientId,
     Declined,
+    Permissions,
     Forged,
     Unusable(&'static str),
 }

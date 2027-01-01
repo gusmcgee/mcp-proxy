@@ -49,6 +49,8 @@ const NO_ACCESS: Wrong = Wrong::Unusable("This server's sign-in gave no access t
 pub struct Asked {
     pub scopes: Vec<String>,
     pub more: Vec<String>,
+    #[serde(default)]
+    pub untried: Vec<String>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -162,14 +164,24 @@ impl Once {
     }
 
     fn scopes(&self) -> Vec<&str> {
-        let Asked { scopes, more, .. } = &self.asked;
+        let Asked {
+            scopes,
+            more,
+            untried,
+            ..
+        } = &self.asked;
         let first = if scopes.is_empty() {
             &self.server.scopes
         } else {
             scopes
         };
         let mut all: Vec<&str> = Vec::new();
-        for (scopes, goes_alone) in [(first, true), (more, true), (&self.server.also, false)] {
+        for (scopes, goes_alone) in [
+            (first, true),
+            (more, true),
+            (untried, true),
+            (&self.server.also, false),
+        ] {
             let fits = goes_alone || !all.is_empty();
             for scope in scopes.iter().filter(|_| fits) {
                 if !all.contains(&scope.as_str()) {
@@ -193,6 +205,7 @@ pub async fn exchange(
     }
     let code = match (&answer.error, &answer.code) {
         (Some(error), _) if error == "access_denied" => return Err(Wrong::Declined),
+        (Some(error), _) if error == "invalid_scope" => return Err(Wrong::Permissions),
         (None, Some(code)) if !code.is_empty() => code,
         _ => return Err(NOT_FINISHED),
     };
@@ -206,10 +219,12 @@ pub async fn exchange(
     let tokens = tokens(&answer).ok_or(NO_ACCESS)?;
     let access = tokens.access.expose_secret();
     let account = who_signed_in(clients, server, once, &answer, access).await?;
+    let mut asked = once.asked.clone();
+    asked.more.append(&mut asked.untried);
     Ok(SignIn {
         server: at.clone(),
         client: once.client.clone(),
-        asked: once.asked.clone(),
+        asked,
         tokens,
         account,
     })
@@ -249,6 +264,7 @@ async fn ask_for_access(
     match text(&answer, "error") {
         Some(error) if ONLY_FOR_NOW.contains(&error) => Err(Wrong::NoAnswer),
         Some("invalid_client") if !client.registered => Err(Wrong::ClientId),
+        Some("invalid_scope") => Err(Wrong::Permissions),
         Some(_) => Err(Wrong::Ended),
         None if status.is_success() && answer.is_object() => Ok(answer),
         None if refuses.contains(&status) => Err(Wrong::Ended),
