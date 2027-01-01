@@ -272,7 +272,7 @@ impl Store {
             return Ok(None);
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, key_header,
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
                     tools_read_at is not null as tools_read, tools_read_at, name, wants_headers,
                     tool is not null as switched_on
              from logins

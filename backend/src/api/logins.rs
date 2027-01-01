@@ -28,10 +28,11 @@ pub struct Login {
 }
 
 #[derive(Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Open,
     Key,
+    SignIn,
     Address,
 }
 
@@ -179,6 +180,11 @@ async fn change_login(
         let credential = match (key.clone(), login.credential) {
             (Some(key), Credential::Key { header, .. }) => Credential::Key { header, key },
             (Some(key), Credential::Open) => Credential::Key { header: None, key },
+            (_, Credential::SignIn(_)) => {
+                return Err(refused(
+                    "You signed in to this login on the server's page, so it has no key and keeps its address.",
+                ));
+            }
             (None, as_before) => as_before,
         };
         let url = url.as_ref().unwrap_or(&login.url);
