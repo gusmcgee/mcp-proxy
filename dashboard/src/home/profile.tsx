@@ -34,7 +34,7 @@ export function Profile({ profile, logins }: { profile: Api.Profile; logins: Log
       ) : (
         <p className="border-t border-border px-3 mx-px py-1.5">
           No logins yet.{" "}
-          <Link to="/profiles/$profile/new-login" params={{ profile: id }} className="underline">
+          <Link to="/profiles/$profile/add-server" params={{ profile: id }} className="underline">
             Add one
           </Link>
         </p>

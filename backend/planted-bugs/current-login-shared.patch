@@ -1,24 +1,17 @@
 Must fail: many_calls_at_once
 diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index 533114c..5aba68f 100644
+index e8ba26b..cfa0b96 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -91,13 +91,17 @@ async fn open(
-     url: &str,
-     key: Option<&SecretString>,
+@@ -92,6 +92,11 @@ async fn open(
+     url: &Url,
+     credential: &Credential,
  ) -> Result<Connection, Failure> {
-+    static CURRENT: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
-+    *CURRENT.lock().await = key.map(|key| key.expose_secret().into());
-+    tokio::time::sleep(Duration::from_millis(1)).await;
-+    let key = CURRENT.lock().await.clone();
-     let mut config = StreamableHttpClientTransportConfig::with_uri(url)
++    static CURRENT: tokio::sync::Mutex<Credential> =
++        tokio::sync::Mutex::const_new(Credential::Open);
++    *CURRENT.lock().await = credential.clone();
++    tokio::time::sleep(Duration::from_millis(50)).await;
++    let credential = &CURRENT.lock().await.clone();
+     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
          .max_json_response_size(MAX_MESSAGE)
          .max_sse_event_size(MAX_MESSAGE)
-         // rmcp would send a call again when the server has ended the session.
-         .reinit_on_expired_session(false);
-     if let Some(key) = key {
--        config = config.auth_header(key.expose_secret());
-+        config = config.auth_header(key);
-     }
-     let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
-     let mode = ClientLifecycleMode::Auto {

@@ -3,7 +3,7 @@ import { api, queryClient } from "../api";
 import type * as Api from "../api.gen";
 import { profilesQuery } from "./profiles";
 
-type ComesWithSigningIn = { account?: string | null };
+type ComesWithSigningIn = { account?: string | null; problem?: keyof typeof PROBLEMS | null };
 export type Login = Api.Login & ComesWithSigningIn;
 export type LoginHere = Login & { on: string[] };
 

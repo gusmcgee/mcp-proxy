@@ -63,8 +63,8 @@ function TabsWithLogins({ profiles, shown, logins }: { profiles: Api.Profile[]; 
         <NewProfile logins={logins} />
         <div className="ml-auto flex gap-2">
           <AddLogins key={shown.id} profile={shown} logins={logins} />
-          <Link to="/profiles/$profile/new-login" params={{ profile: shown.id }} className={LOOKS_LIKE_A_BUTTON}>
-            New login
+          <Link to="/profiles/$profile/add-server" params={{ profile: shown.id }} className={LOOKS_LIKE_A_BUTTON}>
+            Add server
           </Link>
         </div>
       </div>

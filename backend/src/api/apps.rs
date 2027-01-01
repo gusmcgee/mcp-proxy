@@ -29,6 +29,7 @@ pub struct Approval {
     pub profile: String,
     pub returns_to: String,
     pub logins: Vec<ProfileLogin>,
+    pub can_change: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]

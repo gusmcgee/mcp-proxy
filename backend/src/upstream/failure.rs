@@ -11,6 +11,8 @@ pub enum Failure {
     LeadsToThisMachine,
     InvalidCertificate,
     Unreachable,
+    BadGateway,
+    NothingOnLocalhost { port: u16 },
     SignIn,
     LeadsToAnotherServer,
     Unusable,
@@ -48,6 +50,7 @@ impl From<DynamicTransportError> for Failure {
         match error {
             StreamableHttpError::Client(error) if leads_here(error) => Self::LeadsToThisMachine,
             StreamableHttpError::Client(error) if distrusts(error) => Self::InvalidCertificate,
+            StreamableHttpError::HttpStatus(error) if error.status == 502 => Self::BadGateway,
             // rmcp uses `HttpStatus` only for 429 and from 500 on.
             StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
                 Self::Unreachable
@@ -97,18 +100,34 @@ pub fn never_connected(error: &DynamicTransportError) -> bool {
     )
 }
 
+pub fn nothing_answers(port: u16) -> String {
+    format!(
+        "Nothing answers at localhost:{port}. Check that the server is running, and that it listens on 127.0.0.1 and \
+         not only on [::1]."
+    )
+}
+
 pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
     match failure {
         Failure::InvalidCertificate => explain(format!(
             "The certificate of the login {:?}'s server isn't valid, so nothing was sent to it.",
             login.label
         )),
-        Failure::LeadsToThisMachine | Failure::Unreachable => explain(format!(
-            "The server of the login {:?} can't be reached.",
-            login.label
-        )),
+        Failure::LeadsToThisMachine | Failure::Unreachable | Failure::BadGateway => {
+            explain(unreachable(login))
+        }
+        Failure::NothingOnLocalhost { port } => {
+            explain(format!("{} {}", unreachable(login), nothing_answers(*port)))
+        }
         Failure::SignIn | Failure::LeadsToAnotherServer | Failure::Unusable => failed(login),
     }
+}
+
+fn unreachable(login: &Login) -> String {
+    format!(
+        "The server of the login {:?} can't be reached.",
+        login.label
+    )
 }
 
 pub fn failed(login: &Login) -> ErrorData {

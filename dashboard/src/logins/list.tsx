@@ -4,7 +4,7 @@ import type * as Api from "../api.gen";
 import { Button } from "../components/button";
 import { Warning } from "../components/problem";
 import { columnsFor, inOrderByServer, type Login, PROBLEMS, shortAddress } from "../home/logins";
-import { Actions, type Question } from "./actions";
+import { ACCESS, Actions, type Question } from "./actions";
 
 const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-6 xl:gap-x-10";
 
@@ -72,9 +72,9 @@ function Row({
       {columns.problem && (
         <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
           {problem && <Warning>{PROBLEMS[problem]}</Warning>}
-          {problem === "sign_in" && kind === "key" && (
-            <Button small className="max-lg:mb-1" onClick={() => setAsking("key")}>
-              Change key
+          {problem === "sign_in" && (
+            <Button small className="max-lg:mb-1" onClick={() => setAsking("access")}>
+              {ACCESS[kind].action}
             </Button>
           )}
         </p>

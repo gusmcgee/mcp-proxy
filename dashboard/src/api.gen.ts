@@ -1,5 +1,9 @@
 // Written by write-api-types.ts. Don't change it by hand.
 
+export type Address = {
+  url: string;
+};
+
 export type Answer = {
   approve: boolean;
   name?: string;
@@ -7,11 +11,24 @@ export type Answer = {
 };
 
 export type Approval = {
+  can_change: Array<string>;
   logins: Array<ProfileLogin>;
   name: string;
   profile: string;
   returns_to: string;
   says: string;
+};
+
+export type ChangedLogin = {
+  key?: string | null;
+  note?: string | null;
+  url?: string | null;
+};
+
+export type Checked = {
+  needs: Needs;
+  tools: Array<Tool> | null;
+  url: string;
 };
 
 export type ConnectedApp = {
@@ -21,25 +38,15 @@ export type ConnectedApp = {
   name: string;
 };
 
-export type ChangedLogin = {
-  key?: string;
-  note?: string;
-};
-
-export type Checked = {
-  needs: "nothing" | "key";
-  tools: Array<Tool> | null;
-  url: string;
-};
-
 export type Effect = "read" | "change" | "delete";
+
+export type Kind = "open" | "key" | "address";
 
 export type Login = {
   id: number;
-  kind: "open" | "key" | "sign_in";
+  kind: Kind;
   name: string;
   note: string;
-  problem: "sign_in" | "client_id" | "no_answer" | null;
   server: string;
   tools: Array<Tool>;
 };
@@ -53,9 +60,11 @@ export type LoginsOfProfile = {
   logins: Array<number>;
 };
 
+export type Needs = "nothing" | "key";
+
 export type NewLogin = {
-  key?: string;
-  key_header?: string;
+  key?: string | null;
+  key_header?: string | null;
   name: string;
   note: string;
   profiles: Array<string>;
@@ -127,18 +136,14 @@ export type Requests = {
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
   "GET /api/logins": { answer: Array<Login> };
   "POST /api/logins": { body: NewLogin; answer: Login };
-  "POST /api/logins/check": { body: { url: string }; answer: Checked };
+  "POST /api/logins/check": { body: Address; answer: Checked };
   "DELETE /api/logins/{id}": { path: { id: number }; answer: undefined };
   "PATCH /api/logins/{id}": { path: { id: number }; body: ChangedLogin; answer: Login };
   "POST /api/password": { body: NewPassword; answer: Session };
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };
   "PUT /api/profiles/{id}/logins": { path: { id: string }; body: LoginsOfProfile; answer: Profile };
-  "PUT /api/profiles/{id}/logins/{login}/tools": {
-    path: { id: string; login: number };
-    body: Switches;
-    answer: undefined;
-  };
+  "PUT /api/profiles/{id}/logins/{login}/tools": { path: { id: string; login: number }; body: Switches; answer: undefined };
   "POST /api/servers": { body: NewServer; answer: undefined };
   "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };

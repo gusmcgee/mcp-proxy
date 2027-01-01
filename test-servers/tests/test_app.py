@@ -6,8 +6,10 @@ import socket
 import tempfile
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from threading import Thread
+from urllib.error import HTTPError
 
 from started import PASSWORD, ROOT, Copy, docker, run
 
@@ -53,10 +55,12 @@ def sql(statement, user="postgres"):
     ).split()
 
 
-def repeat_what_it_was_asked(server):
-    connection, _ = server.accept()
-    with connection:
-        connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n" + connection.recv(1000))
+def note_what_it_is_asked(server, asked):
+    with suppress(OSError):
+        while True:
+            connection, _ = server.accept()
+            with connection:
+                asked.append(connection.recv(1000).decode())
 
 
 def has_ipv6():
@@ -173,14 +177,21 @@ class TheApp(unittest.TestCase):
 
     def test_the_backend_reaches_servers_that_only_this_computer_can_reach(self):
         APP.works("up", "--wait")
+        secret = APP.set_password(APP.works("logs", "backend"))
+        profile = APP.api("profiles", {"name": "Garden", "logins": []}, secret)["id"]
         for address, family in {
             "127.0.0.1": socket.AF_INET,
             **({"::1": socket.AF_INET6} if has_ipv6() else {}),
         }.items():
             with self.subTest(address), socket.create_server((address, 0), family=family) as server:
-                Thread(target=repeat_what_it_was_asked, args=[server], daemon=True).start()
+                asked = []
+                Thread(target=note_what_it_is_asked, args=[server, asked], daemon=True).start()
                 host = f"localhost:{server.getsockname()[1]}"
-                self.assertIn(f"host: {host}\n", APP.asks_localhost(host))
+                with self.assertRaises(HTTPError) as no_mcp_server:
+                    APP.api("servers", {"url": f"http://{host}/mcp", "name": "notes", "profile": profile}, secret)
+                self.assertEqual(no_mcp_server.exception.code, 422)
+                self.assertTrue(asked, no_mcp_server.exception.read().decode())
+                self.assertIn(f"host: {host}\r\n", asked[0])
 
         volumes = {
             container["Config"]["Labels"]["com.docker.compose.service"]: {

@@ -8,81 +8,179 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::post,
 };
-use backend::{check::usable, upstream};
+use backend::{check, settings::Addresses, store::Credential, upstream::Clients};
 use common::*;
 use futures_util::{future::join_all, stream};
+use rmcp::model::Tool;
 use serde_json::{Value, json};
 use std::{
     io,
     time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
+use url::Url;
 
-async fn reason(client: &reqwest::Client, url: &str) -> String {
-    match usable(client, url).await {
+async fn usable(clients: &Clients, url: &str) -> Result<(Url, Vec<Tool>), String> {
+    let own = Addresses::new("http://localhost:8801", 8800).unwrap();
+    let url = check::address(&own, url)?;
+    let tools = check::tools(clients, &url, &Credential::Open).await?;
+    Ok((url, tools))
+}
+
+async fn reason(clients: &Clients, url: &str) -> String {
+    match usable(clients, url).await {
         Ok(_) => panic!("{url} can be used"),
         Err(reason) => reason,
     }
 }
 
-#[tokio::test]
-async fn localhost_is_refused_in_every_form() {
-    let trap = Trap::set().await;
-    let client = upstream::client().unwrap();
-    let mut hosts: Vec<_> = ["localhost", "LOCALHOST", "notes.localhost", "localhost."]
+const LOCALHOST: [&str; 7] = [
+    "localhost",
+    "LOCALHOST",
+    "127.0.0.1",
+    "127.1",
+    "2130706433",
+    "[::1]",
+    "[0:0::1]",
+];
+
+fn other_names_of_this_computer() -> Vec<String> {
+    let mut hosts: Vec<_> = ["notes.localhost", "localhost.", "127.8.9.1", "0x7f.2"]
         .into_iter()
-        .chain(["127.0.0.1", "127.8.9.1", "2130706433", "0x7f.1", "0.0.0.0"])
-        .chain(["[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"])
+        .chain(["0.0.0.0", "[::]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"])
         .map(str::to_owned)
         .collect();
     let mut random = random();
     for _ in 0..50 {
-        let number = random.u32(0x7f00_0000..=0x7fff_ffff);
+        let number = random.u32(0x7f00_0002..=0x7fff_ffff);
         let [a, b, c, d] = number.to_be_bytes();
         hosts.push(format!("{a}.{b}.{c}.{d}"));
         hosts.push(number.to_string());
         hosts.push(format!("[::ffff:{a:x}{b:02x}:{c:x}{d:02x}]"));
     }
-    for host in hosts {
-        let url = format!("http://{host}:{}/mcp", trap.port);
-        let reason = reason(&client, &url).await;
-        assert!(reason.contains("localhost"), "{url}: {reason}");
+    hosts
+}
+
+#[tokio::test]
+async fn localhost_is_refused_in_every_form() {
+    let trap = Trap::set().await;
+    let clients = Clients::new(None).unwrap();
+    let hosts = LOCALHOST.map(str::to_owned).into_iter();
+    for host in hosts.chain(other_names_of_this_computer()) {
+        for scheme in ["http", "https"] {
+            let url = format!("{scheme}://{host}:{}/mcp", trap.port);
+            let reason = reason(&clients, &url).await;
+            assert!(reason.contains("localhost address"), "{url}: {reason}");
+        }
     }
     assert_eq!(trap.sprung(), 0);
 
     let url = format!("http://{}:{}/mcp", outside(), trap.port);
-    let reason = reason(&client, &url).await;
+    let reason = reason(&clients, &url).await;
     assert!(reason.contains("can't be reached"), "{reason}");
     assert_eq!(trap.sprung(), 1, "the trap notices nothing");
 }
 
 #[tokio::test]
-async fn a_saved_name_cant_lead_to_localhost_either() {
+async fn only_plain_localhost_leads_to_this_computer() {
+    let forwarder = Forwarder::start().await;
+    let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
     let trap = Trap::set().await;
-    let login = |host: &str| json!({ "label": "work", "url": format!("http://{host}:{}/mcp", trap.port), "key": key_of("work") });
-    let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
-    let start = async |host: &str| {
-        let setup = json!({ "logins": [login(host)], "profiles": [profile] });
-        Proxy::start_with(&setup).await
-    };
-    let call = Call::new("work", "send", "hello");
-    let proxy = start("localhost").await;
-    assert_eq!(proxy.tools().await, [""; 0]);
-    let reply = proxy.call(&call).await;
-    assert!(reply.text.contains("can't be reached"), "{reply:?}");
+    for host in other_names_of_this_computer() {
+        for scheme in ["http", "https"] {
+            let url = format!("{scheme}://{host}:{}/mcp", trap.port);
+            let reason = reason(&clients, &url).await;
+            assert!(reason.contains("Use localhost instead"), "{url}: {reason}");
+        }
+    }
+    for host in LOCALHOST {
+        let url = format!("https://{host}:{}/mcp", trap.port);
+        let reason = reason(&clients, &url).await;
+        assert!(reason.contains("use http://"), "{url}: {reason}");
+    }
     assert_eq!(trap.sprung(), 0);
 
-    let proxy = start(&outside().to_string()).await;
-    proxy.call(&call).await;
+    let server = odd_server_at("127.0.0.1").await;
+    for host in LOCALHOST {
+        let url = format!("{}/tools/works", server.replace("127.0.0.1", host));
+        let found = usable(&clients, &url).await;
+        assert!(found.is_ok(), "{url}: {:?}", found.err());
+    }
+}
+
+#[tokio::test]
+async fn a_server_on_localhost_cant_lead_elsewhere_or_look_as_if_it_was_off() {
+    let forwarder = Forwarder::start().await;
+    let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
+    let trap = Trap::set().await;
+    let server = odd_server_at("127.0.0.1").await;
+    for (how, expected) in [
+        (
+            format!("localhost:{}/mcp", trap.port),
+            "leads to another one",
+        ),
+        (
+            format!("{}:{}/mcp", outside(), trap.port),
+            "leads to another one",
+        ),
+        ("503".into(), "This server can't be reached"),
+        ("504".into(), "This server can't be reached"),
+    ] {
+        let reason = reason(&clients, &format!("{server}/{how}")).await;
+        assert!(reason.contains(expected), "{how}: {reason}");
+    }
+    assert_eq!(trap.sprung(), 0);
+}
+
+#[tokio::test]
+async fn a_saved_address_cant_lead_to_this_computer_by_another_name() {
+    let trap = Trap::set().await;
+    let start = async |hosts: &[&str]| {
+        let labels: Vec<_> = (0..hosts.len())
+            .map(|number| format!("login{number}"))
+            .collect();
+        let login = |(label, host)| {
+            let url = format!("http://{host}:{}/mcp", trap.port);
+            json!({ "label": label, "url": url, "key": key_of("work") })
+        };
+        let logins: Vec<_> = labels.iter().zip(hosts).map(login).collect();
+        let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY });
+        Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await
+    };
+    let call = async |proxy: &Proxy, number: usize| {
+        let login = format!("login{number}");
+        proxy.call(&Call::new(&login, "send", "hello")).await
+    };
+    let hosts = [
+        "notes.localhost",
+        "localhost.",
+        "127.8.9.1",
+        "0.0.0.0",
+        "[::]",
+    ];
+    let proxy = start(&hosts).await;
+    for (number, host) in hosts.iter().enumerate() {
+        let reply = call(&proxy, number).await;
+        let refused = format!("The server of the login \\\"login{number}\\\" can't be reached.");
+        assert!(reply.text.contains(&refused), "{host}: {reply:?}");
+    }
+    assert_eq!(trap.sprung(), 0);
+
+    let proxy = start(&[&outside().to_string()]).await;
+    call(&proxy, 0).await;
     assert_ne!(trap.sprung(), 0, "the trap notices nothing");
 }
 
 async fn odd_server() -> String {
-    let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    odd_server_at(&outside().to_string()).await
+}
+
+async fn odd_server_at(address: &str) -> String {
+    let listener = TcpListener::bind((address, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let router = Router::new().route("/{*how}", post(answer));
     tokio::spawn(async { axum::serve(listener, router).await });
-    format!("http://{}:{port}", outside())
+    format!("http://{address}:{port}")
 }
 
 async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response {
@@ -109,7 +207,9 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         "403/challenge" => (StatusCode::FORBIDDEN, challenge).into_response(),
         "303" => Redirect::to("/404").into_response(),
         "404" => StatusCode::NOT_FOUND.into_response(),
+        "502" => StatusCode::BAD_GATEWAY.into_response(),
         "503" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        "504" => StatusCode::GATEWAY_TIMEOUT.into_response(),
         "html" => Html("<h1>Welcome</h1>").into_response(),
         "half" => half("application/json"),
         "half/stream" => half("text/event-stream"),
@@ -120,6 +220,7 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
         "tools/half/stream" if !discovers => half("text/event-stream"),
         "tools/end/stream" if !discovers => ends_without_an_answer,
         "tools/silence" if !discovers => std::future::pending().await,
+        "tools/works" if !discovers => result(json!({ "tools": [] })),
         "tools/none" if !discovers => {
             let error = json!({ "code": -32601, "message": "made-up-key-detail" });
             Json(json!({ "jsonrpc": "2.0", "id": message["id"], "error": error })).into_response()
@@ -138,7 +239,7 @@ async fn answer(Path(how): Path<String>, Json(message): Json<Value>) -> Response
 async fn each_reason_is_named() {
     let trap = Trap::set().await;
     let server = odd_server().await;
-    let client = upstream::client().unwrap();
+    let clients = Clients::new(None).unwrap();
     let at = |how: &str| format!("{server}/{how}");
     let with_login = |login: &str| at("404").replace("//", &format!("//{login}@"));
     let to_localhost = format!("localhost:{}/mcp", trap.port);
@@ -155,6 +256,7 @@ async fn each_reason_is_named() {
         (at("303"), "leads to another one"),
         (at(&to_localhost), "leads to another one"),
         (at(&elsewhere), "leads to another one"),
+        (at("502"), "This server can't be reached"),
         (at("503"), "can't be reached"),
         (at("half"), "can't be reached"),
         (at("half/stream"), "can't be reached"),
@@ -171,12 +273,12 @@ async fn each_reason_is_named() {
         ("notes.example:80/mcp".into(), "isn't a web address"),
         ("ftp://notes.example/mcp".into(), "isn't a web address"),
         (String::new(), "isn't a web address"),
-        (with_login("me:made-up-key-a"), "needs a sign-in"),
-        (with_login("made-up-key-a"), "needs a sign-in"),
-        (with_login(":made-up-key-a"), "needs a sign-in"),
+        (with_login("me:made-up-key-a"), "in front of an @"),
+        (with_login("made-up-key-a"), "in front of an @"),
+        (with_login(":made-up-key-a"), "in front of an @"),
     ];
     let started = Instant::now();
-    let reasons = join_all(cases.iter().map(|(url, _)| reason(&client, url))).await;
+    let reasons = join_all(cases.iter().map(|(url, _)| reason(&clients, url))).await;
     assert!(started.elapsed() < Duration::from_secs(11));
     for ((url, expected), reason) in cases.iter().zip(reasons) {
         assert!(reason.contains(expected), "{url}: {reason}");
@@ -184,6 +286,33 @@ async fn each_reason_is_named() {
         assert!(!reason.contains(MARKERS[0]), "{url}: {reason}");
     }
     assert_eq!(trap.sprung(), 0);
+}
+
+#[test]
+fn the_proxys_own_addresses_are_refused() {
+    let at_home = Addresses::new("http://localhost:8801", 8800).unwrap();
+    let elsewhere = Addresses::new("https://machine.example", 8443).unwrap();
+    for (own, url) in [
+        (&at_home, "http://localhost:8800/"),
+        (&at_home, "http://LOCALHOST:8801/p/a/mcp"),
+        (&at_home, "http://127.0.0.1:8801/mcp"),
+        (&at_home, "http://[::1]:8800/mcp?a=b"),
+        (&elsewhere, "https://machine.example/p/a/mcp"),
+        (&elsewhere, "https://machine.example:443/mcp"),
+        (&elsewhere, "https://machine.example:8443/mcp"),
+    ] {
+        let refused = check::address(own, url).unwrap_err();
+        assert!(refused.contains("the proxy itself"), "{url}: {refused}");
+    }
+    for (own, url) in [
+        (&at_home, "http://localhost:8802/mcp"),
+        (&at_home, "http://machine.example:8801/mcp"),
+        (&elsewhere, "http://localhost:8443/mcp"),
+        (&elsewhere, "https://machine.example:8444/mcp"),
+        (&elsewhere, "https://other.example/mcp"),
+    ] {
+        assert_eq!(check::address(own, url).unwrap().as_str(), url);
+    }
 }
 
 #[tokio::test]
@@ -194,8 +323,8 @@ async fn a_server_that_stalls_cant_be_reached() {
     });
     let profile = json!({ "id": PROFILE, "logins": ["work", "home"], "key": APP_KEY });
     let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
-    let reply = proxy.call(&Call::new("work", "send", "hello")).await;
     for login in ["work", "home"] {
+        let reply = proxy.call(&Call::new(login, "send", "hello")).await;
         let expected = format!("The server of the login {login:?} can't be reached.");
         let message = reply.message["error"]["message"].as_str().unwrap();
         assert!(message.contains(&expected), "{message}");
@@ -205,14 +334,14 @@ async fn a_server_that_stalls_cant_be_reached() {
 #[tokio::test]
 async fn a_server_that_can_be_used_shows_its_tools() {
     let server = TestServer::open().await;
-    let client = upstream::client().unwrap();
+    let clients = Clients::new(None).unwrap();
     let url = format!(" {}#part", server.url());
-    let found = usable(&client, &url)
+    let (shown, tools) = usable(&clients, &url)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    let mut tools: Vec<_> = found.tools.into_iter().map(|tool| tool.name).collect();
+    let mut tools: Vec<_> = tools.into_iter().map(|tool| tool.name).collect();
     tools.sort();
-    assert_eq!(found.url.as_str(), server.url());
+    assert_eq!(shown.as_str(), server.url());
     let expected = ["delete", "delete_all", "search", "send", "visit"];
     assert_eq!(tools, expected);
 }

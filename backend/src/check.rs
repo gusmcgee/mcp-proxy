@@ -1,51 +1,67 @@
-use crate::upstream::{self, Failure};
+use crate::{
+    settings::Addresses,
+    store::Credential,
+    upstream::{self, Clients, Failure, is_localhost, nothing_answers},
+};
 use rmcp::model::Tool;
-use std::net::IpAddr;
-use url::{Host, Url};
+use url::Url;
 
-pub struct Usable {
-    pub url: Url,
-    pub tools: Vec<Tool>,
+pub async fn tools(
+    clients: &Clients,
+    url: &Url,
+    credential: &Credential,
+) -> Result<Vec<Tool>, String> {
+    let tools = upstream::tools(clients, url, credential).await;
+    tools.map_err(|failure| why_not(clients, url, credential, &failure))
 }
 
-pub async fn usable(client: &reqwest::Client, url: &str) -> Result<Usable, String> {
-    let url = allowed_address(url)?;
-    match upstream::tools(client, url.as_str(), None).await {
-        Ok(tools) => Ok(Usable { url, tools }),
-        Err(failure) => Err(match failure {
-            Failure::LeadsToThisMachine => LOCALHOST,
-            Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
-            Failure::Unreachable => "This server can't be reached. Check the address, and that the server is running.",
-            Failure::SignIn => SIGN_IN,
-            Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
-            Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
-        }
-        .to_owned()),
+pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &Failure) -> String {
+    match failure {
+        Failure::NothingOnLocalhost { port } => return nothing_answers(*port),
+        Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
+        Failure::LeadsToThisMachine if is_localhost(url) => LOCALHOST_WITHOUT_HTTPS,
+        Failure::LeadsToThisMachine => ONLY_LOCALHOST,
+        Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
+        Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
+        Failure::SignIn => match credential {
+            Credential::Open if url.query().is_some() => "The server refuses this address. If its key is in there, check that it's complete and still valid.",
+            Credential::Open => "This server needs a sign-in, so it can't be added without one.",
+            Credential::Key { .. } => "The server refuses this key. Check that it's complete and still valid.",
+        },
+        Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
+        Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
     }
+    .to_owned()
 }
 
-const LOCALHOST: &str = "A localhost address leads to the machine that this app runs on, so it can't be used. \
-                         Use one that other machines can reach.";
-const SIGN_IN: &str = "This server needs a sign-in, and that can't be set up here yet.";
+const NO_LOCALHOST: &str = "A localhost address leads to the machine that this app runs on, so it can't be used. \
+                            Use one that other machines can reach.";
+const LOCALHOST_WITHOUT_HTTPS: &str =
+    "A server on localhost is reached without https. In the address, use http:// instead.";
+const ONLY_LOCALHOST: &str = "This address only means the computer that this app runs on. Use localhost instead, \
+                              such as http://localhost:3000/mcp.";
 
-fn allowed_address(text: &str) -> Result<Url, String> {
+pub fn address(own: &Addresses, text: &str) -> Result<Url, String> {
     let url = Url::parse(text).ok();
     let url = url.filter(|url| ["http", "https"].contains(&url.scheme()));
     let Some(mut url) = url else {
         return Err("This isn't a web address. It has to start with https:// or http://.".into());
     };
-    let number = match url.host() {
-        Some(Host::Ipv4(number)) => Some(IpAddr::from(number)),
-        Some(Host::Ipv6(number)) => Some(number.into()),
-        _ => None,
-    };
-    if number.is_some_and(upstream::always_means_this_machine) {
-        return Err(LOCALHOST.into());
-    }
     let holds_a_login = !url.username().is_empty() || url.password().is_some();
     if holds_a_login {
-        return Err(SIGN_IN.into());
+        return Err(
+            "The address can't hold a name or password in front of an @. Take them out.".into(),
+        );
     }
     url.set_fragment(None);
+    if is_localhost(&url) {
+        url.set_host(Some("localhost"))
+            .map_err(|error| error.to_string())?;
+    }
+    if own.include(&url) {
+        return Err(
+            "This is the address of the proxy itself. Use the address of an MCP server.".into(),
+        );
+    }
     Ok(url)
 }

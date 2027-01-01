@@ -15,13 +15,13 @@ use backend::{
     forward, http, sessions,
     settings::{self, Addresses, Settings},
     store::Store,
-    upstream,
+    tools::ToolLists,
+    upstream::Clients,
 };
 use std::{
     env,
     io::{self, Write},
     net::{Ipv4Addr, SocketAddr},
-    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -36,8 +36,8 @@ async fn main() -> anyhow::Result<()> {
         Some("health") => health().await,
         Some("reset-password") => reset_password().await,
         Some("forward") => {
-            let socket = env::var_os("LOCALHOST_SOCKET").context("LOCALHOST_SOCKET isn't set")?;
-            forward::run(Path::new(&socket)).await
+            let socket = settings::localhost_socket().context("LOCALHOST_SOCKET isn't set")?;
+            forward::run(&socket).await
         }
         Some(other) => {
             bail!(
@@ -68,10 +68,11 @@ async fn serve() -> anyhow::Result<()> {
     let apps = bind(listen).await?;
     let dashboard = bind(listen_dashboard).await?;
     let app = Arc::new(App {
-        client: upstream::client()?,
+        clients: Clients::new(settings::localhost_socket())?,
         password: Password::start(&store).await?,
         addresses,
         store,
+        lists: ToolLists::default(),
     });
     tokio::spawn(delete_expired_every_day(app.clone()));
     tracing::info!(

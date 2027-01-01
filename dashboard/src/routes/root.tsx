@@ -55,7 +55,7 @@ function Pages() {
       <Link to="/" aria-current={/^\/(profiles\/|$)/.test(path) ? "page" : undefined} className={look}>
         Profiles
       </Link>
-      <Link to="/logins" aria-current={/^\/(logins|new-login)$/.test(path) ? "page" : undefined} className={look}>
+      <Link to="/logins" aria-current={path === "/logins" ? "page" : undefined} className={look}>
         Logins
       </Link>
     </nav>

@@ -12,7 +12,7 @@ import { signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
 
-export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean };
+export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean; keyHeader?: string };
 
 export function testServer(accountsByKey: Record<string, string>, settings: Settings, signIn?: SignInPages): Server {
   const record: { account: string | null; method?: string; tool?: string; text?: string }[] = [];
@@ -117,7 +117,10 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       change(message);
       return response.end();
     }
-    const key = request.headers.authorization?.replace(/^Bearer /, "") ?? "";
+    const query = new URL(request.url!, "http://localhost").searchParams;
+    const key = settings.keyHeader
+      ? String(request.headers[settings.keyHeader] ?? "")
+      : (request.headers.authorization?.replace(/^Bearer /, "") ?? query.get("key") ?? "");
     const found = signIn?.signInOf(key);
     const account = (signIn ? found?.account : accountsByKey[key]) ?? null;
     const tool = message.params?.name;

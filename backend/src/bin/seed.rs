@@ -8,11 +8,15 @@
     )
 )]
 
-use anyhow::Context;
-use backend::{settings::Settings, store::Store};
+use anyhow::{Context, anyhow};
+use backend::{
+    settings::Settings,
+    store::{Credential, NewLogin, Store},
+};
 use secrecy::SecretString;
 use serde::Deserialize;
 use std::{collections::BTreeMap, io};
+use url::Url;
 
 #[derive(Deserialize)]
 struct Setup {
@@ -23,7 +27,7 @@ struct Setup {
 #[derive(Deserialize)]
 struct Login {
     label: String,
-    url: String,
+    url: Url,
     key: SecretString,
 }
 
@@ -48,10 +52,20 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     for login in setup.logins {
+        let new = NewLogin {
+            label: login.label,
+            url: login.url,
+            note: String::new(),
+            credential: Credential::Key {
+                header: None,
+                key: login.key,
+            },
+            profiles: Vec::new(),
+        };
         store
-            .add_login(&login.label, &login.url, &login.key)
-            .await
-            .with_context(|| format!("the login {:?} can't be added", login.label))?;
+            .add_login(&new)
+            .await?
+            .map_err(|why| anyhow!("the login {:?} can't be added: {why:?}", new.label))?;
     }
     for profile in setup.profiles {
         store

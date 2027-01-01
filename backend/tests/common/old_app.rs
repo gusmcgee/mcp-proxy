@@ -7,6 +7,7 @@ pub struct OldApp {
     pub url: String,
     pub key: String,
     pub session: String,
+    pub started: Value,
     last_id: AtomicU64,
 }
 
@@ -44,6 +45,7 @@ impl OldApp {
             url: url.into(),
             key: key.into(),
             session: String::new(),
+            started: Value::Null,
             last_id: AtomicU64::new(0),
         };
         let parameters = json!({
@@ -56,8 +58,8 @@ impl OldApp {
             .to_str()
             .unwrap()
             .into();
-        let answer = started.next().await.unwrap();
-        assert_eq!(answer["result"]["protocolVersion"], "2025-11-25");
+        app.started = started.next().await.unwrap();
+        assert_eq!(app.started["result"]["protocolVersion"], "2025-11-25");
         let status = app
             .post(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
             .await

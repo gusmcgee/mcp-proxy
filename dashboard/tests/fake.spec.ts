@@ -30,19 +30,18 @@ test("the stand-in behaves like the backend", async ({ page }) => {
 
   const [status, made] = await ask("POST", "/api/profiles", { name: "trip", logins: [] });
   expect(status).toBe(201);
-  const url = "https://maps.example/mcp";
-  const tools = [{ name: "find", description: "", effect: "read" as const }];
-  backend.found = { needs: "key", tools };
-  expect(await ask("POST", "/api/logins/check", { url })).toEqual([200, { url, needs: "key", tools }]);
-  const maps = { id: 1, name: "maps", server: "https://maps.example", kind: "key", note: "", problem: null, tools };
-  const sent = { url, name: "maps", note: "", profiles: [made.id], key: "made-up-key" };
-  expect(await ask("POST", "/api/logins", sent)).toEqual([201, maps]);
+  const server = { name: "maps", url: "https://maps.example/mcp" };
+  expect(await ask("POST", "/api/servers", { ...server, profile: made.id })).toEqual([201, ""]);
   backend.profiles[0]!.apps.push(app);
-  const logins = [{ login: 1, tools_on: ["find"] }];
+  const logins = [{ login: 1, tools_on: [] }];
   expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
-  expect(await ask("GET", "/api/logins")).toEqual([200, [maps]]);
-  expect(await ask("PATCH", "/api/logins/1", { note: "Trips" })).toEqual([200, { ...maps, note: "Trips" }]);
-  expect(await ask("PATCH", "/api/logins/1", { key: "made-up-key-2" })).toEqual([200, { ...maps, note: "Trips" }]);
+  expect(await ask("GET", "/api/logins")).toEqual([
+    200,
+    [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", tools: [] }],
+  ]);
+  const noted = { id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "Trips", tools: [] };
+  expect(await ask("PATCH", "/api/logins/1", { note: "Trips" })).toEqual([200, noted]);
+  expect(await ask("PATCH", "/api/logins/1", { key: "made-up-key" })).toEqual([200, { ...noted, kind: "key" }]);
   expect(await ask("DELETE", "/api/logins/1")).toEqual([204, ""]);
   expect(backend).toMatchObject({ logins: [], profiles: [{ logins: [] }] });
   expect(await ask("DELETE", "/api/apps/a%2F1")).toEqual([204, ""]);
@@ -69,6 +68,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     name: "Codex",
     profile: "trip",
     logins: [{ name: "maps" }],
+    can_change: [],
     returns_to: "http://localhost:1/",
   };
   expect(await ask("GET", "/api/approval?state=x")).toEqual([200, backend.approval]);

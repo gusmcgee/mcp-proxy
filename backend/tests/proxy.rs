@@ -38,7 +38,12 @@ fn setup(logins: &[(&str, &str)]) -> Value {
         .iter()
         .map(|(label, url)| json!({ "label": label, "url": url, "key": key_of(label) }))
         .collect();
-    json!({ "logins": logins, "profiles": [{ "id": PROFILE, "logins": labels, "key": APP_KEY }] })
+    let on: HashMap<_, _> = labels
+        .iter()
+        .map(|label| (*label, ["send", "route", "plain", "gone"]))
+        .collect();
+    let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY, "tools": on });
+    json!({ "logins": logins, "profiles": [profile] })
 }
 
 async fn all_at_once(proxy: &Arc<Proxy>, calls: &[Call]) -> Vec<(Call, Reply)> {
@@ -83,11 +88,9 @@ async fn a_dead_server_only_loses_its_own_tools() {
     drop(dying);
     let nowhere = format!("http://127.0.0.1:1/mcp?key={}", key_of("home"));
     let never = Proxy::start_with(&setup(&[("work", &server.url()), ("home", &nowhere)])).await;
+    assert_eq!(never.tools().await, ["work__search", "work__send"]);
 
     for proxy in [proxy, never] {
-        let mut tools = proxy.tools().await;
-        tools.sort();
-        assert_eq!(tools, ["work__search", "work__send"]);
         let works = proxy.call(&Call::new("work", "send", "hello")).await;
         assert!(works.worked(), "{works:?}");
 
@@ -256,7 +259,11 @@ async fn a_name_that_two_logins_share_is_left_out() {
     drop(dying);
     proxy.sql("insert into tools select id, '_send' from logins where label = 'a'");
 
-    assert_eq!(proxy.tools().await, ["a___search"]);
+    let listed_before_it_died = ["a__search", "a__send"];
+    assert_eq!(
+        proxy.tools().await,
+        [&listed_before_it_died[..], &["a___search"]].concat()
+    );
     let before = server.record().await;
     let refused = proxy.call(&Call::new("a_", "send", "to whom?")).await;
     assert_eq!(refused.message["error"]["code"], -32602, "{refused:?}");
@@ -288,6 +295,215 @@ async fn first_calls_read_each_list_once() {
         });
         assert_eq!(lists.count(), 1, "{login}");
     }
+}
+
+async fn lists_read_from(server: &TestServer) -> usize {
+    let record = server.record().await;
+    let methods = record.iter().filter_map(|it| it.method.as_deref());
+    methods.filter(|method| *method == "tools/list").count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_list_is_read_again_once_while_apps_get_the_last_one() {
+    let server = TestServer::start(&["work"]).await;
+    let proxy = Arc::new(Proxy::start_with(&setup(&[("work", &server.url())])).await);
+    let known = ["work__search", "work__send"];
+    assert_eq!(proxy.tools().await, known);
+    let search = Call::new("work", "search", "in between");
+
+    let clock_was_wrong_and_went_back = -3600;
+    for (already_read, later) in [(1, 61), (2, clock_was_wrong_and_went_back)] {
+        for _ in 0..3 {
+            assert_eq!(proxy.tools().await, known);
+        }
+        assert!(proxy.call(&search).await.worked());
+        assert_eq!(lists_read_from(&server).await, already_read);
+
+        proxy.wait(later);
+        let mut asking = JoinSet::new();
+        for _ in 0..20 {
+            let proxy = Arc::clone(&proxy);
+            asking.spawn(async move { proxy.tools().await });
+        }
+        for tools in asking.join_all().await {
+            assert_eq!(tools, known);
+        }
+        wait_for("The new list", async || {
+            (lists_read_from(&server).await > already_read).then_some(())
+        })
+        .await;
+    }
+    assert!(proxy.call(&search).await.worked());
+    assert_eq!(lists_read_from(&server).await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_only_calls_tools_has_old_lists_read_again() {
+    let server = TestServer::start(&["work", "home"]).await;
+    let logins = ["work", "home"].map(|label| (label, server.url()));
+    let logins = logins.each_ref().map(|(label, url)| (*label, &**url));
+    let proxy = Arc::new(Proxy::start_with(&setup(&logins)).await);
+    assert_eq!(proxy.tools().await.len(), 4);
+    let search = Call::new("work", "search", "hello");
+    let send = Call::new("work", "send", "hello");
+
+    server.says("search", json!({})).await;
+    assert!(proxy.call(&search).await.worked());
+    assert_eq!(lists_read_from(&server).await, 2, "they aren't old yet");
+
+    proxy.wait(61);
+    assert!(proxy.call(&search).await.worked());
+    for (_, reply) in all_at_once(&proxy, &vec![send.clone(); 20]).await {
+        assert!(reply.worked(), "{reply:?}");
+    }
+    wait_for("The switch", async || {
+        let reply = proxy.call(&search).await;
+        reply.text.contains("is switched off").then_some(())
+    })
+    .await;
+    assert_eq!(lists_read_from(&server).await, 3, "only the login in use");
+
+    let clock_was_wrong_and_went_back = -3600;
+    proxy.wait(clock_was_wrong_and_went_back);
+    assert!(proxy.call(&send).await.worked());
+    wait_for("The new list", async || {
+        (lists_read_from(&server).await == 4).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_call_waits_for_the_new_list_or_asks_for_a_second_one_meanwhile() {
+    let server = OddServer::start().await;
+    let url = format!("{}?notes-lists", server.url);
+    let proxy = Proxy::start_with(&setup(&[("work", &url)])).await;
+    proxy.sql("insert into tools select id, 'send', false from logins");
+    let noted = |what: &str| {
+        let texts = server.texts.lock().unwrap();
+        texts.iter().filter(|text| *text == what).count()
+    };
+
+    let start = Instant::now();
+    for _ in 0..3 {
+        let reply = proxy.call(&Call::new("work", "send", "work")).await;
+        assert!(reply.worked(), "{reply:?}");
+        wait_for("The question for the list", async || {
+            (noted("list") > 0).then_some(())
+        })
+        .await;
+        proxy.wait(61);
+    }
+    let time = start.elapsed();
+
+    assert!(time < Duration::from_secs(5), "it took {time:?}");
+    assert_eq!((noted("work"), noted("list")), (3, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_never_answered_holds_up_one_request() {
+    let good = TestServer::start(&["good"]).await;
+    let silent = TestServer::start(&["silent"]).await;
+    silent.stop_answering().await;
+    let logins = [("good", &*good.url()), ("silent", &*silent.url())];
+    let proxy = Arc::new(Proxy::start_with(&setup(&logins)).await);
+    let known = ["good__search", "good__send"];
+    let first = tokio::spawn({
+        let proxy = Arc::clone(&proxy);
+        async move { proxy.tools().await }
+    });
+    wait_for("The first request", async || {
+        (!silent.record().await.is_empty()).then_some(())
+    })
+    .await;
+
+    let start = Instant::now();
+    let works = wait_for("The other server's list", async || {
+        let reply = proxy.call(&Call::new("good", "send", "hello")).await;
+        reply.worked().then_some(())
+    });
+    works.await;
+    assert_eq!(proxy.tools().await, known);
+    let mistyped = proxy.call(&Call::new("good", "sned", "hello")).await;
+    assert_eq!(
+        error(&mistyped),
+        "No single login has a tool called \"good__sned\"."
+    );
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(3), "it took {time:?}");
+    assert!(!first.is_finished());
+    assert_eq!(first.await.unwrap(), known);
+
+    silent.answer_again().await;
+    proxy.wait(61);
+    wait_for("The list that was missing", async || {
+        let tools = proxy.tools().await;
+        (tools == [known, ["silent__search", "silent__send"]].concat()).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_call_before_the_first_list_waits_for_the_switches() {
+    let server = TestServer::start(&["work"]).await;
+    let login = json!({ "label": "work", "url": server.url(), "key": key_of("work") });
+    let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await;
+    let saved_by_a_version_without_switches =
+        "insert into tools (login_id, name) select id, unnest(array['search', 'send']) from logins";
+    proxy.sql(saved_by_a_version_without_switches);
+
+    let search = proxy.call(&Call::new("work", "search", "hello")).await;
+    assert!(search.worked(), "{search:?}");
+    let send = proxy.call(&Call::new("work", "send", "hello")).await;
+    let expected = format!(
+        "The tool \"send\" of the login \"work\" is switched off in this profile. \
+         It can be switched on in the dashboard, at {}.",
+        proxy.dashboard()
+    );
+    assert_eq!(error(&send), expected);
+}
+
+#[tokio::test]
+async fn an_app_is_told_which_logins_its_profile_has() {
+    let nowhere = "http://127.0.0.1:1/mcp";
+    let labels: Vec<_> = (0..300).map(|number| format!("{number:0>16}")).collect();
+    let login = |label: &str| json!({ "label": label, "url": nowhere, "key": "" });
+    let logins = labels
+        .iter()
+        .map(|it| &**it)
+        .chain(["work", "home", "other"]);
+    let profile =
+        |id: &str, logins: &[&str]| json!({ "id": id, "logins": logins, "key": key_of(id) });
+    let many: Vec<_> = labels.iter().map(|it| &**it).collect();
+    let setup = json!({
+        "logins": logins.map(login).collect::<Vec<_>>(),
+        "profiles": [profile("two", &["work", "home"]), profile("none", &[]), profile("many", &many)],
+    });
+    let proxy = Proxy::start_with(&setup).await;
+    let told = async |id: &str| {
+        let url = proxy.profile_url(id);
+        let key = format!("Bearer {}", key_of(id));
+        let headers = [("authorization", &*key)];
+        let new = Proxy::send_to(&url, &headers, "server/discover", json!({})).await;
+        let old = old_app::OldApp::open_at(&url, &key_of(id)).await;
+        let new = new.message["result"]["instructions"].clone();
+        assert_eq!(new, old.started["result"]["instructions"]);
+        new.as_str().map(str::to_owned)
+    };
+
+    let two =
+        "Every tool's name starts with the login that it uses. The logins here are home, work.";
+    assert_eq!(told("two").await.as_deref(), Some(two));
+    assert_eq!(told("none").await, None);
+    let many = told("many").await.unwrap();
+    let claude_code_cuts_at = 2048;
+    assert!(many.len() < claude_code_cuts_at, "{}", many.len());
+    let shown = labels.iter().filter(|label| many.contains(*label)).count();
+    assert!(shown > 90, "{many}");
+    assert!(
+        many.ends_with(&format!(" and {} more.", 300 - shown)),
+        "{many}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -375,8 +591,9 @@ type Texts = Arc<Mutex<Vec<Value>>>;
 
 impl OddServer {
     async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("http://{}:{port}/mcp", outside());
         let texts = Arc::default();
         let server = Self::router(&texts);
         tokio::spawn(async { axum::serve(listener, server).await });
@@ -427,6 +644,10 @@ impl OddServer {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
             Some("tools/list") if query.as_deref() == Some("silent") => pending().await,
+            Some("tools/list") if query.as_deref() == Some("notes-lists") => {
+                texts.lock().unwrap().push(json!("list"));
+                pending().await
+            }
             Some("tools/list") => {
                 let names = ["send", "send", "zero\0"];
                 let tools =
@@ -444,6 +665,8 @@ impl OddServer {
                         let body = Body::from_stream(futures_util::stream::iter([cut]));
                         return (events, body).into_response();
                     }
+                    "answer 502" => return StatusCode::BAD_GATEWAY.into_response(),
+                    "answer 504" => return StatusCode::GATEWAY_TIMEOUT.into_response(),
                     "ask for a sign-in" => {
                         return (StatusCode::UNAUTHORIZED, [("www-authenticate", "Bearer")])
                             .into_response();
@@ -474,22 +697,32 @@ impl OddServer {
 #[tokio::test]
 async fn a_failed_call_is_explained_and_not_repeated() {
     let server = OddServer::start().await;
-    let proxy = Proxy::start_with(&setup(&[("work", &server.url)])).await;
+    let on_localhost = server.url.replace(&outside().to_string(), "localhost");
+    let logins = [("work", &*server.url), ("here", &*on_localhost)];
+    let proxy = Proxy::start_with(&setup(&logins)).await;
     let unknown =
         "The login \"work\" didn't answer, so it isn't known whether the call went through.";
     let failed = "The login \"work\" didn't work.";
     let cases = [
         ("end without an answer", unknown),
         ("cut the connection", unknown),
+        ("answer 502", unknown),
+        ("answer 504", unknown),
         ("ask for a sign-in", failed),
         ("repeat the key", unknown),
         ("refuse without an ID", "Not today."),
     ];
 
     for (text, expected) in cases {
-        let reply = proxy.call(&Call::new("work", "send", text)).await;
-        assert_eq!(error(&reply), expected, "{text}");
-        assert!(!reply.text.contains(MARKERS[0]), "{text}: {reply:?}");
+        for (login, _) in logins {
+            let reply = proxy.call(&Call::new(login, "send", text)).await;
+            assert_eq!(
+                error(&reply),
+                expected.replace("\"work\"", &format!("{login:?}")),
+                "{text}"
+            );
+            assert!(!reply.text.contains(MARKERS[0]), "{text}: {reply:?}");
+        }
     }
     let logs = proxy.logs();
     assert!(
@@ -501,7 +734,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     let result = json!({ "resultType": "input_required", "requestState": "waiting" });
     assert_eq!(reply.message["result"], result, "{reply:?}");
 
-    let texts = cases.iter().map(|(text, _)| *text).chain([approval]);
+    let twice = cases.iter().flat_map(|(text, _)| [*text; 2]);
+    let texts = twice.chain([approval]);
     assert_eq!(*server.texts.lock().unwrap(), texts.collect::<Vec<_>>());
 }
 
@@ -585,12 +819,10 @@ impl Connected<IncomingStream<'_, TlsListener>> for Connection {
 
 #[tokio::test]
 async fn logins_share_no_connection_and_no_session() {
-    let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
-    let server = TlsListener::listen("127.0.0.1", showing(&made.cert, &made.signing_key)).await;
-    let url = format!(
-        "https://127.0.0.1:{}/mcp",
-        server.local_addr().unwrap().port()
-    );
+    let outside = outside().to_string();
+    let made = rcgen::generate_simple_self_signed([outside.clone()]).unwrap();
+    let server = TlsListener::listen(&outside, showing(&made.cert, &made.signing_key)).await;
+    let url = format!("https://{}/mcp", server.local_addr().unwrap());
     let seen: Arc<Mutex<HashSet<(Connection, String)>>> = Arc::default();
     let note = async |State(seen): State<Arc<Mutex<HashSet<_>>>>,
                       ConnectInfo(connection): ConnectInfo<Connection>,
@@ -694,6 +926,7 @@ async fn an_invalid_certificate_gets_nothing() {
         assert!(reply.worked(), "{reply:?}");
         let added = add(name).await;
         assert_eq!(added.status, 201, "{added:?}");
+        proxy.turn_on("send");
         let reply = proxy.call(&Call::new(name, "send", "work")).await;
         assert!(reply.worked(), "{reply:?}");
     };

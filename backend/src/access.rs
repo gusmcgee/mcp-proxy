@@ -90,6 +90,7 @@ pub enum Decision<'a> {
 pub async fn asked(app: &App, query: &str) -> Result<Approval, Problem> {
     let request = checked(app, query).await?;
     let apps = app.store.connected(&request.profile.id).await?;
+    let can_change = app.store.can_change(&request.profile.id).await?;
     let logins = app.store.logins(&request.profile.id).await?.into_iter();
     Ok(Approval {
         name: free_name(&request.claimed_name, &apps),
@@ -99,6 +100,7 @@ pub async fn asked(app: &App, query: &str) -> Result<Approval, Problem> {
         logins: logins
             .map(|login| ProfileLogin { name: login.label })
             .collect(),
+        can_change,
     })
 }
 
@@ -359,7 +361,7 @@ fn is_base64url_sha256(text: &str) -> bool {
     text.len() == 43 && text.bytes().all(allowed)
 }
 
-fn unguessable() -> anyhow::Result<[u8; 32]> {
+pub(crate) fn unguessable() -> anyhow::Result<[u8; 32]> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).context("the system gives no random numbers")?;
     Ok(bytes)

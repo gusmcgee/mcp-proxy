@@ -3,21 +3,24 @@ use super::{
     logins::{Login, LoginRow},
 };
 use crate::clock;
+use anyhow::Context;
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgTransaction, types::Json};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 pub struct Route {
     pub login: Login,
     pub name_on_server: String,
     pub wants_headers: bool,
+    pub listed_at: Option<OffsetDateTime>,
 }
 
 pub enum Found {
-    Route(Route),
+    Route(Box<Route>),
     Off { login: String },
     Unknown,
 }
@@ -29,6 +32,7 @@ struct FoundRow {
     name: String,
     wants_headers: bool,
     switched_on: bool,
+    tools_read_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
@@ -60,14 +64,20 @@ impl Effect {
     }
 }
 
-struct Listed {
+pub struct Listed {
     definition: Value,
     wants_headers: bool,
-    effect: Effect,
+    pub effect: Effect,
+}
+
+impl Listed {
+    pub fn description(&self) -> &str {
+        self.definition["description"].as_str().unwrap_or_default()
+    }
 }
 
 impl Store {
-    pub async fn save_tools(&self, login: i64, tools: &[Tool]) -> anyhow::Result<()> {
+    pub fn listed(tools: &[Tool]) -> anyhow::Result<BTreeMap<&str, Listed>> {
         let mut listed = BTreeMap::new();
         for tool in tools.iter().filter(|tool| Self::can_hold(&tool.name)) {
             let definition = serde_json::to_value(tool)?;
@@ -88,11 +98,15 @@ impl Store {
                     effect,
                 });
         }
+        Ok(listed)
+    }
+
+    pub async fn save_tools(&self, login: i64, tools: &[Tool]) -> anyhow::Result<()> {
         let mut names = Vec::new();
         let mut definitions = Vec::new();
         let mut wants = Vec::new();
         let mut effects = Vec::new();
-        for (name, tool) in listed {
+        for (name, tool) in Self::listed(tools)? {
             names.push(name);
             definitions.push(tool.definition);
             wants.push(tool.wants_headers);
@@ -100,7 +114,10 @@ impl Store {
         }
 
         let mut change = self.pool.begin().await?;
-        lock_switches(&mut change, login).await?;
+        let was_deleted_meanwhile = lock_switches(&mut change, login).await?.is_none();
+        if was_deleted_meanwhile {
+            return Ok(());
+        }
         sqlx::query("update logins set tools_read = true, tools_read_at = $2 where id = $1")
             .bind(login)
             .bind(clock::now())
@@ -160,6 +177,7 @@ impl Store {
         login: i64,
     ) -> anyhow::Result<()> {
         let has_a_list = lock_switches(change, login).await?;
+        let has_a_list = has_a_list.context("the login is gone")?;
         sqlx::query(
             "insert into profile_logins (profile_id, login_id) values ($1, $2)
              on conflict do nothing",
@@ -241,7 +259,7 @@ impl Store {
 
     pub async fn find(&self, profile: &str, name: &str) -> anyhow::Result<Found> {
         Ok(match self.find_row(profile, name).await? {
-            Some(row) if row.switched_on => Found::Route(self.route(row)?),
+            Some(row) if row.switched_on => Found::Route(Box::new(self.route(row)?)),
             Some(row) => Found::Off {
                 login: row.login.label,
             },
@@ -249,17 +267,13 @@ impl Store {
         })
     }
 
-    pub async fn find_on_or_off(&self, profile: &str, name: &str) -> anyhow::Result<Option<Route>> {
-        let found = self.find_row(profile, name).await?;
-        found.map(|row| self.route(row)).transpose()
-    }
-
     async fn find_row(&self, profile: &str, name: &str) -> anyhow::Result<Option<FoundRow>> {
         if name.contains('\0') {
             return Ok(None);
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, tools_read, name, wants_headers,
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
+                    tools_read_at is not null as tools_read, tools_read_at, name, wants_headers,
                     tool is not null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
@@ -280,6 +294,7 @@ impl Store {
             login: self.login(row.login)?,
             name_on_server: row.name,
             wants_headers: row.wants_headers,
+            listed_at: row.tools_read_at,
         })
     }
 
@@ -308,12 +323,12 @@ impl Store {
         Ok(named.collect())
     }
 
-    pub async fn shared_names(&self, profile: &str) -> anyhow::Result<Vec<String>> {
+    pub async fn can_change(&self, profile: &str) -> anyhow::Result<Vec<String>> {
         let names = sqlx::query_scalar(
-            "select label || '__' || name from logins
-             join profile_logins on profile_logins.login_id = id
+            "select distinct label || '__' || name as shown from logins
              join tools on tools.login_id = id
-             where profile_id = $1 and listed group by 1 having count(*) > 1",
+             join tool_switches on tool_switches.login_id = id and tool = name
+             where profile_id = $1 and listed and effect <> 'read' order by shown",
         )
         .bind(profile)
         .fetch_all(&self.pool)
@@ -322,11 +337,11 @@ impl Store {
     }
 }
 
-async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<bool> {
+async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<Option<bool>> {
     let has_a_list =
         sqlx::query_scalar("select tools_read_at is not null from logins where id = $1 for update")
             .bind(login)
-            .fetch_one(&mut **change)
+            .fetch_optional(&mut **change)
             .await?;
     Ok(has_a_list)
 }

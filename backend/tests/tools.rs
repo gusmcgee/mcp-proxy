@@ -389,14 +389,12 @@ async fn a_name_that_two_logins_share_is_not_offered() {
     add_profile(&store, "one", &["a"]).await;
     assert_eq!(offered(&store, "both").await, ["a__own", "a___own"]);
     assert_eq!(offered(&store, "one").await, ["a___x", "a__own"]);
-    assert_eq!(store.shared_names("both").await.unwrap(), ["a___x"]);
 
     store.save_tools(last, &[reads("own")]).await.unwrap();
     assert_eq!(
         offered(&store, "both").await,
         ["a__own", "a___own", "a___x"]
     );
-    assert!(store.shared_names("both").await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -520,12 +518,7 @@ async fn a_first_list_and_a_new_profile_at_once_dont_miss_each_other() {
 async fn tests_can_start_with_a_tool_switched_on() {
     let server = TestServer::start(&["work", "home"]).await;
     let proxy = Proxy::start(&server, &logins(&["work", "home"]), &["work"]).await;
-    assert_eq!(proxy.tools().await.len(), 2);
-    let on = "(select string_agg(profile_id || ' ' || tool, ', ' order by tool) from tool_switches
-               where profile_id = '{PROFILE}')";
-    let on = on.replace("{PROFILE}", PROFILE);
-    let expected = format!("{PROFILE} search, {PROFILE} send");
-    assert!(proxy.holds(&format!("{on} = '{expected}'")));
+    assert_eq!(proxy.tools().await, ["work__search", "work__send"]);
 }
 
 #[derive(Default)]

@@ -5,9 +5,15 @@ import { Dialog } from "../components/dialog";
 import { Field } from "../components/field";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
-import { KeyField } from "./key-field";
+import { KeyField, UrlField } from "./fields";
 
-export type Question = "note" | "key" | "delete";
+export type Question = "note" | "access" | "delete";
+
+export const ACCESS = {
+  key: { action: "Change key", title: "Change the key of", asks: "New key" },
+  address: { action: "Change address", title: "Change the address of", asks: "New address" },
+  open: { action: "Add key", title: "Add a key to", asks: "Key" },
+};
 
 const LIST = new Intl.ListFormat("en-GB");
 
@@ -23,7 +29,8 @@ export function Actions({
   onAsk: (question?: Question) => void;
 }) {
   const [newNote, setNewNote] = useState("");
-  const [newKey, setNewKey] = useState("");
+  const [newAccess, setNewAccess] = useState("");
+  const access = ACCESS[kind];
   const path = { id };
   const change = (body: Api.ChangedLogin) => api("PATCH /api/logins/{id}", { path, body }).finally(reload);
 
@@ -32,8 +39,8 @@ export function Actions({
     onAsk("note");
   }
 
-  function forgetKey() {
-    setNewKey("");
+  function forgetAccess() {
+    setNewAccess("");
     onAsk();
   }
 
@@ -41,7 +48,7 @@ export function Actions({
     <>
       <Menu label={`More for ${name}`}>
         <MenuItem onPick={askForNote}>Change note</MenuItem>
-        {kind === "key" && <MenuItem onPick={() => onAsk("key")}>Change key</MenuItem>}
+        {kind !== "open" && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
         <MenuItem onPick={() => onAsk("delete")}>Delete</MenuItem>
       </Menu>
       <Dialog
@@ -54,13 +61,17 @@ export function Actions({
         <Field label="Note to apps" value={newNote} onValue={setNewNote} autoComplete="off" />
       </Dialog>
       <Dialog
-        open={asking === "key"}
-        title={`Change the key of ${name}`}
-        action="Change key"
-        change={() => change({ key: newKey })}
-        onClose={forgetKey}
+        open={asking === "access"}
+        title={`${access.title} ${name}`}
+        action={access.action}
+        change={() => change(kind === "address" ? { url: newAccess } : { key: newAccess })}
+        onClose={forgetAccess}
       >
-        <KeyField label="New key" value={newKey} onValue={setNewKey} />
+        {kind === "address" ? (
+          <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
+        ) : (
+          <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
+        )}
       </Dialog>
       <Dialog
         open={asking === "delete"}

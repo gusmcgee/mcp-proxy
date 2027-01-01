@@ -1,8 +1,10 @@
-use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp, refused};
-use crate::{
-    check::{Usable, usable},
-    store::{self, LoginInProfile, NotMade, Store},
+use super::{
+    App, Body, Problem, Refusal, Shared,
+    apps::ConnectedApp,
+    logins::{self, NewLogin},
+    refused,
 };
+use crate::store::{self, LoginInProfile, NotMade};
 use axum::{
     Json,
     extract::{Path, State},
@@ -91,25 +93,15 @@ async fn set_logins(
 
 #[utoipa::path(post, path = "/api/servers", request_body = NewServer, responses((status = CREATED), (status = "default", body = Refusal)))]
 async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<StatusCode, Problem> {
-    if !Store::is_label(&new.name) {
-        return Err(refused(
-            "A server's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
-        ));
-    }
-    if app.store.profile(&new.profile).await?.is_none() {
-        return Err(refused("This profile is gone. Reload the page."));
-    }
-    let Usable { url, tools } = usable(&app.client, &new.url).await.map_err(refused)?;
-    let added = app.store.add_server(&new.profile, &new.name, url.as_str());
-    let Some(login) = added.await? else {
-        return Err(refused("There's already a server with this name."));
+    let login = NewLogin {
+        url: new.url,
+        name: new.name,
+        note: String::new(),
+        profiles: vec![new.profile],
+        key: None,
+        key_header: None,
     };
-    if let Err(error) = app.store.save_tools(login, &tools).await {
-        tracing::warn!(
-            "Added {:?}, but its tools can't be saved, so the first call reads them: {error:#}",
-            new.name
-        );
-    }
+    logins::add(&app, login).await?;
     Ok(StatusCode::CREATED)
 }
 

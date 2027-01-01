@@ -3,8 +3,9 @@ mod failure;
 
 use crate::{
     prompts,
-    store::{Login, Store},
+    store::{Credential, Login, Store},
 };
+use reqwest::header::HeaderValue;
 use rmcp::{
     ErrorData, RoleClient,
     model::{ClientConfig, Implementation, ProtocolVersion, Tool},
@@ -13,12 +14,13 @@ use rmcp::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
-use secrecy::{ExposeSecret, SecretString};
-use std::time::Duration;
-use tokio::time::timeout;
+use secrecy::ExposeSecret;
+use std::{collections::HashMap, time::Duration};
+use tokio::time::{Instant, timeout, timeout_at};
+use url::Url;
 
-pub use clients::{always_means_this_machine, client};
-pub use failure::{Failure, explain_failure, failed, never_connected, unanswered};
+pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
+pub use failure::{Failure, explain_failure, failed, never_connected, nothing_answers, unanswered};
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
@@ -26,24 +28,27 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 pub type Connection = RunningService<RoleClient, ClientConfig>;
 
-pub async fn list(client: &reqwest::Client, login: &Login) -> Result<Vec<Tool>, ErrorData> {
-    tools(client, &login.url, login.key.as_ref())
+pub async fn list(clients: &Clients, login: &Login) -> Result<Vec<Tool>, ErrorData> {
+    tools(clients, &login.url, &login.credential)
         .await
         .map_err(|failure| explain_failure(login, &failure))
 }
 
 pub async fn tools(
-    client: &reqwest::Client,
-    url: &str,
-    key: Option<&SecretString>,
+    clients: &Clients,
+    url: &Url,
+    credential: &Credential,
 ) -> Result<Vec<Tool>, Failure> {
+    let deadline = Instant::now() + PATIENCE;
     let list = async {
-        let connection = open(client, url, key).await?;
+        let connection = open(clients, url, credential).await?;
         Ok(connection.list_all_tools().await?)
     };
-    let mut tools = timeout(PATIENCE, list)
-        .await
-        .unwrap_or(Err(Failure::Unreachable))?;
+    let mut tools = match timeout_at(deadline, list).await {
+        Ok(Ok(tools)) => tools,
+        Ok(Err(failure)) => return Err(look_closer(clients, url, failure, deadline).await),
+        Err(_) => return Err(Failure::Unreachable),
+    };
     tools.retain(|tool| Store::can_hold(&tool.name));
     Ok(tools)
 }
@@ -59,27 +64,54 @@ pub async fn learn_headers(connection: &Connection, login: &Login) -> Result<(),
 }
 
 pub async fn connect_for_one_call(
-    client: &reqwest::Client,
+    clients: &Clients,
     login: &Login,
 ) -> Result<Connection, ErrorData> {
-    open(client, &login.url, login.key.as_ref())
-        .await
-        .map_err(|failure| explain_failure(login, &failure))
+    let deadline = Instant::now() + PATIENCE;
+    match open(clients, &login.url, &login.credential).await {
+        Ok(connection) => Ok(connection),
+        Err(failure) => {
+            let failure = look_closer(clients, &login.url, failure, deadline).await;
+            Err(explain_failure(login, &failure))
+        }
+    }
+}
+
+// rmcp passes on no header of a 502, and a server can answer 502 itself.
+async fn look_closer(clients: &Clients, url: &Url, failure: Failure, deadline: Instant) -> Failure {
+    if !matches!(failure, Failure::BadGateway) {
+        return failure;
+    }
+    match timeout_at(deadline, clients.silent_port_on_localhost(url)).await {
+        Ok(Some(port)) => Failure::NothingOnLocalhost { port },
+        _ => failure,
+    }
 }
 
 async fn open(
-    client: &reqwest::Client,
-    url: &str,
-    key: Option<&SecretString>,
+    clients: &Clients,
+    url: &Url,
+    credential: &Credential,
 ) -> Result<Connection, Failure> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(url)
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
         .max_json_response_size(MAX_MESSAGE)
         .max_sse_event_size(MAX_MESSAGE)
         // rmcp would send a call again when the server has ended the session.
         .reinit_on_expired_session(false);
-    if let Some(key) = key {
-        config = config.auth_header(key.expose_secret());
+    match credential {
+        Credential::Open => {}
+        Credential::Key { header: None, key } => config = config.auth_header(key.expose_secret()),
+        Credential::Key {
+            header: Some(header),
+            key,
+        } => {
+            let key = HeaderValue::from_str(key.expose_secret()).map_err(|_| Failure::Unusable)?;
+            config = config.custom_headers(HashMap::from([(header.clone(), key)]));
+        }
     }
+    let client = clients
+        .for_server(url)
+        .map_err(|LeadsHere| Failure::LeadsToThisMachine)?;
     let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],

@@ -187,16 +187,64 @@ test("a key that was refused says why, and can be corrected", async ({ page }) =
   await expect(dialog).toBeHidden();
 });
 
-test("only a login with a key can change it, and one that needs a new key has a button for it", async ({ page }) => {
-  await fake(page, SAMPLE);
-  await page.goto("/logins");
-  await button(page, "More for desktop").click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Change note", "Delete"]);
-  await page.keyboard.press("Escape");
-  await expect(button(page, "Change key")).toHaveCount(1);
-  await row(page, "mail_work").getByRole("button", { name: "Change key" }).click();
-  await expect(page.getByRole("dialog")).toHaveAccessibleName("Change the key of mail_work");
-});
+for (const { kind, can, title, asks, hidden, typed, sends } of [
+  {
+    kind: "key",
+    can: "Change key",
+    title: "Change the key of mail_work",
+    asks: "New key",
+    hidden: 1,
+    typed: "made-up-key",
+    sends: { key: "made-up-key" },
+  },
+  {
+    kind: "address",
+    can: "Change address",
+    title: "Change the address of mail_work",
+    asks: "New address",
+    hidden: 0,
+    typed: "https://mail.example/mcp?key=made-up-key",
+    sends: { url: "https://mail.example/mcp?key=made-up-key" },
+  },
+  {
+    kind: "open",
+    can: "Add key",
+    title: "Add a key to mail_work",
+    asks: "Key",
+    hidden: 1,
+    typed: "made-up-key",
+    sends: { key: "made-up-key" },
+  },
+] as const) {
+  test(`a login of the kind "${kind}" that needs sign-in has the button "${can}"`, async ({ page }) => {
+    const needsSignIn = { ...login("mail_work"), kind, problem: "sign_in" as const };
+    const backend = await fake(page, { ...SAMPLE, logins: [needsSignIn, login("mail_home")] });
+    await page.goto("/logins");
+    await expect(row(page, "mail_home").getByRole("button")).toHaveCount(1);
+    await button(page, can).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveAccessibleName(title);
+    await expect(field(page, asks)).toBeFocused();
+    await expect(dialog.locator("[type=password]")).toHaveCount(hidden);
+    await field(page, asks).fill(typed);
+    await dialog.getByRole("button", { name: can }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent(backend)).toEqual([[`PATCH /api/logins/${needsSignIn.id}`, sends]]);
+  });
+}
+
+for (const { kind, offers } of [
+  { kind: "key", offers: ["Change note", "Change key", "Delete"] },
+  { kind: "address", offers: ["Change note", "Change address", "Delete"] },
+  { kind: "open", offers: ["Change note", "Delete"] },
+] as const) {
+  test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
+    await fake(page, { logins: [{ ...login("mail_home"), kind }] });
+    await page.goto("/logins");
+    await button(page, "More for mail_home").click();
+    await expect(page.getByRole("menuitem")).toHaveText([...offers]);
+  });
+}
 
 test("deleting a login asks first, and names the profiles it leaves", async ({ page }) => {
   const backend = await fake(page, { ...SAMPLE, profiles: [...PROFILES, made("trip", [inProfile("calendar_work")])] });
