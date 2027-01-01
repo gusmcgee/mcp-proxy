@@ -78,11 +78,18 @@ export function NewLogin({ profiles, from }: { profiles: Api.Profile[]; from?: s
               readOnly={add.isPending}
             />
           ) : null}
-          <div className="empty:hidden sm:pl-30">
-            <Problem error={isChecked ? add.error : check.error} />
-          </div>
+          {!isChecked && (
+            <div className="-mt-2 empty:hidden sm:pl-30">
+              <Problem error={check.error} />
+            </div>
+          )}
         </div>
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
+          {isChecked && (
+            <div className="mr-auto empty:hidden sm:flex-1">
+              <Problem error={add.error} />
+            </div>
+          )}
           <Link {...back} className={LOOKS_LIKE_A_BUTTON}>
             Cancel
           </Link>
@@ -202,9 +209,11 @@ function Details({
               </Checkbox>
             ))}
           </fieldset>
-          <p id={`${id}-tools`} className="text-hint text-muted-foreground">
-            Only its Read tools will be on{count}. You turn on others on the profile's page.
-          </p>
+          {picked.length > 0 && (
+            <p id={`${id}-tools`} className="text-hint text-muted-foreground">
+              Only its Read tools will be on{count}. You turn on others on the profile's page.
+            </p>
+          )}
         </Beside>
       )}
     </div>

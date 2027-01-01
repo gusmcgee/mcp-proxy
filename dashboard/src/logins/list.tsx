@@ -63,9 +63,7 @@ function Row({
       <div className="flex flex-wrap items-baseline gap-x-3 max-lg:col-span-2 max-lg:row-start-2 lg:contents">
         <p className="font-mono text-xs leading-4.5 text-muted-foreground">{shortAddress(server)}</p>
         {columns.account && (
-          <p className={account ? "max-lg:order-first" : "text-muted-foreground max-lg:hidden"}>
-            {account ?? "Not known"}
-          </p>
+          <p className={`max-lg:order-first ${account ? "" : "text-muted-foreground"}`}>{account ?? "Not known"}</p>
         )}
       </div>
       {columns.note && (
@@ -75,14 +73,14 @@ function Row({
         <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
           {problem && <Warning>{PROBLEMS[problem]}</Warning>}
           {problem === "sign_in" && kind === "key" && (
-            <Button small onClick={() => setAsking("key")}>
+            <Button small className="max-lg:mb-1" onClick={() => setAsking("key")}>
               Change key
             </Button>
           )}
         </p>
       )}
       <p className="max-lg:col-start-3 max-lg:row-start-2 max-lg:text-right">
-        {profiles.length === 0 && <span className="text-muted-foreground">None</span>}
+        {profiles.length === 0 && <span className="text-muted-foreground">No profiles</span>}
         {profiles.map(({ id, name }, i) => (
           <Fragment key={id}>
             {i > 0 && ", "}
@@ -92,7 +90,7 @@ function Row({
           </Fragment>
         ))}
       </p>
-      <div className="relative -my-px self-center justify-self-end max-lg:col-start-4 max-lg:row-span-2 max-lg:row-start-1">
+      <div className="relative -my-px self-center justify-self-end lg:self-start max-lg:col-start-4 max-lg:row-span-2 max-lg:row-start-1">
         <Actions {...{ login, profiles, asking }} onAsk={setAsking} />
       </div>
     </section>

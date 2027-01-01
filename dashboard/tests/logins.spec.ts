@@ -87,8 +87,8 @@ test("logins are in the same order as on a profile's page: those with a problem 
 test("a profile's name leads to that profile, and a login that no profile has says so", async ({ page }) => {
   await fake(page, { logins: LOGINS, profiles: [PROFILES[1]!] });
   await page.goto("/logins");
-  await expect(row(page, "mail_home")).toContainText("None");
-  await expect(row(page, "mail_work")).not.toContainText("None");
+  await expect(row(page, "mail_home")).toContainText("No profiles");
+  await expect(row(page, "mail_work")).not.toContainText("No profiles");
   await row(page, "mail_work").getByRole("link", { name: "work" }).click();
   await expect(page).toHaveURL("/profiles/id-of-work");
   await expect(page.getByRole("region", { name: "work" })).toContainText("calendar_work");
@@ -272,7 +272,7 @@ test("in a narrow window, a login takes two lines, and a third one for a note", 
   expect(second - first).toBeGreaterThan(14);
   expect(Math.abs((await top("mail_work", "mail.example")) - second)).toBeLessThan(4);
   expect(await top("mail_work", "Never send from here")).toBeGreaterThan(second + 14);
-  await expect(row(page, "calendar_work").getByText("Not known")).toBeHidden();
+  await expect(row(page, "calendar_work").getByText("Not known")).toBeVisible();
   await nothingSticksOut(page);
 });
 

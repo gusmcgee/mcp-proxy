@@ -175,7 +175,10 @@ for (const { found, says } of [
     await fake(page, { ...PROFILES(), found: { ...found, tools: found.tools && [...found.tools] } });
     await page.goto("/new-login");
     await check(page);
-    await expect(page.getByRole("group", { name: "Profiles" })).toHaveAccessibleDescription(says);
+    const profiles = page.getByRole("group", { name: "Profiles" });
+    await expect(profiles).toHaveAccessibleDescription("");
+    await box(page, "home").check();
+    await expect(profiles).toHaveAccessibleDescription(says);
   });
 }
 
@@ -300,7 +303,7 @@ test("before there is a profile, a login can be added without one", async ({ pag
   await expect(page.getByText("Profiles", { exact: true })).toHaveCount(1);
   await field(page, "Name").fill("maps");
   await button(page, "Add login").click();
-  await expect(profile(page, "maps")).toContainText("None");
+  await expect(profile(page, "maps")).toContainText("No profiles");
 });
 
 test("a new login for a profile that isn't there says so", async ({ page }) => {
