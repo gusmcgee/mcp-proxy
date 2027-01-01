@@ -14,37 +14,9 @@ use futures_util::{future::join_all, stream};
 use serde_json::{Value, json};
 use std::{
     io,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering::SeqCst},
-    },
     time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
-
-struct Trap {
-    port: u16,
-    connections: Arc<AtomicUsize>,
-}
-
-impl Trap {
-    async fn set() -> Self {
-        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let connections = Arc::<AtomicUsize>::default();
-        let seen = connections.clone();
-        tokio::spawn(async move {
-            while listener.accept().await.is_ok() {
-                seen.fetch_add(1, SeqCst);
-            }
-        });
-        Self { port, connections }
-    }
-
-    fn sprung(&self) -> usize {
-        self.connections.load(SeqCst)
-    }
-}
 
 async fn reason(client: &reqwest::Client, url: &str) -> String {
     match usable(client, url).await {

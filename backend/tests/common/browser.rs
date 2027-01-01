@@ -6,6 +6,8 @@ use std::{
 
 pub const PASSWORD: &str = "made-up-password-7";
 
+pub type PageError = String;
+
 pub struct Browser {
     program: Child,
     input: ChildStdin,
@@ -39,6 +41,18 @@ impl Browser {
         browser.press("Set password");
         browser.see("Add server");
         browser
+    }
+
+    pub fn signed_in(proxy: &Proxy) -> Self {
+        let mut browser = Self::open(proxy);
+        browser.fill("Password", PASSWORD);
+        browser.press("Sign in");
+        browser.see("Add server");
+        browser
+    }
+
+    pub(super) fn dashboard(&self) -> String {
+        self.dashboard.clone()
     }
 
     pub(super) fn tell(&mut self, instruction: Value) -> Value {
@@ -83,8 +97,18 @@ impl Browser {
         error.as_str().unwrap().to_owned()
     }
 
+    pub fn leave_by(&mut self, button: &str) -> Option<PageError> {
+        let error = self.tell(json!({ "do": "leave", "name": button }));
+        error.as_str().map(str::to_owned)
+    }
+
+    pub fn received(&mut self) -> String {
+        let received = self.tell(json!({ "do": "received" }));
+        received.as_str().unwrap().to_owned()
+    }
+
     pub fn back_at_the_app(&mut self) {
-        let dashboard = self.dashboard.clone();
+        let dashboard = self.dashboard();
         self.tell(json!({ "do": "left", "value": dashboard }));
     }
 }

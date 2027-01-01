@@ -1,4 +1,5 @@
 use super::*;
+use serde::de::DeserializeOwned;
 use std::{
     io::{BufRead, BufReader, Write},
     process::{ChildStdin, ChildStdout},
@@ -44,14 +45,30 @@ fn tell(instruction: &Value) -> Value {
     serde_json::from_str(&answer).expect("the test servers have stopped")
 }
 
+enum Runs {
+    WithTheOthers(u64),
+    Alone(Container),
+}
+
+impl Runs {
+    fn tell(&self, what: &str) {
+        match self {
+            Self::WithTheOthers(port) => _ = tell(&json!({ what: port })),
+            Self::Alone(_) => panic!("only a server beside the others can {what}"),
+        }
+    }
+}
+
 pub struct TestServer {
-    port: u64,
+    runs: Runs,
     address: String,
 }
 
 impl Drop for TestServer {
     fn drop(&mut self) {
-        tell(&json!({ "stop": self.port }));
+        if matches!(self.runs, Runs::WithTheOthers(_)) {
+            self.runs.tell("forget");
+        }
     }
 }
 
@@ -78,17 +95,54 @@ impl TestServer {
         Self::start_outside(accounts, json!({ "routes": true })).await
     }
 
+    pub async fn on_this_computer(key: bool) -> Self {
+        let accounts = if key {
+            json!({ key_of("work"): "work" })
+        } else {
+            json!({ NO_KEY: "open" })
+        };
+        let settings = json!({ "onlyLocalhost": true });
+        let mut server = Self::start_at("127.0.0.1", accounts, settings).await;
+        server.address = server.address.replace("127.0.0.1", "localhost");
+        server
+    }
+
     async fn start_outside(accounts: Value, settings: Value) -> Self {
         Self::start_at(&outside().to_string(), accounts, settings).await
     }
 
     pub(super) async fn start_at(address: &str, accounts: Value, settings: Value) -> Self {
-        let start = json!({ "address": address, "accounts": accounts, "settings": settings });
-        let port = tell(&json!({ "start": start }))["port"].as_u64().unwrap();
+        let port = port_that_stays_free();
+        let start =
+            json!({ "port": port, "address": address, "accounts": accounts, "settings": settings });
+        Self::started(start)
+    }
+
+    pub(super) fn started(start: Value) -> Self {
+        let port = start["port"].as_u64().unwrap();
+        let address = format!("{}:{port}", start["address"].as_str().unwrap());
+        tell(&json!({ "start": start }));
         Self {
-            port,
-            address: format!("{address}:{port}"),
+            runs: Runs::WithTheOthers(port),
+            address,
         }
+    }
+
+    pub(super) async fn started_alone(container: Container, address: String) -> Self {
+        let server = Self {
+            runs: Runs::Alone(container),
+            address,
+        };
+        wait_for("The test server", async || server.try_record().await).await;
+        server
+    }
+
+    pub fn go_down(&self) {
+        self.runs.tell("stop");
+    }
+
+    pub fn come_back(&self) {
+        self.runs.tell("resume");
     }
 
     async fn try_record(&self) -> Option<Vec<Request>> {
@@ -100,9 +154,24 @@ impl TestServer {
             .ok()
     }
 
-    pub async fn deleted(&self) -> Vec<String> {
-        let url = format!("http://{}/deleted", self.address);
+    pub(super) async fn set(&self, what: &str, value: &Value) {
+        let url = format!("http://{}/{what}", self.address);
+        let done = reqwest::Client::new()
+            .post(url)
+            .json(value)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(done.status(), 200, "{what}");
+    }
+
+    pub(super) async fn read<T: DeserializeOwned>(&self, what: &str) -> T {
+        let url = format!("http://{}/{what}", self.address);
         reqwest::get(url).await.unwrap().json().await.unwrap()
+    }
+
+    pub async fn deleted(&self) -> Vec<String> {
+        self.read("deleted").await
     }
 
     pub fn url(&self) -> String {

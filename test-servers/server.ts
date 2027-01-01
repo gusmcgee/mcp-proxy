@@ -2,12 +2,13 @@ import { createServer, type Server } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { acceptedContent, createMcpHandler, inputRequired, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
 
-export type Settings = { asks?: boolean; routes?: boolean };
+export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean };
 
-export function testServer(accountsByKey: Record<string, string>, settings: Settings): Server {
+export function testServer(accountsByKey: Record<string, string>, settings: Settings, signIn?: SignInPages): Server {
   const record: { account: string | null; method?: string; tool?: string; text?: string }[] = [];
 
   const deletedAfterAYes: string[] = [];
@@ -75,16 +76,33 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   return createServer(async (request, response) => {
     if (request.url === "/record") return response.end(JSON.stringify(record));
     if (request.url === "/deleted") return response.end(JSON.stringify(deletedAfterAYes));
+    if (settings.onlyLocalhost && request.url === "/mcp" && !request.headers.host!.startsWith("localhost:")) {
+      return response.writeHead(403).end();
+    }
+    if (request.url === "/visits") return response.end(JSON.stringify(signIn!.visits()));
+    if (signIn && request.url === "/.well-known/oauth-protected-resource/mcp") {
+      return response.setHeader("content-type", "application/json").end(JSON.stringify(signIn.metadata()));
+    }
     const body = Buffer.concat(await request.toArray()).toString();
     const message = body ? JSON.parse(body) : {};
+    const change = signIn?.changes[request.url!];
+    if (change) {
+      change(message);
+      return response.end();
+    }
     const key = request.headers.authorization?.replace(/^Bearer /, "") ?? "";
-    const account = accountsByKey[key] ?? null;
-    record.push({ account, method: message.method, tool: message.params?.name, text: message.params?.arguments?.text });
-    if (!account) return response.writeHead(401).end();
+    const found = signIn?.signInOf(key);
+    const account = (signIn ? found?.account : accountsByKey[key]) ?? null;
+    const tool = message.params?.name;
+    record.push({ account, method: message.method, tool, text: message.params?.arguments?.text });
+    const openToAnyone = signIn?.anyoneListsTools && message.method !== "tools/call";
+    if (!account && !openToAnyone) return response.writeHead(401, signIn?.challenge()).end();
+    const missing = found && signIn!.missing(found, tool);
+    if (missing) return response.writeHead(403, signIn!.challenge(missing)).end();
     const { method, headers } = request as { method: string; headers: Record<string, string> };
     const asked = new Request(`http://${headers.host}${request.url}`, { method, headers, body: body || undefined });
     const answer = await mcp.fetch(asked, {
-      authInfo: { token: key, clientId: account, scopes: [] },
+      authInfo: { token: key, clientId: account ?? "anyone", scopes: [] },
       parsedBody: message,
     });
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
@@ -93,6 +111,8 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 }
 
 if (import.meta.main) {
-  const { ACCOUNTS, ASKS, ROUTES } = process.env;
-  testServer(JSON.parse(ACCOUNTS!), { asks: !!ASKS, routes: !!ROUTES }).listen(8000);
+  const { ACCOUNTS = "{}", ASKS, ROUTES, SIGN_IN } = process.env;
+  const signIn = SIGN_IN ? signInPages(JSON.parse(SIGN_IN)) : undefined;
+  testServer(JSON.parse(ACCOUNTS), { asks: !!ASKS, routes: !!ROUTES }, signIn).listen(8000);
+  signIn?.server.listen(8001);
 }
