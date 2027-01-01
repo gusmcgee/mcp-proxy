@@ -1,0 +1,14 @@
+Must fail: signing_in_again_replaces_only_the_same_account
+diff --git a/backend/src/signin/flow.rs b/backend/src/signin/flow.rs
+index bc69efa..c85e23d 100644
+--- a/backend/src/signin/flow.rs
++++ b/backend/src/signin/flow.rs
+@@ -261,7 +261,7 @@ async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compar
+         old = login.sign_in().and_then(|sign_in| sign_in.account.clone());
+     }
+     if let (Some(old), Some(new)) = (&old, new)
+-        && !is_same(old, new)
++        && old.issuer != new.issuer
+     {
+         return Err(refused(format!(
+             "You signed in as {}, but the login {:?} is for {}. It stays as it was. To use the other account, add a \

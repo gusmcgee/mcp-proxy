@@ -249,7 +249,7 @@ async fn only_a_whole_request_is_shown() {
         "says": "Small <b>app</b>",
         "name": "Small <b>app</b>",
         "profile": "garden",
-        "logins": [{ "name": "garden", "problem": null }],
+        "logins": [{ "name": "garden", "account": null, "problem": null }],
         "can_change": [],
         "returns_to": RETURNS_TO,
     });
@@ -260,8 +260,8 @@ async fn only_a_whole_request_is_shown() {
     proxy.sql("update logins set problem = 'no_answer' where label = 'kitchen'");
     let whole = show(&asking.query).await;
     let problems_first = json!([
-        { "name": "kitchen", "problem": "no_answer" },
-        { "name": "garden", "problem": null },
+        { "name": "kitchen", "account": null, "problem": "no_answer" },
+        { "name": "garden", "account": null, "problem": null },
     ]);
     assert_eq!(whole.message["logins"], problems_first);
 

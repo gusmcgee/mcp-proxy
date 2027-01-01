@@ -95,7 +95,7 @@ test("a profile's name leads to that profile, and a login that no profile has sa
 });
 
 test("accounts, notes and problems that no login has take no column", async ({ page }) => {
-  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: null, note: "" }] });
+  await fake(page, { logins: [{ ...login("mail_home"), account: null, problem: null, note: "" }] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toContainText("mail.example");
   const main = page.getByRole("main");
@@ -233,17 +233,35 @@ for (const { kind, can, title, asks, hidden, typed, sends } of [
   });
 }
 
+test("a key for a login that had none can go in another header, and a changed key keeps its header", async ({
+  page,
+}) => {
+  const open = { ...login("mail_work"), kind: "open" as const, problem: "sign_in" as const };
+  const backend = await fake(page, { logins: [open] });
+  await page.goto("/logins");
+  await button(page, "Add key").click();
+  await field(page, "Key").fill("made-up-key");
+  await expect(field(page, "Header")).toHaveAccessibleDescription(/Authorization/);
+  await field(page, "Header").fill("X-API-Key");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(sent(backend)).toEqual([[`PATCH /api/logins/${open.id}`, { key: "made-up-key", key_header: "X-API-Key" }]]);
+  await pick(page, "mail_work", "Change key");
+  await expect(field(page, "New key")).toHaveValue("");
+  await expect(field(page, "Header")).toHaveCount(0);
+});
+
 for (const { kind, offers } of [
-  { kind: "key", offers: ["Change note", "Change key", "Delete"] },
-  { kind: "address", offers: ["Change note", "Change address", "Delete"] },
-  { kind: "open", offers: ["Change note", "Delete"] },
-  { kind: "sign_in", offers: ["Change note", "Delete"] },
-] as const) {
+  { kind: "key" as const, offers: ["Change note", "Change key", "Delete"] },
+  { kind: "address" as const, offers: ["Change note", "Change address", "Delete"] },
+  { kind: "open" as const, offers: ["Change note", "Delete"] },
+  { kind: "sign_in" as const, offers: ["Change note", "Sign in again", "Change client ID", "Delete"] },
+]) {
   test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
     await fake(page, { logins: [{ ...login("mail_home"), kind }] });
     await page.goto("/logins");
     await button(page, "More for mail_home").click();
-    await expect(page.getByRole("menuitem")).toHaveText([...offers]);
+    await expect(page.getByRole("menuitem")).toHaveText(offers);
   });
 }
 
@@ -334,7 +352,8 @@ for (const width of [1280, 1024, 390]) {
       server: `https://${"maps".repeat(15)}${id}.example`,
       tools: [],
       account: `${"sam".repeat(30)}@maps.example`,
-      kind: "key" as const,
+      kind: "sign_in" as const,
+      own_client: false,
       note: "note".repeat(50),
       problem: "sign_in" as const,
     }));

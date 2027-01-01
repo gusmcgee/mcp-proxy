@@ -1,5 +1,6 @@
 use crate::{
     common,
+    prompts::ScriptedServer,
     store::{add_profile, open},
 };
 
@@ -41,7 +42,7 @@ impl SignInServer {
         exchange(&clients, &server, &once, &answer).await.unwrap()
     }
 
-    async fn login(&self, label: &str, account: &str) -> NewLogin {
+    pub async fn login(&self, label: &str, account: &str) -> NewLogin {
         NewLogin {
             label: label.into(),
             url: self.url().parse().unwrap(),
@@ -151,17 +152,20 @@ async fn a_late_answer_never_replaces_a_newer_sign_in() {
     assert_eq!(store.logins(PROFILE).await.unwrap().len(), 1);
 }
 
-struct Setup {
-    server: SignInServer,
-    store: Store,
-    proxy: Proxy,
-    me: Session,
+pub struct Setup {
+    pub server: SignInServer,
+    pub store: Store,
+    pub proxy: Proxy,
+    pub me: Session,
 }
 
 impl Setup {
-    async fn start(habits: Habits) -> Self {
+    pub async fn start(habits: Habits) -> Self {
+        Self::start_on(empty_database().await, habits).await
+    }
+
+    pub async fn start_on(database: Database, habits: Habits) -> Self {
         let server = SignInServer::start(habits).await;
-        let database = empty_database().await;
         let store = open(&database).await;
         let profiles = json!([{ "id": PROFILE, "logins": [], "key": APP_KEY }]);
         let setup = json!({ "logins": [], "profiles": profiles });
@@ -174,7 +178,7 @@ impl Setup {
         }
     }
 
-    async fn add(&self, label: &str, account: &str) -> i64 {
+    pub async fn add(&self, label: &str, account: &str) -> i64 {
         let new = self.server.login(label, account).await;
         self.store.add_login(&new).await.unwrap().unwrap()
     }
@@ -233,7 +237,7 @@ impl Setup {
 
     async fn renewal_number(&self, number: usize) {
         wait_for("The renewal", async || {
-            (self.server.renewals().await == number).then_some(())
+            (self.server.renewals().await >= number).then_some(())
         })
         .await;
     }
@@ -378,7 +382,10 @@ async fn only_the_login_that_ended_needs_a_new_sign_in() {
 
     let ended = it.search("work", "ended").await;
     assert!(says_to_sign_in(&ended, "work"), "{ended:?}");
-    assert!(why(&ended).contains(&it.proxy.dashboard()), "{ended:?}");
+    assert!(
+        why(&ended).contains(&format!("{}/logins", it.proxy.dashboard())),
+        "{ended:?}"
+    );
     assert_eq!(it.server.renewals().await, 1);
     assert_eq!(it.problem_of("work").await, "sign_in");
     assert!(it.search("home", "meanwhile").await.worked());
@@ -561,10 +568,10 @@ async fn a_tool_that_needs_more_access_ends_nothing() {
         assert!(why(&send).contains("enough access"), "{send:?}");
         assert!(says_to_sign_in(&send, "work"), "{send:?}");
         let now = wait_for("The wanted access", async || {
-            Some(saved(&it.store, work).await).filter(|now| !now.asked.more.is_empty())
+            Some(saved(&it.store, work).await).filter(|now| !now.asked.untried.is_empty())
         })
         .await;
-        assert_eq!(now.asked.more, ["send-messages"]);
+        assert_eq!(now.asked.untried, ["send-messages"]);
         assert_eq!(access(&now), before);
     }
     assert_eq!(it.server.renewals().await, 0);
@@ -573,7 +580,7 @@ async fn a_tool_that_needs_more_access_ends_nothing() {
     assert!(it.search("work", "after").await.worked());
     let now = saved(&it.store, work).await;
     assert_ne!(access(&now), before);
-    assert_eq!(now.asked.more, ["send-messages"]);
+    assert_eq!(now.asked.untried, ["send-messages"]);
 }
 
 #[tokio::test]
@@ -586,7 +593,7 @@ async fn a_renewal_keeps_what_else_was_saved_meanwhile() {
     let meanwhile = async {
         it.renewal_number(1).await;
         let (mut now, version) = it.store.sign_in(work).await.unwrap().unwrap();
-        now.asked.more.push("send-messages".into());
+        now.asked.untried.push("send-messages".into());
         assert!(it.store.save_sign_in(work, version, &now).await.unwrap());
         it.server.release_renewals().await;
     };
@@ -594,7 +601,7 @@ async fn a_renewal_keeps_what_else_was_saved_meanwhile() {
     assert!(reply.worked(), "{reply:?}");
     let now = saved(&it.store, work).await;
     assert_ne!(access(&now), before);
-    assert_eq!(now.asked.more, ["send-messages"]);
+    assert_eq!(now.asked.untried, ["send-messages"]);
 
     let before = access(&now).to_owned();
     it.both_wait_an_hour().await;
@@ -707,7 +714,7 @@ async fn a_server_cant_ask_for_endless_access() {
     it.proxy.turn_on("send");
     let send = it.proxy.call(&Call::new("work", "send", "more")).await;
     assert!(why(&send).contains("enough access"), "{send:?}");
-    assert_eq!(saved(&it.store, work).await.asked.more, scopes[..50]);
+    assert_eq!(saved(&it.store, work).await.asked.untried, scopes[..50]);
 }
 
 #[tokio::test]
@@ -724,4 +731,34 @@ async fn a_refused_client_id_says_so() {
     let refused = it.search("work", "refused").await;
     assert!(why(&refused).contains("client ID"), "{refused:?}");
     assert_eq!(it.problem_of("work").await, "client_id");
+}
+
+#[tokio::test]
+async fn an_app_never_gets_the_secrets_of_a_sign_in() {
+    let it = Setup::start(Habits::default()).await;
+    let server = ScriptedServer::start().await;
+    let mut sign_in = it.server.signed_in("work").await;
+    sign_in.client.secret = Some(key_of("client").into());
+    let secrets = [
+        Some(&sign_in.tokens.access),
+        sign_in.tokens.refresh.as_ref(),
+        sign_in.client.secret.as_ref(),
+    ]
+    .map(|secret| secret.unwrap().expose_secret().to_owned());
+    let mut new = it.server.login("work", "work").await;
+    new.url = server.url.parse().unwrap();
+    new.credential = Credential::SignIn(Box::new(sign_in));
+    it.store.add_login(&new).await.unwrap().unwrap();
+    it.proxy.tools().await;
+    it.proxy.turn_on("send");
+
+    let text = secrets.join(", ");
+    let script = json!({
+        "resultType": "complete",
+        "content": [{ "type": "text", "text": text }],
+    });
+    let call = Call::new("work", "send", &script.to_string());
+    let reply = it.proxy.call(&call).await;
+    let shown = &reply.message["result"]["content"][0]["text"];
+    assert_eq!(shown, "[hidden], [hidden], [hidden]", "{reply:?}");
 }

@@ -1,6 +1,6 @@
 use super::{
-    AuthServer, LONGEST_WAIT, SecretIn, Wrong, allowed, ask, challenge::parameter, is_only_for_now,
-    texts,
+    AuthServer, LONGEST_WAIT, Said, SecretIn, Wrong, allowed, ask, challenge::parameter,
+    is_only_for_now, texts,
 };
 use crate::upstream::{Clients, LeadsHere};
 use axum::http::{
@@ -24,21 +24,32 @@ const NO_PKCE: Wrong = Wrong::Unusable(
 );
 
 pub async fn discover(clients: &Clients, server: &Url) -> Result<Option<AuthServer>, Wrong> {
-    let refusal = refusal(clients, server).await?;
+    let (refusal, answered_at_home) = refusal(clients, server).await?;
     let said = |name| {
         refusal
             .as_ref()
             .and_then(|headers| parameter(headers, name))
     };
-    let about = about_server(clients, server, said("resource_metadata")).await?;
+    let named = said("resource_metadata");
+    let about = about_server(clients, server, answered_at_home, named).await?;
+    let (about, answered_at_home) = match about {
+        Some(about) => (Some(about.said), about.answered_at_home),
+        None => (None, answered_at_home),
+    };
     let own_address = on_the_same_host(server, server.path());
     let own_origin = own_address.origin().ascii_serialization();
     let found = match &about {
         Some(about) => match texts(about, "authorization_servers") {
-            issuers if issuers.is_empty() => usable(clients, server, &own_origin, about).await?,
-            issuers => Some(first_usable(clients, server, &issuers, about).await?),
+            issuers if issuers.is_empty() => {
+                usable(clients, server, answered_at_home, &own_origin, about).await?
+            }
+            issuers => {
+                Some(first_usable(clients, server, answered_at_home, &issuers, about).await?)
+            }
         },
-        None if refusal.is_some() => usable(clients, server, &own_origin, &Value::Null).await?,
+        None if refusal.is_some() => {
+            usable(clients, server, answered_at_home, &own_origin, &Value::Null).await?
+        }
         None => None,
     };
     let about = about.unwrap_or_default();
@@ -54,7 +65,7 @@ pub async fn discover(clients: &Clients, server: &Url) -> Result<Option<AuthServ
     }))
 }
 
-async fn refusal(clients: &Clients, server: &Url) -> Result<Option<HeaderMap>, Wrong> {
+async fn refusal(clients: &Clients, server: &Url) -> Result<(Option<HeaderMap>, bool), Wrong> {
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
     let request = clients
         .for_server(server)
@@ -65,31 +76,34 @@ async fn refusal(clients: &Clients, server: &Url) -> Result<Option<HeaderMap>, W
         .timeout(LONGEST_WAIT)
         .body(list.to_string());
     let answer = request.send().await.map_err(|_| Wrong::NoAnswer)?;
-    match answer.status() {
-        status if is_only_for_now(status) => Err(Wrong::NoAnswer),
-        StatusCode::UNAUTHORIZED => Ok(Some(answer.headers().clone())),
-        _ => Ok(None),
-    }
+    let refusal = match answer.status() {
+        status if is_only_for_now(status) => return Err(Wrong::NoAnswer),
+        StatusCode::UNAUTHORIZED => Some(answer.headers().clone()),
+        _ => None,
+    };
+    Ok((refusal, clients.is_at_home(answer.remote_addr())))
 }
 
 async fn about_server(
     clients: &Clients,
     server: &Url,
+    answered_at_home: bool,
     named: Option<String>,
-) -> Result<Option<Value>, Wrong> {
+) -> Result<Option<Page>, Wrong> {
     let named = named.and_then(|address| server.join(&address).ok());
     let place = "/.well-known/oauth-protected-resource";
     let path = server.path().trim_end_matches('/');
     let usual = [format!("{place}{path}"), place.to_owned()];
     let usual = usual.iter().map(|place| on_the_same_host(server, place));
     for address in named.into_iter().chain(usual) {
-        let Some(page) = look_at(clients, server, &address).await? else {
+        let Some(page) = look_at(clients, server, answered_at_home, &address).await? else {
             continue;
         };
-        if page["resource"].is_null() && page["authorization_servers"].is_null() {
+        let said = &page.said;
+        if said["resource"].is_null() && said["authorization_servers"].is_null() {
             continue;
         }
-        let resource = page["resource"]
+        let resource = said["resource"]
             .as_str()
             .and_then(|text| Url::parse(text).ok());
         let is_this_server = resource.is_some_and(|resource| is_part_of(server, &resource));
@@ -123,12 +137,13 @@ fn is_part_of(server: &Url, resource: &Url) -> bool {
 async fn first_usable(
     clients: &Clients,
     server: &Url,
+    answered_at_home: bool,
     issuers: &[String],
     about_server: &Value,
 ) -> Result<AuthServer, Wrong> {
     let mut problem = None;
     for issuer in issuers.iter().take(MOST_SIGN_IN_SERVERS) {
-        match usable(clients, server, issuer, about_server).await {
+        match usable(clients, server, answered_at_home, issuer, about_server).await {
             Ok(Some(found)) => return Ok(found),
             Ok(None) => {}
             Err(Wrong::NoAnswer) => return Err(Wrong::NoAnswer),
@@ -141,6 +156,7 @@ async fn first_usable(
 async fn usable(
     clients: &Clients,
     server: &Url,
+    answered_at_home: bool,
     issuer: &str,
     about_server: &Value,
 ) -> Result<Option<AuthServer>, Wrong> {
@@ -160,10 +176,10 @@ async fn usable(
     let mut problem = None;
     for place in places {
         let place = on_the_same_host(&address, &place);
-        let Some(page) = look_at(clients, server, &place).await? else {
+        let Some(page) = look_at(clients, server, answered_at_home, &place).await? else {
             continue;
         };
-        if page["issuer"].is_null() && page["token_endpoint"].is_null() {
+        if page.said["issuer"].is_null() && page.said["token_endpoint"].is_null() {
             continue;
         }
         match read(clients, server, issuer, &page, about_server).await {
@@ -179,9 +195,14 @@ async fn read(
     clients: &Clients,
     server: &Url,
     asked_for: &str,
-    page: &Value,
+    page: &Page,
     about_server: &Value,
 ) -> Result<AuthServer, Wrong> {
+    let Page {
+        said: page,
+        answered_at_home,
+    } = page;
+    let answered_at_home = *answered_at_home;
     let issuer = page["issuer"].as_str().ok_or(NOT_THIS_SIGN_IN)?;
     if !is_same_issuer(issuer, asked_for) {
         return Err(NOT_THIS_SIGN_IN);
@@ -198,7 +219,7 @@ async fn read(
             return Ok(None);
         };
         let address = Url::parse(text).map_err(|_| NO_SIGN_IN_SERVER)?;
-        allowed(clients, server, &address).await?;
+        allowed(clients, server, answered_at_home, &address).await?;
         Ok(Some(address))
     };
     let opened_in_browser = async |page: &Value, name: &str| match address(page, name).await? {
@@ -253,6 +274,7 @@ async fn read(
         } else {
             SecretIn::Header
         },
+        answered_at_home,
     })
 }
 
@@ -262,8 +284,26 @@ fn is_same_issuer(said: &str, asked_for: &str) -> bool {
     said == asked_for || (is_only_a_host && shorter == asked_shorter)
 }
 
-async fn look_at(clients: &Clients, server: &Url, address: &Url) -> Result<Option<Value>, Wrong> {
-    let client = allowed(clients, server, address).await?;
-    let (status, page) = ask(client.get(address.clone())).await?;
-    Ok((status == StatusCode::OK).then_some(page))
+struct Page {
+    said: Value,
+    answered_at_home: bool,
+}
+
+async fn look_at(
+    clients: &Clients,
+    server: &Url,
+    answered_at_home: bool,
+    address: &Url,
+) -> Result<Option<Page>, Wrong> {
+    let client = allowed(clients, server, answered_at_home, address).await?;
+    let Said {
+        status,
+        page,
+        came_from,
+    } = ask(client.get(address.clone())).await?;
+    let is_elsewhere = address.host() != server.host();
+    Ok((status == StatusCode::OK).then_some(Page {
+        said: page,
+        answered_at_home: answered_at_home && (is_elsewhere || clients.is_at_home(came_from)),
+    }))
 }

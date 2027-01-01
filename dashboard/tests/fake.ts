@@ -8,6 +8,8 @@ const WITH_A_PATH = [
   "PATCH /api/logins/{id}",
   "DELETE /api/logins/{id}",
   "DELETE /api/apps/{id}",
+  "POST /api/logins/{id}/sign-in",
+  "POST /api/sign-ins/{id}/keep",
   "PUT /api/profiles/{id}/logins",
   "PUT /api/profiles/{id}/logins/{login}/tools",
 ] as const;
@@ -24,7 +26,9 @@ type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
   logins: Login[];
+  found: Partial<Api.Checked>;
   approval?: Api.Approval;
+  finished?: Api.Finished;
   go: string;
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
 };
@@ -34,10 +38,20 @@ export async function fake(page: Page, given: Partial<Backend>) {
     state: "signed_in",
     profiles: [],
     logins: [],
+    found: {},
     go: "http://localhost:4173/",
     refuse: {},
     ...structuredClone(given),
   };
+  const found = (): Omit<Api.Checked, "url"> => ({
+    needs: "nothing",
+    why_no_page: null,
+    callback: "http://localhost:4173/signed-in",
+    help: null,
+    reusable: [],
+    tools: [],
+    ...backend.found,
+  });
   const requests: { request: string; query: string; body: unknown }[] = [];
   if (backend.state === "signed_in") {
     const localStorage = [{ name: "session", value: SECRET }];
@@ -114,20 +128,47 @@ export async function fake(page: Page, given: Partial<Backend>) {
         backend.profiles.push(made);
         return [201, made];
       }
-      case "POST /api/servers": {
-        const { profile, name, url } = body as Api.NewServer;
-        const id = Math.max(0, ...backend.logins.map(({ id }) => id)) + 1;
-        backend.logins.push({
-          id,
+      case "POST /api/logins/check":
+        return [200, { ...found(), url: new URL((body as Api.Address).url).href } satisfies Api.Checked];
+      case "POST /api/logins": {
+        const { name, url, note, key, profiles } = body as Api.NewLogin;
+        const made: Login = {
+          id: Math.max(0, ...backend.logins.map(({ id }) => id)) + 1,
           name,
           server: new URL(url).origin,
-          kind: "open",
+          tools: found().tools ?? [],
+          kind: key === undefined ? "open" : "key",
+          note,
+          account: null,
+          own_client: false,
+          problem: null,
+        };
+        backend.logins.push(made);
+        for (const profile of backend.profiles) if (profiles.includes(profile.id)) profile.logins.push(start(made.id));
+        return [201, made];
+      }
+      case "POST /api/sign-ins":
+      case "POST /api/logins/{id}/sign-in":
+        return [200, { go: backend.go } satisfies Api.SignInPage];
+      case "POST /api/sign-ins/finish":
+        return backend.finished
+          ? [200, backend.finished]
+          : [422, { error: "This sign-in isn't known anymore. Start it again." }];
+      case "POST /api/sign-ins/{id}/keep": {
+        const { name, account, tools } = backend.finished!;
+        const kept: Api.Login = {
+          id: Math.max(0, ...backend.logins.map(({ id }) => id)) + 1,
+          name,
+          server: "https://mail.example",
+          kind: "sign_in",
+          account,
+          own_client: false,
           note: "",
           problem: null,
-          tools: [],
-        });
-        backend.profiles.find(({ id }) => id === profile)!.logins.push(start(id));
-        return [201];
+          tools: tools ?? [],
+        };
+        backend.logins.push(kept);
+        return [201, kept];
       }
       case "GET /api/approval":
         return backend.approval

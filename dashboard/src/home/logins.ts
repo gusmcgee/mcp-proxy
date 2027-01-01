@@ -3,8 +3,7 @@ import { api, queryClient } from "../api";
 import type * as Api from "../api.gen";
 import { profilesQuery } from "./profiles";
 
-type ComesWithSigningIn = { account?: string | null };
-export type Login = Api.Login & ComesWithSigningIn;
+export type Login = Api.Login;
 export type LoginHere = Login & { on: string[] };
 
 export const PROBLEMS = { sign_in: "Needs sign-in", client_id: "Client ID rejected", no_answer: "Can't reach" };

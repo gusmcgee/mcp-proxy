@@ -58,24 +58,23 @@ function Column({
   logins: LoginHere[];
 }) {
   const names = withoutTheSameStart(logins.map(({ name }) => name));
-  const longest = Math.max(...names.map((name) => name.length));
-  const apart = `minmax(40px, max(48px, ${longest}ch + 12px)) `.repeat(logins.length - 1);
+  const apart = names.slice(1).map((name) => `minmax(40px, max(48px, ${name.length}ch + 12px))`);
   return (
     <div
       data-column
       className={`grid content-start px-3 ${line ? "border-l border-border" : ""} ${wrap ? "wrap-anywhere" : "whitespace-nowrap"}`}
-      style={{ gridTemplateColumns: `${apart} minmax(auto, max-content) minmax(${wrap ? "50%" : 0}, 1fr)` }}
+      style={{ gridTemplateColumns: `minmax(auto, max-content) ${apart.join(" ")} minmax(${wrap ? "50%" : 0}, 1fr)` }}
     >
       <div className="col-span-full grid min-h-6 grid-cols-subgrid items-center">
         {logins.length > 1 &&
           names.map((name) => (
-            <span key={name} className="text-hint text-muted-foreground">
+            <span key={name} className="justify-self-end text-right text-hint text-muted-foreground">
               {name}
             </span>
           ))}
         <span
           data-whole
-          className={`justify-self-start ${logins.length > 1 ? "pl-2.5" : "col-span-full"} ${first ? "font-semibold" : "text-muted-foreground"}`}
+          className={`justify-self-start ${logins.length > 1 ? "ml-2.5" : "col-span-full"} ${first ? "font-semibold" : "text-muted-foreground"}`}
         >
           {title}
         </span>
@@ -102,7 +101,7 @@ function Column({
             <span
               data-whole
               title={row.description || undefined}
-              className="justify-self-start pl-2.5 font-mono text-xs"
+              className="ml-2.5 justify-self-start font-mono text-xs"
             >
               {row.name}
             </span>
@@ -150,7 +149,8 @@ function intoColumns(groups: { title: string; rows: Row[] }[], fit: number) {
   });
 }
 
-const PADDING = 13;
+const PADDING_AND_LINE = 25;
+const TIMES_AS_FAR_FROM_OTHER_NAMES = 1.3;
 
 function useColumnsThatFit() {
   const box = useRef<HTMLDivElement>(null);
@@ -158,10 +158,18 @@ function useColumnsThatFit() {
   useLayoutEffect(() => {
     const names = [...box.current!.querySelectorAll("[data-whole]")];
     const measure = () => {
-      const ends = names.map(
-        (name) => name.getBoundingClientRect().right - name.closest("[data-column]")!.getBoundingClientRect().left,
+      const fromSwitches = [...box.current!.querySelectorAll("li")].map(
+        (row) =>
+          row.lastElementChild!.getBoundingClientRect().left -
+          row.querySelector("[role=switch]")!.getBoundingClientRect().right,
       );
-      setFit(Math.max(1, Math.floor(box.current!.clientWidth / (Math.max(...ends) + PADDING))));
+      const untilNextSwitch = Math.max(PADDING_AND_LINE, TIMES_AS_FAR_FROM_OTHER_NAMES * Math.max(...fromSwitches));
+      const widths = names.map((name) => {
+        const { left } = name.closest("[data-column]")!.firstElementChild!.getBoundingClientRect();
+        const isTool = name.closest("li");
+        return name.getBoundingClientRect().right - left + (isTool ? untilNextSwitch : PADDING_AND_LINE);
+      });
+      setFit(Math.max(1, Math.floor(box.current!.clientWidth / Math.max(...widths))));
     };
     const observer = new ResizeObserver(measure);
     for (const element of [box.current!, ...names]) observer.observe(element);

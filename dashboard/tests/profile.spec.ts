@@ -67,6 +67,21 @@ test("a login shows its server, account, problem and how many tools are on, each
   expect(await left("mail_home", "0 of 14")).toBe(await head("Change"));
 });
 
+test("a problem that you can solve leads to the page where you do", async ({ page }) => {
+  await fake(page, SAMPLE);
+  for (const [name, problem] of [
+    ["mail_work", "Needs sign-in"],
+    ["mail_club", "Client ID rejected"],
+  ] as const) {
+    await page.goto("/");
+    await row(page, name).getByRole("link", { name: problem, exact: true }).click();
+    await expect(page).toHaveURL("/logins");
+  }
+  await page.goto("/");
+  await expect(row(page, "desktop")).toContainText("Can't reach");
+  await expect(row(page, "desktop").getByRole("link")).toHaveCount(0);
+});
+
 test("logins with a problem come first, then by name, and those of one server stay together", async ({ page }) => {
   await fake(page, { logins: LOGINS.toReversed(), profiles: [made("general", PROFILES[0]!.logins.toReversed())] });
   await page.goto("/");
@@ -78,7 +93,7 @@ test("logins with a problem come first, then by name, and those of one server st
 });
 
 test("accounts and problems that no login has take no column", async ({ page }) => {
-  await fake(page, oneMail(undefined, { account: undefined, problem: null }));
+  await fake(page, oneMail(undefined, { account: null, problem: null }));
   await page.goto("/");
   await expect(row(page, "mail_home")).toContainText("7 of 7");
   await expect(profile(page, "general").getByText("Server", { exact: true })).toBeVisible();
@@ -124,13 +139,16 @@ test("logins of one server share a list, with a column of switches each, dimmed 
   expect(await look("mail_home__search_threads")).toBe(1);
 
   const left = async (place: Locator) => (await place.boundingBox())!.x;
+  const right = (place: Locator) => place.evaluate((it) => it.getBoundingClientRect().right);
   const work = await left(tool(page, "mail_work__search_threads"));
   const home = await left(tool(page, "mail_home__search_threads"));
   const name = await left(page.getByText("search_threads"));
   expect(work).toBeLessThan(home);
   expect(name - home).toBeGreaterThan(0);
   expect(name - home).toBeLessThan(home - work);
-  expect(await left(page.getByText("_work", { exact: true }).first())).toBe(work);
+  expect(await right(page.getByText("_work", { exact: true }).first())).toBe(
+    await right(tool(page, "mail_work__search_threads")),
+  );
 
   await button(page, "mail_work").click();
   await expect(page.getByRole("switch")).toHaveCount(0);
@@ -436,6 +454,19 @@ for (const { width, columns } of [
   });
 }
 
+test("the tools stay on the page at every width of the window", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 900 });
+  await fake(page, oneMail());
+  await page.goto("/");
+  await button(page, "mail_home").click();
+  await expect(page.getByRole("switch")).toHaveCount(30);
+  for (let width = 642; width <= 720; width += 2) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  }
+  await expect(page.getByRole("switch")).toHaveCount(30);
+});
+
 test("seven columns are enough where nine fit, because more wouldn't make the list shorter", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await fake(page, { logins: [login("calendar_home")], profiles: [made("general", [inProfile("calendar_home")])] });
@@ -490,7 +521,7 @@ test("in a narrow window, a login takes two lines", async ({ page }) => {
 
 test("in a narrow window, a login with a long address takes two lines too", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 844 });
-  const long = { ...login("mail_work"), account: undefined, server: "http://a-server-at-home:8000" };
+  const long = { ...login("mail_work"), account: null, server: "http://a-server-at-home:8000" };
   const general = made("general", [inProfile("mail_work", ["get_draft", "reply", "trash_thread"])]);
   await fake(page, { logins: [long], profiles: [general] });
   await page.goto("/");
@@ -499,3 +530,43 @@ test("in a narrow window, a login with a long address takes two lines too", asyn
   expect(await height("1 Read, 1 Change, 1 Delete")).toBeLessThan(22);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
+
+for (const { names, width } of [
+  { names: ["open", "second-open_16ch"], width: 1280 },
+  { names: ["first-open-16-ch", "second"], width: 1280 },
+  { names: ["mail_club", "mail_home", "mail_work"], width: 1280 },
+  { names: ["mail_club", "mail_home", "mail_work"], width: 1920 },
+]) {
+  test(`at ${width} pixels, the switches of ${names.join(", ")} are closest to their own tool's name`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const logins = names.map((name, i) => ({ ...login("mail_home"), id: i + 1, name }));
+    const all = logins.map(({ id }) => ({ login: id, tools_on: [] }));
+    await fake(page, { logins, profiles: [made("general", all)] });
+    await page.goto("/");
+    await button(page, names[0]!).click();
+    await expect(page.getByRole("switch")).toHaveCount(30 * names.length);
+    const distances = await page.getByRole("switch").evaluateAll((switches) => {
+      const tools = [...document.querySelectorAll("ul[aria-label] > li > :last-child")];
+      const places = tools.map((name) => name.getBoundingClientRect());
+      return switches.map((one) => {
+        const { left, right, top, bottom } = one.getBoundingClientRect();
+        const inLine = places.filter((name) => name.top < bottom && name.bottom > top);
+        return {
+          own: Math.min(...inLine.map((name) => name.left - right).filter((distance) => distance > 0)),
+          other: Math.min(...inLine.map((name) => left - name.right).filter((distance) => distance > 0)),
+        };
+      });
+    });
+    expect(distances.some(({ other }) => other < Infinity)).toBe(true);
+    expect(distances.filter(({ own, other }) => other < own * 1.25)).toEqual([]);
+
+    const headings = await Promise.all(
+      names.map((name) => page.getByText(name.replace("mail", ""), { exact: true }).last().boundingBox()),
+    );
+    for (const [i, heading] of headings.slice(1).entries()) {
+      expect(heading!.x - headings[i]!.x - headings[i]!.width).toBeGreaterThan(5);
+    }
+  });
+}

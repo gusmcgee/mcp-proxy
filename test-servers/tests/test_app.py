@@ -178,7 +178,6 @@ class TheApp(unittest.TestCase):
     def test_the_backend_reaches_servers_that_only_this_computer_can_reach(self):
         APP.works("up", "--wait")
         secret = APP.set_password(APP.works("logs", "backend"))
-        profile = APP.api("profiles", {"name": "Garden", "logins": []}, secret)["id"]
         for address, family in {
             "127.0.0.1": socket.AF_INET,
             **({"::1": socket.AF_INET6} if has_ipv6() else {}),
@@ -188,7 +187,7 @@ class TheApp(unittest.TestCase):
                 Thread(target=note_what_it_is_asked, args=[server, asked], daemon=True).start()
                 host = f"localhost:{server.getsockname()[1]}"
                 with self.assertRaises(HTTPError) as no_mcp_server:
-                    APP.api("servers", {"url": f"http://{host}/mcp", "name": "notes", "profile": profile}, secret)
+                    APP.api("logins/check", {"url": f"http://{host}/mcp"}, secret)
                 self.assertEqual(no_mcp_server.exception.code, 422)
                 self.assertTrue(asked, no_mcp_server.exception.read().decode())
                 self.assertIn(f"host: {host}\r\n", asked[0])

@@ -1,3 +1,5 @@
+mod moving;
+
 use super::{super::failure::leads_here, *};
 use futures_util::future::join_all;
 use std::{
@@ -11,6 +13,10 @@ fn own_address_in_the_network() -> IpAddr {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
     socket.connect("192.0.2.1:9").unwrap();
     socket.local_addr().unwrap().ip()
+}
+
+fn by_number() -> PlaceOf {
+    Arc::new(|address| Place::of(address.ip()))
 }
 
 #[tokio::test]
@@ -52,7 +58,9 @@ async fn a_name_cant_lead_to_localhost_later() {
     });
     let names = NamesOfOtherMachines {
         look_up,
+        place_of: by_number(),
         may_lead_to: |_| true,
+        elsewhere: Elsewhere::Refused,
     };
     let client = client_with(names, Policy::none()).unwrap();
 
@@ -99,12 +107,13 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
         ("sign-in.home.example", &["192.168.1.6", "fd00::6"]),
     ]);
     let socket = PathBuf::from("/never-used");
-    let clients = Clients::with_names(Some(socket), names.clone()).unwrap();
+    let clients = Clients::with_names(Some(socket), names.clone(), by_number()).unwrap();
     let allows = async |server: &str, address: &str| {
-        clients
-            .for_sign_in(&url(server), &url(address))
-            .await
-            .is_ok()
+        let (server, address) = (url(server), url(address));
+        let answered_at_home =
+            ["mcp.home.example", "192.168.1.5", "[fd00::5]"].contains(&server.host_str().unwrap());
+        let found = clients.for_sign_in(&server, answered_at_home, &address);
+        found.await.is_ok()
     };
     let on_the_internet = ["https://mcp.example/mcp", "https://203.0.113.1/mcp"];
     let at_home = [
@@ -198,6 +207,7 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
             "https://192.168.1.6/",
             false,
         ),
+        ("http://inside.example/", "http://inside.example/", false),
     ] {
         assert_eq!(
             allows(server, address).await,
@@ -206,16 +216,20 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
         );
     }
 
-    let without_localhost = Clients::with_names(None, names).unwrap();
+    let without_localhost = Clients::with_names(None, names, by_number()).unwrap();
     let localhost = url("http://localhost:9000/");
-    let found = without_localhost.for_sign_in(&localhost, &localhost);
+    let found = without_localhost.for_sign_in(&localhost, false, &localhost);
     assert!(found.await.is_err());
 }
 
-fn some_of_each(starts: &[(&str, Option<Place>)], end: u128) -> Vec<(u128, Place)> {
+fn random() -> fastrand::Rng {
     let seed = env::var("TEST_SEED").map_or(1, |seed| seed.parse().unwrap());
     println!("TEST_SEED={seed}");
-    let mut random = fastrand::Rng::with_seed(seed);
+    fastrand::Rng::with_seed(seed)
+}
+
+fn some_of_each(starts: &[(&str, Option<Place>)], end: u128) -> Vec<(u128, Place)> {
+    let mut random = random();
     let first = |start: &str| u128::from(start.parse::<Ipv6Addr>().unwrap());
     let lasts = starts[1..].iter().map(|(next, _)| first(next) - 1);
     let mut all = Vec::new();
@@ -304,9 +318,12 @@ async fn is_refused_when_connecting(server: &str, leads_to_by_then: &[&str]) -> 
         };
         Box::pin(ready(Ok(found.clone())))
     });
-    let clients = Clients::with_names(None, look_up).unwrap();
+    let clients = Clients::with_names(None, look_up, by_number()).unwrap();
     let address = url("https://sign-in.example/");
-    let client = clients.for_sign_in(&url(server), &address).await.unwrap();
+    let answered_at_home = server.contains("192.168.1.5");
+    let server = url(server);
+    let client = clients.for_sign_in(&server, answered_at_home, &address);
+    let client = client.await.unwrap();
     let request = client.get(address).timeout(Duration::from_secs(2));
     format!("{:?}", request.send().await).contains("NotAllowed")
 }
@@ -315,7 +332,8 @@ async fn is_refused_when_connecting(server: &str, leads_to_by_then: &[&str]) -> 
 async fn where_a_name_leads_is_checked_again_when_connecting() {
     let on_the_internet = "https://203.0.113.1/mcp";
     let at_home = "http://192.168.1.5/mcp";
-    let cases: [(_, &[&str], _); 8] = [
+    let on_its_own_host = "https://sign-in.example/mcp";
+    let cases: [(_, &[&str], _); 12] = [
         (on_the_internet, &["203.0.113.2"], false),
         (on_the_internet, &["10.0.0.1"], true),
         (on_the_internet, &["203.0.113.2", "10.0.0.1"], true),
@@ -324,6 +342,10 @@ async fn where_a_name_leads_is_checked_again_when_connecting() {
         (at_home, &["10.0.0.1"], false),
         (at_home, &["169.254.169.254"], true),
         (at_home, &["10.0.0.1", "169.254.169.254"], true),
+        (on_its_own_host, &["203.0.113.2"], false),
+        (on_its_own_host, &["10.0.0.1"], true),
+        (on_its_own_host, &["203.0.113.2", "10.0.0.1"], false),
+        (on_its_own_host, &["169.254.169.254"], true),
     ];
     join_all(cases.map(async |(server, leads_to, refused)| {
         let found = is_refused_when_connecting(server, leads_to).await;

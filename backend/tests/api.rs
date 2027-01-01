@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
 
-fn requests() -> [(&'static str, &'static str, Value); 17] {
+fn requests() -> [(&'static str, &'static str, Value); 20] {
     let password = "made-up-key-password";
     [
         ("GET", "/api/state", Value::Null),
@@ -23,11 +23,6 @@ fn requests() -> [(&'static str, &'static str, Value); 17] {
             "POST",
             "/api/profiles",
             json!({ "name": "a", "logins": [] }),
-        ),
-        (
-            "POST",
-            "/api/servers",
-            json!({ "url": "http://machine.example/mcp", "name": "a", "profile": "a" }),
         ),
         ("PUT", "/api/profiles/{id}/logins", json!({ "logins": [1] })),
         (
@@ -48,6 +43,14 @@ fn requests() -> [(&'static str, &'static str, Value); 17] {
         ),
         ("PATCH", "/api/logins/{id}", json!({ "note": "a" })),
         ("DELETE", "/api/logins/{id}", Value::Null),
+        (
+            "POST",
+            "/api/sign-ins",
+            json!({ "url": "http://machine.example/mcp", "name": "a", "note": "", "profiles": [] }),
+        ),
+        ("POST", "/api/logins/{id}/sign-in", json!({})),
+        ("POST", "/api/sign-ins/finish", json!({ "query": "a=b" })),
+        ("POST", "/api/sign-ins/{id}/keep", Value::Null),
         ("DELETE", "/api/apps/{id}", Value::Null),
         ("GET", "/api/approval", Value::Null),
         (
@@ -87,6 +90,21 @@ fn every_request_is_described_once() {
     }
     let expected = requests().map(|(method, path, _)| (method.into(), path.into()));
     assert_eq!(described, HashSet::from(expected));
+}
+
+#[tokio::test]
+async fn only_signing_in_works_without_the_password() {
+    let proxy = start().await;
+    let for_signing_in = [
+        ("GET", "/api/state"),
+        ("POST", "/api/password"),
+        ("POST", "/api/session"),
+    ];
+    for (method, path, body) in requests() {
+        let works = proxy.api(method, path, &body).await.status != 401;
+        let expected = for_signing_in.contains(&(method, path));
+        assert_eq!(works, expected, "{method} {path}");
+    }
 }
 
 #[tokio::test]

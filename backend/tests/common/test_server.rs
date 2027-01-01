@@ -181,7 +181,7 @@ impl TestServer {
         self.set("silent", &json!(false)).await;
     }
 
-    pub(super) async fn set(&self, what: &str, value: &Value) {
+    pub async fn set(&self, what: &str, value: &Value) {
         let url = format!("http://{}/{what}", self.address);
         let done = reqwest::Client::new()
             .post(url)

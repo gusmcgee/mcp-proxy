@@ -5,7 +5,8 @@ import { Dialog } from "../components/dialog";
 import { Field } from "../components/field";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
-import { KeyField, UrlField } from "./fields";
+import { HeaderField, KeyField, UrlField } from "./fields";
+import { asOwnClient, Callback, ClientFields, NO_CLIENT } from "./own-client";
 
 export type Question = "note" | "access" | "delete";
 
@@ -13,8 +14,11 @@ export const ACCESS = {
   key: { action: "Change key", title: "Change the key of", asks: "New key" },
   address: { action: "Change address", title: "Change the address of", asks: "New address" },
   open: { action: "Add key", title: "Add a key to", asks: "Key" },
-  sign_in: undefined,
+  sign_in: { action: "Change client ID", title: "Change the client ID of", asks: "New client ID" },
 };
+
+export const signInAgain = (id: number, body: Api.SignInAgain) =>
+  api("POST /api/logins/{id}/sign-in", { path: { id }, body });
 
 const LIST = new Intl.ListFormat("en-GB");
 
@@ -23,17 +27,27 @@ export function Actions({
   profiles,
   asking,
   onAsk,
+  onSignIn,
 }: {
   login: Login;
   profiles: Api.Profile[];
   asking?: Question;
   onAsk: (question?: Question) => void;
+  onSignIn: () => void;
 }) {
   const [newNote, setNewNote] = useState("");
   const [newAccess, setNewAccess] = useState("");
+  const [header, setHeader] = useState("");
+  const [typed, setTyped] = useState(NO_CLIENT);
   const access = ACCESS[kind];
   const path = { id };
   const change = (body: Api.ChangedLogin) => api("PATCH /api/logins/{id}", { path, body }).finally(reload);
+
+  async function changeAccess() {
+    if (kind === "sign_in") return location.assign((await signInAgain(id, { own_client: asOwnClient(typed) })).go);
+    if (kind === "address") return change({ url: newAccess });
+    return change({ key: newAccess, ...(header && { key_header: header }) });
+  }
 
   function askForNote() {
     setNewNote(note);
@@ -42,6 +56,8 @@ export function Actions({
 
   function forgetAccess() {
     setNewAccess("");
+    setHeader("");
+    setTyped(NO_CLIENT);
     onAsk();
   }
 
@@ -49,7 +65,8 @@ export function Actions({
     <>
       <Menu label={`More for ${name}`}>
         <MenuItem onPick={askForNote}>Change note</MenuItem>
-        {kind !== "open" && access && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
+        {kind === "sign_in" && <MenuItem onPick={onSignIn}>Sign in again</MenuItem>}
+        {kind !== "open" && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
         <MenuItem onPick={() => onAsk("delete")}>Delete</MenuItem>
       </Menu>
       <Dialog
@@ -61,21 +78,25 @@ export function Actions({
       >
         <Field label="Note to apps" value={newNote} onValue={setNewNote} autoComplete="off" />
       </Dialog>
-      {access && (
-        <Dialog
-          open={asking === "access"}
-          title={`${access.title} ${name}`}
-          action={access.action}
-          change={() => change(kind === "address" ? { url: newAccess } : { key: newAccess })}
-          onClose={forgetAccess}
-        >
-          {kind === "address" ? (
-            <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
-          ) : (
-            <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
-          )}
-        </Dialog>
-      )}
+      <Dialog
+        open={asking === "access"}
+        title={`${access.title} ${name}`}
+        action={kind === "sign_in" ? "Sign in" : access.action}
+        change={changeAccess}
+        onClose={forgetAccess}
+      >
+        {kind === "sign_in" ? (
+          <>
+            <Callback address={`${location.origin}/signed-in`} />
+            <ClientFields labelBeside typed={typed} onTyped={(change) => setTyped({ ...typed, ...change })} />
+          </>
+        ) : kind === "address" ? (
+          <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
+        ) : (
+          <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
+        )}
+        {kind === "open" && <HeaderField value={header} onValue={setHeader} />}
+      </Dialog>
       <Dialog
         open={asking === "delete"}
         title={`Delete ${name}?`}
@@ -86,6 +107,7 @@ export function Actions({
         <p>
           <Leaves profiles={profiles.map(({ name }) => name)} />
           {kind === "key" && " Its key is deleted too."}
+          {kind === "sign_in" && " Its sign-in is deleted too."}
         </p>
       </Dialog>
     </>

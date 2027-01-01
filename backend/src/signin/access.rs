@@ -1,4 +1,4 @@
-use super::oauth::{SignIn, Tokens, Wrong, renew};
+use super::oauth::{Asked, SignIn, Tokens, Wrong, renew};
 use crate::{
     api::App,
     clock,
@@ -115,19 +115,43 @@ impl<'a> Access<'a> {
 }
 
 async fn ask_for_it_next_time(store: &Store, login: i64, scope: &str) -> anyhow::Result<()> {
-    while let Some((mut sign_in, version)) = store.sign_in(login).await? {
-        let more = &mut sign_in.asked.more;
-        let before = more.len();
+    let add = |Asked { more, untried, .. }: &mut Asked| {
         for scope in scope.split_ascii_whitespace() {
-            if more.len() < MOST_SCOPES && !more.iter().any(|it| it == scope) {
-                more.push(scope.to_owned());
+            let is_known = more.iter().chain(&*untried).any(|it| it == scope);
+            if !is_known && more.len() + untried.len() < MOST_SCOPES {
+                untried.push(scope.to_owned());
             }
         }
-        if more.len() == before || store.save_sign_in(login, version, &sign_in).await? {
+    };
+    change_what_is_asked(store, login, add).await?;
+    Ok(())
+}
+
+pub async fn stop_asking_for(
+    store: &Store,
+    login: i64,
+    refused: &[String],
+) -> anyhow::Result<bool> {
+    let leave_out = |asked: &mut Asked| asked.untried.retain(|scope| !refused.contains(scope));
+    change_what_is_asked(store, login, leave_out).await
+}
+
+async fn change_what_is_asked(
+    store: &Store,
+    login: i64,
+    change: impl Fn(&mut Asked),
+) -> anyhow::Result<bool> {
+    while let Some((mut sign_in, version)) = store.sign_in(login).await? {
+        let before = sign_in.asked.clone();
+        change(&mut sign_in.asked);
+        if sign_in.asked == before {
             break;
         }
+        if store.save_sign_in(login, version, &sign_in).await? {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 async fn ready(app: &Arc<App>, mut login: Login) -> Result<Login, Failure> {
@@ -272,7 +296,7 @@ impl From<Wrong> for Failure {
         match wrong {
             Wrong::NoAnswer => Self::Unreachable,
             Wrong::ClientId => Self::ClientId,
-            Wrong::Ended | Wrong::Declined | Wrong::Forged => Self::SignIn,
+            Wrong::Ended | Wrong::Declined | Wrong::Permissions | Wrong::Forged => Self::SignIn,
             Wrong::Unusable(_) => Self::Unusable,
         }
     }

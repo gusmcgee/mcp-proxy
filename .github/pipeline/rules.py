@@ -285,12 +285,12 @@ def merge_base(repo, base, head):
     return git(repo, "merge-base", base, head).strip()
 
 
+def read(repo, commit, path):
+    return git(repo, "show", f"{commit}:{path}") if git(repo, "ls-tree", commit, "--", path) else ""
+
+
 def load(repo, base, head, config, body, issues):
     start = merge_base(repo, base, head)
-
-    def read(commit, path):
-        return git(repo, "show", f"{commit}:{path}") if git(repo, "ls-tree", commit, "--", path) else ""
-
     files = []
     fields = iter(git(repo, "diff", "--raw", "-z", "-M", "--no-abbrev", start, head).split("\0"))
     for info in fields:
@@ -304,13 +304,13 @@ def load(repo, base, head, config, body, issues):
         if not is_picture(repo, [start, head], f.paths):
             f.added, f.removed = changed_lines(git(repo, *DIFF_THAT_HIDES_NOTHING, "-U0", start, head, "--", *f.paths))
         if any(matches(path, config["examples"]) for path in f.paths) and not f.link:
-            f.before = read(start, f.old_path or f.path)
-            f.after = read(head, f.path)
+            f.before = read(repo, start, f.old_path or f.path)
+            f.after = read(repo, head, f.path)
         files.append(f)
 
     def checks(commit):
         try:
-            found = json.loads(read(commit, config["checks"]))
+            found = json.loads(read(repo, commit, config["checks"]))
             return found if isinstance(found, list) else None
         except ValueError:
             return None
@@ -319,8 +319,8 @@ def load(repo, base, head, config, body, issues):
         files,
         body,
         issues,
-        read_list(read(start, config["not_built_yet"])),
-        read_list(read(head, config["not_built_yet"])),
+        read_list(read(repo, start, config["not_built_yet"])),
+        read_list(read(repo, head, config["not_built_yet"])),
         checks(start),
         checks(head),
         test_names(repo, head, config),

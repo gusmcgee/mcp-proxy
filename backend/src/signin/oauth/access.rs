@@ -1,6 +1,6 @@
 use super::{
-    Account, AuthServer, Client, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN, SecretIn, Wrong,
-    account::who_signed_in, allowed, ask_and_wait, text,
+    Account, AuthServer, Client, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN, Said, SecretIn, Wrong,
+    account::who_signed_in, allowed, ask_and_wait, discover, text,
 };
 use crate::{access::unguessable, clock, upstream::Clients};
 use axum::http::{
@@ -49,6 +49,8 @@ const NO_ACCESS: Wrong = Wrong::Unusable("This server's sign-in gave no access t
 pub struct Asked {
     pub scopes: Vec<String>,
     pub more: Vec<String>,
+    #[serde(default)]
+    pub untried: Vec<String>,
     pub extra: Vec<(String, String)>,
 }
 
@@ -150,19 +152,36 @@ impl Once {
         page
     }
 
+    pub fn can_be_from_there(&self, answer: &Answer) -> bool {
+        match &answer.issuer {
+            Some(issuer) => *issuer == self.server.issuer,
+            None => !self.server.sends_issuer,
+        }
+    }
+
     pub(super) fn asks_who(&self) -> bool {
         self.scopes().contains(&"openid")
     }
 
     fn scopes(&self) -> Vec<&str> {
-        let Asked { scopes, more, .. } = &self.asked;
+        let Asked {
+            scopes,
+            more,
+            untried,
+            ..
+        } = &self.asked;
         let first = if scopes.is_empty() {
             &self.server.scopes
         } else {
             scopes
         };
         let mut all: Vec<&str> = Vec::new();
-        for (scopes, goes_alone) in [(first, true), (more, true), (&self.server.also, false)] {
+        for (scopes, goes_alone) in [
+            (first, true),
+            (more, true),
+            (untried, true),
+            (&self.server.also, false),
+        ] {
             let fits = goes_alone || !all.is_empty();
             for scope in scopes.iter().filter(|_| fits) {
                 if !all.contains(&scope.as_str()) {
@@ -181,15 +200,12 @@ pub async fn exchange(
     answer: &Answer,
 ) -> Result<SignIn, Wrong> {
     let at = &once.server;
-    let is_from_there = match &answer.issuer {
-        Some(issuer) => *issuer == at.issuer,
-        None => !at.sends_issuer,
-    };
-    if !is_from_there {
+    if !once.can_be_from_there(answer) {
         return Err(Wrong::Forged);
     }
     let code = match (&answer.error, &answer.code) {
         (Some(error), _) if error == "access_denied" => return Err(Wrong::Declined),
+        (Some(error), _) if error == "invalid_scope" => return Err(Wrong::Permissions),
         (None, Some(code)) if !code.is_empty() => code,
         _ => return Err(NOT_FINISHED),
     };
@@ -203,10 +219,12 @@ pub async fn exchange(
     let tokens = tokens(&answer).ok_or(NO_ACCESS)?;
     let access = tokens.access.expose_secret();
     let account = who_signed_in(clients, server, once, &answer, access).await?;
+    let mut asked = once.asked.clone();
+    asked.more.append(&mut asked.untried);
     Ok(SignIn {
         server: at.clone(),
         client: once.client.clone(),
-        asked: once.asked.clone(),
+        asked,
         tokens,
         account,
     })
@@ -218,12 +236,27 @@ pub async fn renew(clients: &Clients, server: &Url, now: &SignIn) -> Result<Toke
         ("grant_type", "refresh_token"),
         ("refresh_token", old.expose_secret()),
     ];
-    let answer = ask_for_access(clients, server, &now.server, &now.client, &form).await?;
+    let at = where_to_renew(clients, server, &now.server).await?;
+    let answer = ask_for_access(clients, server, &at, &now.client, &form).await?;
     let new = tokens(&answer).ok_or(Wrong::Ended)?;
     Ok(Tokens {
         refresh: new.refresh.or_else(|| Some(old.clone())),
         ..new
     })
+}
+
+async fn where_to_renew(
+    clients: &Clients,
+    server: &Url,
+    saved: &AuthServer,
+) -> Result<AuthServer, Wrong> {
+    let allowed = allowed(clients, server, saved.answered_at_home, &saved.token).await;
+    let Err(not_allowed) = allowed else {
+        return Ok(saved.clone());
+    };
+    let now = discover(clients, server).await?;
+    now.filter(|now| now.issuer == saved.issuer)
+        .ok_or(not_allowed)
 }
 
 async fn ask_for_access(
@@ -233,11 +266,15 @@ async fn ask_for_access(
     client: &Client,
     fields: &[(&str, &str)],
 ) -> Result<Value, Wrong> {
-    let request = allowed(clients, server, &at.token)
+    let request = allowed(clients, server, at.answered_at_home, &at.token)
         .await?
         .post(at.token.clone());
     let request = with_client(request, at, client, fields);
-    let (status, answer) = ask_and_wait(request, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN).await?;
+    let Said {
+        status,
+        page: answer,
+        ..
+    } = ask_and_wait(request, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN).await?;
     let refuses = [
         StatusCode::BAD_REQUEST,
         StatusCode::UNAUTHORIZED,
@@ -246,6 +283,7 @@ async fn ask_for_access(
     match text(&answer, "error") {
         Some(error) if ONLY_FOR_NOW.contains(&error) => Err(Wrong::NoAnswer),
         Some("invalid_client") if !client.registered => Err(Wrong::ClientId),
+        Some("invalid_scope") => Err(Wrong::Permissions),
         Some(_) => Err(Wrong::Ended),
         None if status.is_success() && answer.is_object() => Ok(answer),
         None if refuses.contains(&status) => Err(Wrong::Ended),

@@ -34,6 +34,20 @@ impl Store {
         Ok(saved.rows_affected() == 1)
     }
 
+    pub async fn replace_sign_in(&self, login: i64, new: &SignIn) -> anyhow::Result<Option<i32>> {
+        let access_version = sqlx::query_scalar(
+            "update logins
+             set sign_in_encrypted = $2, sign_in_version = sign_in_version + 1,
+                 access_version = access_version + 1, problem = null
+             where id = $1 returning access_version",
+        )
+        .bind(login)
+        .bind(self.seal_sign_in(login, new)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(access_version)
+    }
+
     pub(super) fn seal_sign_in(&self, login: i64, sign_in: &SignIn) -> anyhow::Result<Vec<u8>> {
         self.encrypt_for(login, &serde_json::to_string(sign_in)?)
     }

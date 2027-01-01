@@ -182,7 +182,7 @@ async fn it_asks_for_what_is_needed() {
         let wanted = Wanted {
             scopes: list(by_hand),
             more: list(more),
-            extra: vec![],
+            ..Wanted::default()
         };
         let once = Once::new(found.clone(), client_at(&at, None), wanted, url(BACK)).unwrap();
         let asks = asks(&once.page());
@@ -279,13 +279,15 @@ async fn everything_that_was_agreed_is_kept() {
             registered,
             ..client_at(&at, Some(&at.key("secret")))
         };
-        let wanted = Wanted {
+        let mut wanted = Wanted {
             scopes: vec![at.own("all")],
             more: vec![at.own("more")],
+            untried: vec![at.own("new")],
             extra: vec![("team".into(), at.own("a"))],
         };
         let once = Once::new(server.clone(), client, wanted.clone(), url(BACK)).unwrap();
         let found = signed_in(&at, &once).await.unwrap();
+        wanted.more.append(&mut wanted.untried);
         assert_eq!((&found.server, &found.asked), (&server, &wanted));
         assert_eq!(
             (&found.client.issuer, &found.client.id),
@@ -436,6 +438,7 @@ async fn a_refusal_says_what_helps() {
         (None, Some("server_error")),
         (None, None),
         (Some(""), None),
+        (Some("x"), Some("invalid_target")),
         (Some("x"), Some("invalid_scope")),
     ] {
         let answer = Answer {
@@ -446,12 +449,18 @@ async fn a_refusal_says_what_helps() {
         let wrong = exchange(&at.clients, &at.server(), &once, &answer)
             .await
             .unwrap_err();
-        assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
+        if error == Some("invalid_scope") {
+            assert_eq!(wrong, Wrong::Permissions);
+        } else {
+            assert!(matches!(wrong, Wrong::Unusable(_)), "{wrong:?}");
+        }
     }
     assert!(at.asked().is_empty());
 
     at.answers("/token", 400, "{\"error\":\"invalid_grant\"}");
     assert_eq!(signed_in(&at, &once).await.unwrap_err(), Wrong::Ended);
+    at.answers("/token", 400, "{\"error\":\"invalid_scope\"}");
+    assert_eq!(signed_in(&at, &once).await.unwrap_err(), Wrong::Permissions);
     at.answers("/token", 401, "{\"error\":\"invalid_client\"}");
     assert_eq!(signed_in(&at, &once).await.unwrap_err(), Wrong::ClientId);
     at.answers("/token", 502, "{\"error\":\"invalid_client\"}");

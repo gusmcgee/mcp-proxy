@@ -16,7 +16,7 @@ use reqwest::{RequestBuilder, Response};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 use tokio::time::timeout;
 use url::Url;
 
@@ -40,6 +40,8 @@ pub struct AuthServer {
     pub prompts: Vec<String>,
     pub needs_secret: bool,
     pub secret_in: SecretIn,
+    #[serde(default)]
+    pub answered_at_home: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -63,6 +65,7 @@ pub enum Wrong {
     Ended,
     ClientId,
     Declined,
+    Permissions,
     Forged,
     Unusable(&'static str),
 }
@@ -92,12 +95,16 @@ pub async fn register(
         "response_types": ["code"],
         "token_endpoint_auth_method": way_in,
     });
-    let request = allowed(clients, server, address)
+    let request = allowed(clients, server, at.answered_at_home, address)
         .await?
         .post(address.clone())
         .header(CONTENT_TYPE, JSON)
         .body(about_us.to_string());
-    let (status, answer) = ask(request).await?;
+    let Said {
+        status,
+        page: answer,
+        ..
+    } = ask(request).await?;
     match text(&answer, "client_id") {
         Some(id) if status.is_success() => Ok(Client {
             issuer: at.issuer.clone(),
@@ -114,31 +121,39 @@ pub async fn register(
 async fn allowed<'a>(
     clients: &'a Clients,
     server: &Url,
+    answered_at_home: bool,
     address: &Url,
 ) -> Result<&'a reqwest::Client, Wrong> {
-    let client = clients.for_sign_in(server, address).await;
+    let client = clients.for_sign_in(server, answered_at_home, address).await;
     client.map_err(|_| {
         Wrong::Unusable("This server's sign-in leads to an address that it may not lead to.")
     })
 }
 
-async fn ask(request: RequestBuilder) -> Result<(StatusCode, Value), Wrong> {
+struct Said {
+    status: StatusCode,
+    page: Value,
+    came_from: Option<SocketAddr>,
+}
+
+async fn ask(request: RequestBuilder) -> Result<Said, Wrong> {
     ask_and_wait(request, LONGEST_WAIT).await
 }
 
-async fn ask_and_wait(
-    request: RequestBuilder,
-    longest: Duration,
-) -> Result<(StatusCode, Value), Wrong> {
+async fn ask_and_wait(request: RequestBuilder, longest: Duration) -> Result<Said, Wrong> {
     let asked = async {
         let answer = request.header(ACCEPT, JSON).send().await.ok()?;
-        let status = answer.status();
+        let (status, came_from) = (answer.status(), answer.remote_addr());
         let body = read(answer).await?;
-        Some((status, serde_json::from_slice(&body).unwrap_or_default()))
+        Some(Said {
+            status,
+            page: serde_json::from_slice(&body).unwrap_or_default(),
+            came_from,
+        })
     };
     let answered = timeout(longest, asked).await.ok().flatten();
     answered
-        .filter(|(status, _)| !is_only_for_now(*status))
+        .filter(|said| !is_only_for_now(said.status))
         .ok_or(Wrong::NoAnswer)
 }
 

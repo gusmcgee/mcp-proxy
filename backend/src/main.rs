@@ -15,6 +15,7 @@ use backend::{
     forward, http, sessions,
     settings::{self, Addresses, Settings},
     signin::access::ServerAccess,
+    signin::flow::SignIns,
     store::Store,
     tools::ToolLists,
     upstream::Clients,
@@ -79,6 +80,7 @@ async fn serve() -> anyhow::Result<()> {
         addresses,
         store,
         lists: ToolLists::default(),
+        sign_ins: SignIns::default(),
         access: ServerAccess::default(),
     });
     tokio::spawn(delete_expired_every_day(app.clone()));

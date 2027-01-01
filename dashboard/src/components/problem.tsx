@@ -10,7 +10,7 @@ function Sign() {
   );
 }
 
-export function Warning({ children }: { children: string }) {
+export function Warning({ children }: { children: ReactNode }) {
   return (
     <span className="flex gap-2 text-problem">
       <Sign />

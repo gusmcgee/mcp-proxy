@@ -131,7 +131,7 @@ test("a profile without logins or apps says what to do", async ({ page }) => {
   );
   await expect(profile(page, "general")).toContainText("No logins yet.");
   await profile(page, "general").getByRole("link", { name: "Add one" }).click();
-  await expect(page.getByRole("heading", { name: "Add server" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New login" })).toBeVisible();
 });
 
 test("an app shows when it was last used: the time if that's today, and the year if it isn't this one", async ({
@@ -253,7 +253,8 @@ for (const width of [1280, 390]) {
       server: `https://${"maps".repeat(15)}${i >> 1}.example`,
       tools,
       account: `${"sam".repeat(30)}@maps.example`,
-      kind: "key" as const,
+      kind: "sign_in" as const,
+      own_client: false,
       note: "",
       problem: "client_id" as const,
     }));

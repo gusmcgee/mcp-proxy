@@ -4,6 +4,7 @@ import os
 import secrets
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 from subprocess import run
 
@@ -73,6 +74,37 @@ del ANSWERS["properties"]["answers"]["maxItems"]
 del SORTED["properties"]["findings"]["maxItems"]
 
 
+def libraries(lock, text):
+    if not text:
+        return []
+    if lock.endswith("Cargo.lock"):
+        packages = [(package["name"], package) for package in tomllib.loads(text).get("package", [])]
+    else:
+        packages = [
+            (path.rpartition("node_modules/")[2], package) for path, package in json.loads(text)["packages"].items()
+        ]
+    return [
+        (name, package.get("version", ""), package.get("source") or package.get("resolved") or "no named place")
+        for name, package in packages
+    ]
+
+
+def without_version(version, place):
+    return place.removesuffix(f"-{version}.tgz")
+
+
+def libraries_from_elsewhere(repo, gate, lock):
+    known = {
+        (name, without_version(version, place))
+        for name, version, place in libraries(lock, rules.read(repo, gate["start"], lock))
+    }
+    return [
+        f"{lock}: {name} {version} from {place}"
+        for name, version, place in libraries(lock, rules.read(repo, gate["commit"], lock))
+        if (name, without_version(version, place)) not in known
+    ]
+
+
 def read_change(repo, gate, config):
     changed = rules.git(repo, "diff", "--name-only", "--no-renames", "-z", gate["start"], gate["commit"])
     names = [name for name in changed.split("\0") if name]
@@ -88,6 +120,11 @@ def read_change(repo, gate, config):
         change += (
             "\nAlso changed, but too long to show here. A tool should have made them. Look at one if the change gives you a reason to:\n"
             + "\n".join(hidden)
+        )
+    locks = [name for name in hidden if Path(name).name in ("Cargo.lock", "package-lock.json")]
+    if found := [line for lock in locks for line in libraries_from_elsewhere(repo, gate, lock)]:
+        change += "\n\nLibraries that are new in a lock file, or come from another place than before:\n" + "\n".join(
+            found
         )
     if pictures:
         change += "\n\nPictures. You can open those that are still there:\n" + "\n".join(pictures)
