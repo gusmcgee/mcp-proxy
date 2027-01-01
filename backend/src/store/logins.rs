@@ -6,6 +6,7 @@ use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use url::Url;
 
+#[derive(Clone)]
 pub struct Login {
     pub id: i64,
     pub label: String,
