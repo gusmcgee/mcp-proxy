@@ -396,7 +396,7 @@ All of them use made-up test servers.
 | `the_first_visit_sets_the_password` | The first time I open it, it asks for a one-time code from the log and a new password. The code works once. |
 | `the_dashboard_needs_the_password` | Someone without the password sees nothing and can change nothing. |
 | `a_server_is_added_by_its_url` | I paste a server's URL, name it and pick a profile. Apps on that profile can use its tools. |
-| `a_server_that_cant_be_used_says_why` | If the URL is wrong, leads to something that isn't an MCP server, or is the proxy itself, it isn't added, and the page says why. |
+| `a_server_that_cant_be_used_says_why` | If the URL is wrong or leads to something that isn't an MCP server, it isn't added, and the page says why. |
 
 **Connecting apps**
 

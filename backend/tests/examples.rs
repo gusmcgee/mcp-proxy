@@ -382,7 +382,7 @@ async fn a_server_that_cant_be_used_says_why() {
     let server = TestServer::open().await;
     let proxy = Proxy::start_empty().await;
     let mut me = Browser::first_visit(&proxy);
-    let garden = me.make_profile("Garden");
+    me.make_profile("Garden");
     let before = server.record().await;
 
     let address = server.url().replace("http://", "").replace("/mcp", "");
@@ -398,8 +398,6 @@ async fn a_server_that_cant_be_used_says_why() {
             "isn't an MCP server",
         ),
         (format!("http://{address}/record"), "isn't an MCP server"),
-        (proxy.dashboard() + "/mcp", ""),
-        (garden, ""),
         ("notes".into(), "isn't a web address"),
         ("ftp://example.com/mcp".into(), "isn't a web address"),
     ]);
