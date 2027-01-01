@@ -1,9 +1,12 @@
+x-image: &image
+  image: mcp-proxy-try-test-server
+  build: test-servers
+  pull_policy: build
+  init: true
+
 services:
   test-server: &test-server
-    image: mcp-proxy-try-test-server
-    build: test-servers
-    pull_policy: build
-    init: true
+    <<: *image
     environment:
       ACCOUNTS: '{"made-up-key-work": "work", "made-up-key-home": "home"}'
     ports:
@@ -24,5 +27,58 @@ services:
     ports:
       - 127.0.0.1:8813:8000
 
+  sign-in-server:
+    <<: *image
+    environment:
+      SIGN_IN: |
+        {
+          "mcp": "http://localhost:8814/mcp",
+          "pages": "http://localhost:8815",
+          "password": "made-up-key-password",
+          "appsRegisterThemselves": true,
+          "who": "IdToken",
+          "renewalWorksOnce": true,
+          "sendsIssuer": true,
+          "canAskForTheAccount": true,
+          "anyoneListsTools": false,
+          "scopeForSend": null
+        }
+    network_mode: service:dashboard
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8814/record').catch(() => process.exit(1))"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
+  client-id-server:
+    <<: *image
+    environment:
+      SIGN_IN: |
+        {
+          "mcp": "http://localhost:8816/mcp",
+          "pages": "http://localhost:8817",
+          "password": "made-up-key-password",
+          "appsRegisterThemselves": false,
+          "who": "Nobody",
+          "renewalWorksOnce": false,
+          "sendsIssuer": false,
+          "canAskForTheAccount": false,
+          "anyoneListsTools": false,
+          "scopeForSend": null
+        }
+    network_mode: service:dashboard
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8816/record').catch(() => process.exit(1))"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+
   localhost:
     network_mode: service:dashboard
+
+  dashboard:
+    ports:
+      - 127.0.0.1:8814:8814
+      - 127.0.0.1:8815:8815
+      - 127.0.0.1:8816:8816
+      - 127.0.0.1:8817:8817

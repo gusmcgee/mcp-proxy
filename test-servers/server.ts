@@ -11,7 +11,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { signInPages, type SignInPages } from "./sign-in.ts";
+import { type Setting, signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
 
@@ -166,7 +166,10 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 
 if (import.meta.main) {
   const { ACCOUNTS = "{}", ASKS, ROUTES, SIGN_IN } = process.env;
-  const signIn = SIGN_IN ? signInPages(JSON.parse(SIGN_IN)) : undefined;
-  testServer(JSON.parse(ACCOUNTS), { asks: !!ASKS, routes: !!ROUTES }, signIn).listen(8000);
-  signIn?.server.listen(8001);
+  const setting: Setting | undefined = SIGN_IN && JSON.parse(SIGN_IN);
+  const signIn = setting && signInPages(setting);
+  const port = (address: string) => Number(new URL(address).port);
+  const server = testServer(JSON.parse(ACCOUNTS), { asks: !!ASKS, routes: !!ROUTES }, signIn);
+  server.listen(setting ? port(setting.mcp) : 8000);
+  if (setting) signIn!.server.listen(port(setting.pages));
 }

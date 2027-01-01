@@ -69,6 +69,21 @@ claude mcp add --transport http mcp-proxy-try http://localhost:8811/p/try/mcp --
 
 Ask Claude Code to send one message from work and one from home. `http://localhost:8812/record` shows which account each of them really used.
 
+Two more test servers have a page to sign in on. Add them under "New login". On both pages the password is `made-up-key-password`, and the accounts are `work` and `home`:
+
+| Address | What it's like |
+|---|---|
+| `http://localhost:8814/mcp` | Says who signed in, and asks which account you want each time |
+| `http://localhost:8816/mcp` | Wants a client ID of your own, and can't say who signed in. It hands over the same account again until you open `http://localhost:8817/sign-out` |
+
+For the second one, this makes the client ID `made-by-hand` with the secret `made-up-key-client-secret`:
+
+```sh
+curl http://localhost:8816/enter-app --data '{"id": "made-by-hand", "secret": "made-up-key-client-secret", "callback": "http://localhost:8810/signed-in"}'
+```
+
+Both forget all of this when they stop, so you then sign in again. `http://localhost:8814/record` and `http://localhost:8816/record` show which account each call used.
+
 If something doesn't work, `docker compose -f test-servers/try.yaml ps --all` shows which part doesn't run, and `logs` in place of `ps --all` shows why. `Exited (0)` is right for `secrets`, `database-user` and `seed`. If you can't tell, delete the copy and start it again.
 
 To delete the copy and its data:
