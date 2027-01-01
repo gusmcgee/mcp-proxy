@@ -306,6 +306,7 @@ fn follow_on_same_server(attempt: Attempt) -> Action {
 mod tests {
     use super::{super::failure::leads_here, *};
     use std::{
+        env,
         net::UdpSocket,
         sync::atomic::{AtomicUsize, Ordering::SeqCst},
     };
@@ -511,6 +512,9 @@ mod tests {
 
     #[test]
     fn every_address_has_its_place() {
+        let seed = env::var("TEST_SEED").map_or(1, |seed| seed.parse().unwrap());
+        println!("TEST_SEED={seed}");
+        let mut random = fastrand::Rng::with_seed(seed);
         for (first, last, place) in [
             ("0.0.0.0", "0.255.255.255", Place::Nowhere),
             ("1.0.0.0", "9.255.255.255", Place::Internet),
@@ -532,7 +536,8 @@ mod tests {
         ] {
             let [first, last] =
                 [first, last].map(|end| u32::from(end.parse::<Ipv4Addr>().unwrap()));
-            for number in [first, first.midpoint(last), last] {
+            let some = (0..50).map(|_| random.u32(first..=last));
+            for number in [first, last].into_iter().chain(some) {
                 let [high, low] = [number >> 16, number & 0xffff];
                 for form in [
                     Ipv4Addr::from(number).to_string(),

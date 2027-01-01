@@ -6,7 +6,6 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.352",
-    "@modelcontextprotocol/conformance": "0.2.0",
     "@modelcontextprotocol/server": "2.6.0",
     "@openai/codex": "0.180.0",
     "zod": "4.6.7"

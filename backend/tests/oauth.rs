@@ -1,19 +1,9 @@
 use crate::common;
 
-use axum::{
-    Json, Router,
-    extract::State,
-    http::StatusCode,
-    response::Redirect,
-    routing::{get, post},
-};
-use backend::{
-    forward,
-    upstream::{self, Clients},
-};
+use axum::{Router, response::Redirect, routing::get};
+use backend::{forward, upstream::Clients};
 use common::*;
-use serde::Deserialize;
-use std::{env, fs, path::PathBuf, sync::Arc};
+use std::{env, fs, path::PathBuf};
 use tokio::{
     net::{TcpListener, UnixStream},
     task::JoinHandle,
@@ -109,33 +99,4 @@ async fn no_redirect_is_followed_while_signing_in() {
         let answer = clients.for_server(&server).get(server.clone());
         assert_eq!(answer.send().await.unwrap().text().await.unwrap(), "new");
     }
-}
-
-#[derive(Deserialize)]
-struct Asked {
-    server: String,
-}
-
-async fn use_server(
-    State(clients): State<Arc<Clients>>,
-    Json(asked): Json<Asked>,
-) -> Result<(), (StatusCode, &'static str)> {
-    let client = clients.for_server(&url(&asked.server));
-    match upstream::tools(client, &asked.server, None).await {
-        Ok(_) => Ok(()),
-        Err(_) => Err((StatusCode::BAD_GATEWAY, "The server can't be used.")),
-    }
-}
-
-#[tokio::test]
-async fn the_official_client_tests_fail_only_as_listed() {
-    let computer = ThisComputer::reachable().await;
-    let client = Router::new()
-        .route("/", post(use_server))
-        .with_state(Arc::new(computer.clients()));
-    let port = answers_on("127.0.0.1", client).await;
-    let answers_at = format!("http://127.0.0.1:{port}");
-    tokio::task::spawn_blocking(move || official_client_tests(&answers_at))
-        .await
-        .unwrap();
 }

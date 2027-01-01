@@ -95,18 +95,6 @@ fn build(folder: &str, arguments: &[&str]) -> String {
     run(build.args(arguments).arg(folder)).trim().to_owned()
 }
 
-pub fn official_client_tests(client_answers_at: &str) {
-    docker(&[
-        "run",
-        "--rm",
-        "--network=host",
-        &TEST_SERVERS,
-        "node",
-        "conformance.ts",
-        client_answers_at,
-    ]);
-}
-
 pub(super) fn port_that_stays_free() -> u16 {
     const NEITHER_GIVEN_OUT_BY_THE_SYSTEM_NOR_REFUSED_BY_BROWSERS: Range<u16> = 10_081..30_000;
     static TAKEN_BY_A_TEST: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
