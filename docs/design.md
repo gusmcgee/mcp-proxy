@@ -128,6 +128,7 @@ sequenceDiagram
 - Adding a login turns on only the tools its server labels read-only. If there's no list from that server yet, this happens when the first one comes. Unlabeled tools start off.
 - Tools a server adds later start off. A tool that stops claiming to be read-only is turned off. New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
 - The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, or a call goes to a login with one, the server is asked for changes in the background, with one such request per login at a time. The call doesn't wait for that, so the first one after a tool stops being read-only can still go through.
+- A server's list of tools can have up to 2 MB, on up to 64 pages. A longer one is refused with a message that says so, and is never cut. A login that already has a good list keeps it.
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
 - It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
@@ -282,6 +283,7 @@ Two more containers do one job at every start and then end:
   - If nothing answers, the message says at which port. It also says to check that the server is running, and that it listens on `127.0.0.1` and not only on `[::1]`. On a Mac, one that listens only on `[::1]` can't be reached.
   - Prototypes worked on Linux with Docker, rootless Docker and rootless Podman. **Nothing was tried on a Mac or with `[::1]`.**
 - `127.0.0.1` and `[::1]` count as `localhost`. Any other number or name that only means "this computer", such as `0.0.0.0`, `127.8.9.1` or `notes.localhost`, is refused, and the message says to use `localhost`. `https://localhost` and the proxy's own two addresses are refused too. The address that this computer has in your network works like any other server's.
+- The proxy refuses addresses that no MCP server should have, such as link-local ones like `169.254.1.1`, and the message says so. This doesn't apply to `host.docker.internal` and `host.containers.internal`, the names that Docker and Podman give the computer itself.
 
 ### On any other host
 
