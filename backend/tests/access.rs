@@ -254,9 +254,16 @@ async fn only_a_whole_request_is_shown() {
         "returns_to": RETURNS_TO,
     });
     assert_eq!(whole.message, expected);
-    proxy.sql("update logins set problem = 'no_answer' where label = 'garden'");
+    proxy.sql(
+        "insert into profile_logins (profile_id, login_id) select 'garden', id from logins where label = 'kitchen'",
+    );
+    proxy.sql("update logins set problem = 'no_answer' where label = 'kitchen'");
     let whole = show(&asking.query).await;
-    assert_eq!(whole.message["logins"][0]["problem"], "no_answer");
+    let problems_first = json!([
+        { "name": "kitchen", "problem": "no_answer" },
+        { "name": "garden", "problem": null },
+    ]);
+    assert_eq!(whole.message["logins"], problems_first);
 
     let fields: Vec<(String, String)> = url::form_urlencoded::parse(asking.query.as_bytes())
         .into_owned()

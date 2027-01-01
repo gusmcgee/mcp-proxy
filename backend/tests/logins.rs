@@ -341,16 +341,23 @@ async fn a_key_in_the_address_is_changed_with_the_address() {
 
 #[tokio::test]
 async fn a_server_that_begins_to_want_a_key_can_get_one() {
-    let server = TestServer::routing().await;
     let it = Dashboard::start().await;
-    let login = it.added(&server.url(), "notes", json!({})).await;
-    assert_eq!(login["kind"], "open");
-    assert!(it.search("notes", "without").await.worked());
-    let changed = it.change(&login, json!({ "key": key_of("work") })).await;
-    assert_eq!(changed.message["kind"], "key", "{changed:?}");
-    assert!(it.search("notes", "with").await.worked());
-    let expected = ["open", "work"].map(|account| Some(account.to_owned()));
-    assert_eq!(who_called(&server).await, expected);
+    for (name, header) in [("usual", None), ("named", Some("x-api-key"))] {
+        let server = TestServer::routing_by(header).await;
+        let login = it.added(&server.url(), name, json!({})).await;
+        assert_eq!(login["kind"], "open");
+        assert!(it.search(name, "without").await.worked());
+        let mut change = json!({ "key_header": header });
+        if header.is_some() {
+            assert_refused(&it.change(&login, change.clone()).await, "Enter the key");
+        }
+        change["key"] = json!(key_of("work"));
+        let changed = it.change(&login, change).await;
+        assert_eq!(changed.message["kind"], "key", "{changed:?}");
+        assert!(it.search(name, "with").await.worked());
+        let expected = ["open", "work"].map(|account| Some(account.to_owned()));
+        assert_eq!(who_called(&server).await, expected);
+    }
 }
 
 #[tokio::test]

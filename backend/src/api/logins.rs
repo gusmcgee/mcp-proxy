@@ -82,6 +82,7 @@ pub struct ChangedLogin {
     url: Option<String>,
     #[schema(value_type = Option<String>)]
     key: Option<SecretString>,
+    key_header: Option<String>,
 }
 
 pub fn routes() -> OpenApiRouter<Arc<App>> {
@@ -192,12 +193,23 @@ async fn change_login(
             "A login stays on its server. Add a new one for another server.",
         ));
     }
+    let header = change.key_header.as_deref().map(header_for_a_key);
+    let header = header.transpose()?;
+    if header.is_some() && change.key.is_none() {
+        return Err(refused("Enter the key."));
+    }
     let key = change.key.map(usable_key).transpose()?;
     let mut tools = None;
     if url.is_some() || key.is_some() {
         let credential = match (key.clone(), login.credential.clone()) {
-            (Some(key), Credential::Key { header, .. }) => Credential::Key { header, key },
-            (Some(key), Credential::Open) => Credential::Key { header: None, key },
+            (Some(key), Credential::Key { header: before, .. }) => Credential::Key {
+                header: header.clone().or(before),
+                key,
+            },
+            (Some(key), Credential::Open) => Credential::Key {
+                header: header.clone(),
+                key,
+            },
             (_, Credential::SignIn(_)) => {
                 return Err(refused(
                     "You signed in to this login on the server's page, so it has no key and keeps its address.",
@@ -209,7 +221,13 @@ async fn change_login(
         let found = check::tools(&app.clients, url, &credential).await;
         tools = Some(found.map_err(refused)?);
     }
-    let changed = (app.store).change_login(&login, note.as_deref(), url.as_ref(), key.as_ref());
+    let changed = app.store.change_login(
+        &login,
+        note.as_deref(),
+        url.as_ref(),
+        key.as_ref(),
+        header.as_ref(),
+    );
     let access_version = changed
         .await?
         .ok_or_else(|| refused("This login was changed or deleted meanwhile. Reload the page."))?;
