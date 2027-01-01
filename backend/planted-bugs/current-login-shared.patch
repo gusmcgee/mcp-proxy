@@ -3,9 +3,9 @@ diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
 index e8ba26b..cfa0b96 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -92,6 +92,11 @@ async fn open(
-     url: &Url,
+@@ -112,6 +112,11 @@ async fn open(
      credential: &Credential,
+     longest_answer: usize,
  ) -> Result<Connection, Failure> {
 +    static CURRENT: tokio::sync::Mutex<Credential> =
 +        tokio::sync::Mutex::const_new(Credential::Open);
@@ -13,5 +13,5 @@ index e8ba26b..cfa0b96 100644
 +    tokio::time::sleep(Duration::from_millis(50)).await;
 +    let credential = &CURRENT.lock().await.clone();
      let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-         .max_json_response_size(MAX_MESSAGE)
-         .max_sse_event_size(MAX_MESSAGE)
+         .max_json_response_size(longest_answer)
+         .max_sse_event_size(longest_answer)

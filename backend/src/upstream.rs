@@ -9,7 +9,10 @@ use crate::{
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
-    model::{ClientConfig, Implementation, ProtocolVersion, Tool},
+    model::{
+        ClientConfig, DEFAULT_LIST_ALL_MAX_PAGES, Implementation, PaginatedRequestParams,
+        ProtocolVersion, Tool,
+    },
     service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
@@ -22,11 +25,14 @@ use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
+use failure::instead_of_a_list;
 pub use failure::{
     Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
 };
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+
+const MAX_LIST: usize = 2 * 1024 * 1024;
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -39,8 +45,8 @@ pub async fn tools(
 ) -> Result<Vec<Tool>, Failure> {
     let deadline = Instant::now() + PATIENCE;
     let list = async {
-        let connection = open(clients, url, credential).await?;
-        Ok(connection.list_all_tools().await?)
+        let connection = open(clients, url, credential, MAX_LIST).await?;
+        whole_list(&connection).await
     };
     let mut tools = match timeout_at(deadline, list).await {
         Ok(Ok(tools)) => tools,
@@ -51,17 +57,39 @@ pub async fn tools(
     Ok(tools)
 }
 
+async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
+    let (mut tools, mut size, mut cursor) = (Vec::new(), 0, None);
+    for _ in 0..DEFAULT_LIST_ALL_MAX_PAGES {
+        let asked = PaginatedRequestParams::default().with_cursor(cursor);
+        let page = connection
+            .list_tools(Some(asked))
+            .await
+            .map_err(instead_of_a_list)?;
+        let text = serde_json::to_vec(&page.tools).map_err(|_| Failure::Unusable)?;
+        size += text.len();
+        if size > MAX_LIST {
+            return Err(Failure::ListTooLong);
+        }
+        tools.extend(page.tools);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(tools);
+        }
+    }
+    Err(Failure::ListTooLong)
+}
+
 // rmcp repeats parameters as headers only for tools that it has listed on the same connection.
 pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
-    match timeout(PATIENCE, connection.list_all_tools()).await {
-        Ok(listed) => Ok(listed.map(|_| ())?),
+    match timeout(PATIENCE, whole_list(connection)).await {
+        Ok(listed) => listed.map(|_| ()),
         Err(_) => Err(Failure::Unreachable),
     }
 }
 
 pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Connection, Failure> {
     let deadline = Instant::now() + PATIENCE;
-    match open(clients, &login.url, &login.credential).await {
+    match open(clients, &login.url, &login.credential, MAX_MESSAGE).await {
         Ok(connection) => Ok(connection),
         Err(failure) => Err(look_closer(clients, &login.url, failure, deadline).await),
     }
@@ -82,10 +110,11 @@ async fn open(
     clients: &Clients,
     url: &Url,
     credential: &Credential,
+    longest_answer: usize,
 ) -> Result<Connection, Failure> {
     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-        .max_json_response_size(MAX_MESSAGE)
-        .max_sse_event_size(MAX_MESSAGE)
+        .max_json_response_size(longest_answer)
+        .max_sse_event_size(longest_answer)
         // rmcp would send a call again when the server has ended the session.
         .reinit_on_expired_session(false);
     match credential {

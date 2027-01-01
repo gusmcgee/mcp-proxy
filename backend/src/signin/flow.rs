@@ -264,7 +264,8 @@ async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool
             | Failure::NeedsMoreAccess { .. }
             | Failure::Unreachable
             | Failure::BadGateway
-            | Failure::NothingOnLocalhost { .. },
+            | Failure::NothingOnLocalhost { .. }
+            | Failure::ListBrokeOff,
         ) => Ok(None),
         Err(failure) => Err(refused(check::why_not(
             &app.clients,
