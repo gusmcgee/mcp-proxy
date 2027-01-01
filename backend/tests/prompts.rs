@@ -500,7 +500,7 @@ impl ScriptedServer {
 
     async fn proxy(&self) -> Proxy {
         let login = json!({ "label": "work", "url": self.url, "key": key_of("work") });
-        let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
+        let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY, "tools": { "work": ["send"] } });
         Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await
     }
 

@@ -8,6 +8,7 @@ const approval = {
   profile: "trip",
   returns_to: "http://127.0.0.1:5555/",
   logins: [],
+  can_change: [],
 };
 
 const approve = (page: Page) => page.getByRole("button", { name: "Approve", exact: true });

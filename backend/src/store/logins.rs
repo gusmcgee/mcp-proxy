@@ -3,6 +3,7 @@ use crate::api::logins;
 use anyhow::Context;
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{FromRow, types::Json};
+use time::OffsetDateTime;
 use url::Url;
 
 pub struct Login {
@@ -49,11 +50,33 @@ impl Store {
 
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, tools_read
+            "select id, label, url, url_encrypted, key_encrypted,
+                    tools_read_at is not null as tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
         .bind(profile)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(|row| self.login(row)).collect()
+    }
+
+    pub async fn logins_not_listed_between(
+        &self,
+        profile: Option<&str>,
+        start: OffsetDateTime,
+        end: OffsetDateTime,
+    ) -> anyhow::Result<Vec<Login>> {
+        let rows: Vec<LoginRow> = sqlx::query_as(
+            "select id, label, url, url_encrypted, key_encrypted,
+                    tools_read_at is not null as tools_read
+             from logins
+             where (tools_read_at between $2 and $3) is not true
+               and ($1 is null or id in (select login_id from profile_logins where profile_id = $1))",
+        )
+        .bind(profile)
+        .bind(start)
+        .bind(end)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(|row| self.login(row)).collect()

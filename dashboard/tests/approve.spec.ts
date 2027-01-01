@@ -12,6 +12,7 @@ const approval = {
   profile: "Garden",
   returns_to: "http://127.0.0.1:5555/callback",
   logins: [{ name: "notes" }, { name: "maps" }],
+  can_change: ["maps__rename", "notes__send"],
 };
 
 async function openAsAnApp(page: Page, start: Parameters<typeof fake>[1] = {}) {
@@ -41,6 +42,10 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
   await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
   for (const text of ["Garden", "notes", "maps", "on this computer"]) await expect(main).toContainText(text);
+  await expect(main.getByRole("definition").filter({ hasText: "__" }).getByRole("listitem")).toHaveText([
+    "maps__rename",
+    "notes__send",
+  ]);
   await expect(main.getByRole("paragraph"), "nothing more than the design lists").toHaveText([
     /^The app chose this name itself/,
     /^Shown in the dashboard/,
@@ -66,6 +71,7 @@ for (const width of [1280, 360]) {
         name: "N".repeat(60),
         profile: "P".repeat(60),
         logins: [{ name: "s".repeat(16) }],
+        can_change: [],
         returns_to: `https://${host}/`,
       },
     });
@@ -123,6 +129,27 @@ for (const [returns_to, shown] of [
     await expect(page.getByRole("definition").last()).toHaveText(shown);
   });
 }
+
+test("tools that can change something are only mentioned if there are any", async ({ page }) => {
+  const { backend } = await openAsAnApp(page);
+  const terms = page.getByRole("term");
+  await expect(terms).toHaveText(["Profile", "Servers", "Can change or delete", "Returns to"]);
+  backend.approval = { ...approval, can_change: [] };
+  await page.reload();
+  await expect(terms).toHaveText(["Profile", "Servers", "Returns to"]);
+});
+
+test("many tools with long names fit on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const can_change = Array.from({ length: 30 }, (_, number) => `${number}__${"tool".repeat(4 * number)}`);
+  await openAsAnApp(page, { approval: { ...approval, can_change } });
+  const shown = page.getByRole("definition").getByText("__");
+  await expect(shown).toHaveText(can_change);
+  for (const box of await Promise.all((await shown.all()).map((tool) => tool.boundingBox()))) {
+    expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+  }
+  await expectAccessible(page);
+});
 
 test("a profile without servers says so", async ({ page }) => {
   await openAsAnApp(page, { approval: { ...approval, logins: [] } });

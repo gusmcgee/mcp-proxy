@@ -17,6 +17,7 @@ use backend::{
     http,
     settings::{Addresses, Settings},
     store::Store,
+    tools::ToolLists,
     upstream,
 };
 use common::*;
@@ -41,6 +42,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
         password: Password::start(&store).await.unwrap(),
         addresses,
         store,
+        lists: ToolLists::default(),
     })
 }
 

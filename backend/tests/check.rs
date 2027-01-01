@@ -194,8 +194,8 @@ async fn a_server_that_stalls_cant_be_reached() {
     });
     let profile = json!({ "id": PROFILE, "logins": ["work", "home"], "key": APP_KEY });
     let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
-    let reply = proxy.call(&Call::new("work", "send", "hello")).await;
     for login in ["work", "home"] {
+        let reply = proxy.call(&Call::new(login, "send", "hello")).await;
         let expected = format!("The server of the login {login:?} can't be reached.");
         let message = reply.message["error"]["message"].as_str().unwrap();
         assert!(message.contains(&expected), "{message}");
