@@ -476,6 +476,7 @@ All of them use made-up servers and accounts, and `work` and `home` are two acco
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
 - **App sign-in is our own code,** only the part of OAuth that MCP apps need. The one library for it is new and hardly used, and a separate sign-in server would add a container and its own accounts. It's easy to get wrong, so it's tested against wrong use of every kind and attacked in the security review.
 - Apps register themselves there. MCP calls that way outdated but keeps it for now. Before the proxy goes public, it also needs client ID documents and rate limits.
+- **Signing in to servers is our own code too.** `rmcp`'s part for it can't tell a server that's down from one that says no. It gives up on a server at home whose sign-in page is on another port. And it goes on with made-up addresses when a server's sign-in information can't be used. MCP's official client tests check ours.
 - **Dashboard:** React, Vite and TypeScript with TanStack Query and Router and Tailwind. API types are generated from the backend.
 
 Columns, routes, modules, the encryption library, log format and other timeouts are the builder's choice.
@@ -484,9 +485,6 @@ Columns, routes, modules, the encryption library, log format and other timeouts 
 
 Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check them again when upgrading.
 
-- `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
-- `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables, with `set_metadata` and `configure_client`.
-- `rmcp` refuses sign-in addresses on private networks unless told to allow them.
 - `rmcp` replaces per-call `_meta` with the connection's own. Send each app's prompt support through the request options.
 - Relay old-style prompts inside the handler of the call that caused them. Forwarding them from the client side mixes up calls.
 - A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back.

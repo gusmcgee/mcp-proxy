@@ -1,0 +1,266 @@
+use super::{
+    AuthServer, LONGEST_WAIT, SecretIn, Wrong, allowed, ask, challenge::parameter, is_only_for_now,
+    texts,
+};
+use crate::upstream::Clients;
+use axum::http::{
+    HeaderMap, StatusCode,
+    header::{ACCEPT, CONTENT_TYPE},
+};
+use serde_json::{Value, json};
+use url::Url;
+
+const MOST_SIGN_IN_SERVERS: usize = 10;
+
+const NOT_THIS_SERVER: Wrong =
+    Wrong::Unusable("This server's sign-in information belongs to another server.");
+const NO_SIGN_IN_SERVER: Wrong = Wrong::Unusable(
+    "This server names a sign-in page, but what it says about that page can't be used.",
+);
+const NOT_THIS_SIGN_IN: Wrong =
+    Wrong::Unusable("The sign-in information that this server names belongs to another one.");
+const NO_PKCE: Wrong = Wrong::Unusable(
+    "This server's sign-in can't protect itself against a stolen code (PKCE), so it isn't safe to use.",
+);
+
+pub async fn discover(clients: &Clients, server: &Url) -> Result<Option<AuthServer>, Wrong> {
+    let refusal = refusal(clients, server).await?;
+    let said = |name| {
+        refusal
+            .as_ref()
+            .and_then(|headers| parameter(headers, name))
+    };
+    let about = about_server(clients, server, said("resource_metadata")).await?;
+    let own_address = on_the_same_host(server, server.path());
+    let own_origin = own_address.origin().ascii_serialization();
+    let found = match &about {
+        Some(about) => match texts(about, "authorization_servers") {
+            issuers if issuers.is_empty() => usable(clients, server, &own_origin, about).await?,
+            issuers => Some(first_usable(clients, server, &issuers, about).await?),
+        },
+        None if refusal.is_some() => usable(clients, server, &own_origin, &Value::Null).await?,
+        None => None,
+    };
+    let about = about.unwrap_or_default();
+    let resource = about["resource"].as_str().unwrap_or(own_address.as_str());
+    let scopes = match said("scope") {
+        Some(scopes) => scopes.split_whitespace().map(Into::into).collect(),
+        None => texts(&about, "scopes_supported"),
+    };
+    Ok(found.map(|found| AuthServer {
+        resource: resource.to_owned(),
+        scopes,
+        ..found
+    }))
+}
+
+async fn refusal(clients: &Clients, server: &Url) -> Result<Option<HeaderMap>, Wrong> {
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let request = clients
+        .for_server(server)
+        .post(server.clone())
+        .header(ACCEPT, "application/json, text/event-stream")
+        .header(CONTENT_TYPE, "application/json")
+        .timeout(LONGEST_WAIT)
+        .body(list.to_string());
+    let answer = request.send().await.map_err(|_| Wrong::NoAnswer)?;
+    match answer.status() {
+        status if is_only_for_now(status) => Err(Wrong::NoAnswer),
+        StatusCode::UNAUTHORIZED => Ok(Some(answer.headers().clone())),
+        _ => Ok(None),
+    }
+}
+
+async fn about_server(
+    clients: &Clients,
+    server: &Url,
+    named: Option<String>,
+) -> Result<Option<Value>, Wrong> {
+    let named = named.and_then(|address| server.join(&address).ok());
+    let place = "/.well-known/oauth-protected-resource";
+    let path = server.path().trim_end_matches('/');
+    let usual = [format!("{place}{path}"), place.to_owned()];
+    let usual = usual.iter().map(|place| on_the_same_host(server, place));
+    for address in named.into_iter().chain(usual) {
+        let Some(page) = look_at(clients, server, &address).await? else {
+            continue;
+        };
+        if page["resource"].is_null() && page["authorization_servers"].is_null() {
+            continue;
+        }
+        let resource = page["resource"]
+            .as_str()
+            .and_then(|text| Url::parse(text).ok());
+        let is_this_server = resource.is_some_and(|resource| is_part_of(server, &resource));
+        return if is_this_server {
+            Ok(Some(page))
+        } else {
+            Err(NOT_THIS_SERVER)
+        };
+    }
+    Ok(None)
+}
+
+fn on_the_same_host(address: &Url, path: &str) -> Url {
+    let mut place = address.clone();
+    place.set_path(path);
+    place.set_query(None);
+    place.set_fragment(None);
+    place
+}
+
+fn is_part_of(server: &Url, resource: &Url) -> bool {
+    let parent = resource.path().trim_end_matches('/');
+    let rest = server.path().strip_prefix(parent);
+    resource.origin() == server.origin()
+        && resource.fragment().is_none()
+        && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+async fn first_usable(
+    clients: &Clients,
+    server: &Url,
+    issuers: &[String],
+    about_server: &Value,
+) -> Result<AuthServer, Wrong> {
+    let mut problem = None;
+    for issuer in issuers.iter().take(MOST_SIGN_IN_SERVERS) {
+        match usable(clients, server, issuer, about_server).await {
+            Ok(Some(found)) => return Ok(found),
+            Ok(None) => {}
+            Err(Wrong::NoAnswer) => return Err(Wrong::NoAnswer),
+            Err(wrong) => problem = problem.or(Some(wrong)),
+        }
+    }
+    Err(problem.unwrap_or(NO_SIGN_IN_SERVER))
+}
+
+async fn usable(
+    clients: &Clients,
+    server: &Url,
+    issuer: &str,
+    about_server: &Value,
+) -> Result<Option<AuthServer>, Wrong> {
+    let address = Url::parse(issuer).map_err(|_| NO_SIGN_IN_SERVER)?;
+    if address.query().is_some() || address.fragment().is_some() {
+        return Err(NO_SIGN_IN_SERVER);
+    }
+    let (oauth, openid) = (
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/openid-configuration",
+    );
+    let path = address.path().trim_end_matches('/');
+    let mut places = vec![format!("{oauth}{path}"), format!("{openid}{path}")];
+    if !path.is_empty() {
+        places.push(format!("{path}{openid}"));
+    }
+    let mut problem = None;
+    for place in places {
+        let place = on_the_same_host(&address, &place);
+        let Some(page) = look_at(clients, server, &place).await? else {
+            continue;
+        };
+        if page["issuer"].is_null() && page["token_endpoint"].is_null() {
+            continue;
+        }
+        match read(clients, server, issuer, &page, about_server).await {
+            Ok(found) => return Ok(Some(found)),
+            Err(Wrong::NoAnswer) => return Err(Wrong::NoAnswer),
+            Err(wrong) => problem = problem.or(Some(wrong)),
+        }
+    }
+    problem.map_or(Ok(None), Err)
+}
+
+async fn read(
+    clients: &Clients,
+    server: &Url,
+    asked_for: &str,
+    page: &Value,
+    about_server: &Value,
+) -> Result<AuthServer, Wrong> {
+    let issuer = page["issuer"].as_str().ok_or(NOT_THIS_SIGN_IN)?;
+    if !is_same_issuer(issuer, asked_for) {
+        return Err(NOT_THIS_SIGN_IN);
+    }
+    let lists = |name: &str, wanted: &str| texts(page, name).iter().any(|one| one == wanted);
+    if !page["response_types_supported"].is_null() && !lists("response_types_supported", "code") {
+        return Err(NO_SIGN_IN_SERVER);
+    }
+    if !lists("code_challenge_methods_supported", "S256") {
+        return Err(NO_PKCE);
+    }
+    let address = async |page: &Value, name: &str| {
+        let Some(text) = page[name].as_str() else {
+            return Ok(None);
+        };
+        let address = Url::parse(text).map_err(|_| NO_SIGN_IN_SERVER)?;
+        allowed(clients, server, &address).await?;
+        Ok(Some(address))
+    };
+    let opened_in_browser = async |page: &Value, name: &str| match address(page, name).await? {
+        Some(address) if !clients.can_look_up(&address).await => Err(Wrong::NoAnswer),
+        address => Ok(address),
+    };
+    let help = match opened_in_browser(page, "service_documentation").await {
+        Ok(Some(help)) => Some(help),
+        _ => opened_in_browser(about_server, "resource_documentation")
+            .await
+            .unwrap_or(None),
+    };
+    let has_openid = lists("scopes_supported", "openid");
+    let also = ["openid", "email", "offline_access"]
+        .into_iter()
+        .filter(|scope| lists("scopes_supported", scope) && (has_openid || *scope != "email"));
+    let prompt = "prompt_values_supported";
+    let can_ask_to_agree = page[prompt].is_null() || lists(prompt, "consent");
+    let prompts = [
+        ("select_account", lists(prompt, "select_account")),
+        (
+            "consent",
+            can_ask_to_agree && lists("scopes_supported", "offline_access"),
+        ),
+    ];
+    let ways_in = "token_endpoint_auth_methods_supported";
+    let only_in_form =
+        lists(ways_in, "client_secret_post") && !lists(ways_in, "client_secret_basic");
+    Ok(AuthServer {
+        issuer: issuer.to_owned(),
+        authorize: opened_in_browser(page, "authorization_endpoint")
+            .await?
+            .ok_or(NO_SIGN_IN_SERVER)?,
+        token: address(page, "token_endpoint")
+            .await?
+            .ok_or(NO_SIGN_IN_SERVER)?,
+        register: address(page, "registration_endpoint").await?,
+        userinfo: address(page, "userinfo_endpoint").await?,
+        resource: String::new(),
+        scopes: Vec::new(),
+        also: also.map(Into::into).collect(),
+        help,
+        sends_issuer: page["authorization_response_iss_parameter_supported"] == true,
+        prompts: prompts
+            .iter()
+            .filter(|(_, wanted)| *wanted)
+            .map(|(name, _)| (*name).into())
+            .collect(),
+        needs_secret: !page[ways_in].is_null() && !lists(ways_in, "none"),
+        secret_in: if only_in_form {
+            SecretIn::Form
+        } else {
+            SecretIn::Header
+        },
+    })
+}
+
+fn is_same_issuer(said: &str, asked_for: &str) -> bool {
+    let is_only_a_host = Url::parse(said).is_ok_and(|said| said.path() == "/");
+    let [shorter, asked_shorter] = [said, asked_for].map(|one| one.trim_end_matches('/'));
+    said == asked_for || (is_only_a_host && shorter == asked_shorter)
+}
+
+async fn look_at(clients: &Clients, server: &Url, address: &Url) -> Result<Option<Value>, Wrong> {
+    let client = allowed(clients, server, address).await?;
+    let (status, page) = ask(client.get(address.clone())).await?;
+    Ok((status == StatusCode::OK).then_some(page))
+}

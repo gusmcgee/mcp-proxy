@@ -117,6 +117,10 @@ impl Clients {
         }
     }
 
+    pub async fn can_look_up(&self, address: &Url) -> bool {
+        !self.places(address).await.is_empty()
+    }
+
     async fn places(&self, url: &Url) -> Vec<Place> {
         let name = match url.host() {
             Some(Host::Ipv4(number)) => return vec![Place::of(number.into())],

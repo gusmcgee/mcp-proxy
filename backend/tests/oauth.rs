@@ -1,9 +1,17 @@
+mod finding;
+mod made_up;
+mod registering;
+
 use crate::common;
 
-use axum::{Router, response::Redirect, routing::get};
-use backend::{forward, upstream::Clients};
+use axum::{Router, extract::State, http::StatusCode, response::Redirect, routing::get};
+use backend::{
+    forward,
+    signin::oauth::{AuthServer, Client, SecretIn, Wrong, discover, register},
+    upstream::Clients,
+};
 use common::*;
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, path::PathBuf, sync::Arc};
 use tokio::{
     net::{TcpListener, UnixStream},
     task::JoinHandle,
