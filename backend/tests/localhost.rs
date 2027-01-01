@@ -112,7 +112,7 @@ async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
 
     let reply = proxy.call(&Call::new("work", "search", "invoice")).await;
     let message = "No single login has a tool called \"work__search\". \
-                   The server of the login \"work\" can't be reached.";
+                   The server of the login \"work\" answers with an error (502).";
     let said = reply.message["error"]["message"].as_str().unwrap();
     assert!(said.starts_with(message), "{reply:?}");
     assert!(!said.contains("Nothing answers"), "{reply:?}");
@@ -120,8 +120,7 @@ async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
     let again = json!({ "url": url, "name": "again", "note": "", "profiles": [PROFILE] });
     let me = proxy.signed_in().await;
     let refused = me.api("POST", "/api/logins", &again).await;
-    let message =
-        "This server can't be reached. Check the address, and that the server is running.";
+    let message = "This server answers with an error of its own (502). Try again when it works.";
     assert_eq!(refused.message["error"], message, "{refused:?}");
 }
 

@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import type { Login } from "../src/home/logins";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
 import { inProfile, LOGINS, login, profile as made, PROFILES } from "./sample";
@@ -57,14 +58,113 @@ test("every login shows its server, account, problem and profiles, each column i
     ["Server", "calendar_work", "calendar.example"],
     ["Account", "mail_home", "sam@home.example"],
     ["Account", "calendar_work", "Not known"],
-    ["Problem", "mail_work", "Needs sign-in"],
     ["Profiles", "mail_home", "general"],
     ["Profiles", "mail_work", "general"],
   ] as const) {
-    const sign = column === "Problem" ? 21 : 0;
-    expect(Math.abs((await left(row(page, name), text)) - sign - (await head(column))), column).toBeLessThan(1);
+    expect(Math.abs((await left(row(page, name), text)) - (await head(column))), column).toBeLessThan(1);
   }
 });
+
+const AN_OLD_LIST = "2027-01-01T12:03:00";
+const YESTERDAY = "2026-12-31T12:03:00";
+const ENDS_BY_ITSELF = "The login works again when its server does.";
+
+for (const [what, broken, word, why] of [
+  ["a refused key", { problem: "sign_in" }, "Needs sign-in", "The server refused its key."],
+  ["refused access", { problem: "sign_in", kind: "sign_in" }, "Needs sign-in", "The server refused its access."],
+  [
+    "a refused address",
+    { problem: "sign_in", kind: "address" },
+    "Needs sign-in",
+    "The server refused its address, which may hold its key.",
+  ],
+  [
+    "a server that isn't open anymore",
+    { problem: "sign_in", kind: "open" },
+    "Needs sign-in",
+    "The server needs a sign-in now.",
+  ],
+  [
+    "a refused client ID",
+    { problem: "client_id", kind: "sign_in" },
+    "Client ID rejected",
+    "The server refused its client ID or secret.",
+  ],
+  ["silence", { problem: "no_answer" }, "Can't reach", `Its server doesn't answer. ${ENDS_BY_ITSELF}`],
+  [
+    "an error of the server",
+    { problem: "no_answer", reason: "server_error" },
+    "Can't reach",
+    `Its server answers with an error. ${ENDS_BY_ITSELF}`,
+  ],
+  [
+    "nothing on localhost",
+    { problem: "no_answer", reason: "nothing_on_localhost", server: "http://localhost:3000" },
+    "Can't reach",
+    "Nothing answers at localhost:3000. Check that the server is running, and that it listens on 127.0.0.1 and not only on [::1].",
+  ],
+  [
+    "a bad certificate",
+    { problem: "no_answer", reason: "invalid_certificate" },
+    "Can't reach",
+    "The certificate of its server isn't valid, so nothing is sent to it.",
+  ],
+  [
+    "an address that no server should have",
+    { problem: "no_answer", reason: "bad_address" },
+    "Can't reach",
+    "Its address can't be used here. Add the server again by another address, such as its localhost one.",
+  ],
+  [
+    "answers that can't be used",
+    { problem: "unusable", reason: "bad_answers" },
+    "Doesn't work",
+    "Its server gives answers that can't be used. Check that it works.",
+  ],
+  [
+    "an address that leads to another one",
+    { problem: "unusable", reason: "leads_elsewhere" },
+    "Doesn't work",
+    "Its address only leads to another one. Add that one instead.",
+  ],
+  [
+    "a first list that's too long",
+    { problem: "unusable", reason: "list_too_long", tools_from: null },
+    "Doesn't work",
+    "Its server's list of tools is too long.",
+  ],
+  [
+    "a first list that needs more access",
+    { problem: "unusable", reason: "list_needs_access", tools_from: null },
+    "Doesn't work",
+    "Its server's list of tools needs more access than this login has.",
+  ],
+  [
+    "a new list that's too long",
+    { problem: "old_list", reason: "list_too_long", tools_from: AN_OLD_LIST },
+    "Old tool list",
+    "Its server's list of tools is too long, so these are from 12:03 PM.",
+  ],
+  [
+    "a new list that needs more access",
+    { problem: "old_list", reason: "list_needs_access", tools_from: YESTERDAY },
+    "Old tool list",
+    "Its server's list of tools needs more access than this login has, so these are from Dec 31, 2026.",
+  ],
+] as const satisfies [string, Partial<Login>, string, string][]) {
+  test(`${what} is explained below the login, here and on its profile's page`, async ({ page }) => {
+    await page.clock.setFixedTime("2027-01-01T20:00:00");
+    await fake(page, {
+      logins: [{ ...login("mail_home"), ...broken }],
+      profiles: [made("general", [inProfile("mail_home")])],
+    });
+    const text = async (name: string) => (await row(page, name).innerText()).replaceAll(/\s+/g, " ");
+    await page.goto("/logins");
+    await expect.poll(() => text("mail_home")).toContain(`${word} ${why}`);
+    await link(page, "general").click();
+    await expect.poll(() => text("general")).toContain(`${word} ${why}`);
+  });
+}
 
 test("logins are in the same order as on a profile's page: those with a problem first, then by name", async ({
   page,
@@ -94,13 +194,13 @@ test("a profile's name leads to that profile, and a login that no profile has sa
   await expect(page.getByRole("region", { name: "work" })).toContainText("calendar_work");
 });
 
-test("accounts, notes and problems that no login has take no column", async ({ page }) => {
+test("accounts and notes that no login has take no column", async ({ page }) => {
   await fake(page, { logins: [{ ...login("mail_home"), account: null, problem: null, note: "" }] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toContainText("mail.example");
   const main = page.getByRole("main");
   await expect(main.getByText("Server", { exact: true })).toBeVisible();
-  for (const column of ["Account", "Note to apps", "Problem"])
+  for (const column of ["Account", "Note to apps"])
     await expect(main.getByText(column, { exact: true })).toHaveCount(0);
 });
 
@@ -251,6 +351,18 @@ test("a key for a login that had none can go in another header, and a changed ke
   await expect(field(page, "Header")).toHaveCount(0);
 });
 
+for (const [kind, can] of [
+  ["key", "Change key"],
+  ["sign_in", "Sign in again"],
+] as const) {
+  test(`a login of the kind "${kind}" that may not see its tools has the button "${can}"`, async ({ page }) => {
+    const old = { ...login("mail_work"), kind, problem: "old_list" as const, reason: "list_needs_access" as const };
+    await fake(page, { logins: [old] });
+    await page.goto("/logins");
+    await expect(button(page, can)).toBeVisible();
+  });
+}
+
 for (const { kind, offers } of [
   { kind: "key" as const, offers: ["Change note", "Change key", "Delete"] },
   { kind: "address" as const, offers: ["Change note", "Change address", "Delete"] },
@@ -326,7 +438,7 @@ for (const [request, what] of [
   });
 }
 
-test("in a narrow window, a login takes two lines, and a third one for a note", async ({ page }) => {
+test("in a narrow window, a login takes two lines, and one each for a note and a problem", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fake(page, SAMPLE);
   await page.goto("/logins");
@@ -334,11 +446,12 @@ test("in a narrow window, a login takes two lines, and a third one for a note", 
     (await row(page, name).getByText(text, { exact: true }).filter({ visible: true }).boundingBox())!.y;
   const first = await top("mail_work", "mail_work");
   const second = await top("mail_work", "sam@work.example");
-  expect(Math.abs((await top("mail_work", "Needs sign-in")) - first)).toBeLessThan(4);
   expect(Math.abs((await top("mail_work", "general")) - second)).toBeLessThan(4);
   expect(second - first).toBeGreaterThan(14);
   expect(Math.abs((await top("mail_work", "mail.example")) - second)).toBeLessThan(4);
-  expect(await top("mail_work", "Never send from here")).toBeGreaterThan(second + 14);
+  const note = await top("mail_work", "Never send from here");
+  expect(note).toBeGreaterThan(second + 14);
+  expect(await top("mail_work", "Needs sign-in")).toBeGreaterThan(note + 14);
   await expect(row(page, "calendar_work").getByText("Not known")).toBeVisible();
   await nothingSticksOut(page);
 });
@@ -356,6 +469,8 @@ for (const width of [1280, 1024, 390]) {
       own_client: false,
       note: "note".repeat(50),
       problem: "sign_in" as const,
+      reason: null,
+      tools_from: null,
     }));
     const inside = logins.map(({ id }) => ({ login: id, tools_on: [] }));
     const profiles = Array.from({ length: 12 }, (_, i) => made(`${i}`.padEnd(60, "W"), inside));

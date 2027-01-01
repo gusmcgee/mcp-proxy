@@ -5,7 +5,7 @@ use axum::{
     body::Body,
     extract::State,
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use common::*;
 use futures_util::stream;
@@ -90,6 +90,9 @@ impl MoodyServer {
                 let cut = Err::<String, _>(io::Error::other("cut off"));
                 return (events, Body::from_stream(stream::iter([cut]))).into_response();
             }
+            "leads elsewhere" => {
+                return Redirect::temporary("http://nowhere.invalid").into_response();
+            }
             "isn't there" => return StatusCode::NOT_FOUND.into_response(),
             "talks nonsense" => return "Welcome!".into_response(),
             "says no" => {
@@ -144,6 +147,12 @@ async fn problems(me: &Session) -> Value {
     problems.collect::<serde_json::Map<_, _>>().into()
 }
 
+async fn problem_and_reason(me: &Session, name: &str) -> Value {
+    let logins = logins(me).await;
+    let login = logins.iter().find(|login| login["name"] == name).unwrap();
+    json!([login["problem"], login["reason"]])
+}
+
 async fn call(proxy: &Proxy, login: &str) -> Reply {
     proxy.call(&Call::new(login, "send", "hello")).await
 }
@@ -157,12 +166,23 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
     let wrong_key = format!(
         "The server of the login \"work\" refuses its key. Change the key in the dashboard, at {dashboard}."
     );
-    let unknown = format!(
-        "The login \"work\" didn't answer, so it isn't known whether the call went through. \
-         Check that before you try again. {state}"
+    let unknown = |what_happened: &str, state: &str| {
+        format!(
+            "The login \"work\" {what_happened}, so it isn't known whether the call went through. \
+             Check that before you try again.{state}"
+        )
+    };
+    let unanswered = unknown("didn't answer", &format!(" {state}"));
+    let got_an_error = unknown(
+        "got an error from its server instead of an answer (503)",
+        &format!(" {state}"),
     );
+    let got_nonsense = unknown("got an answer from its server that can't be used", "");
     let unreachable = format!(
         "The server of the login \"work\" can't be reached. The login works again when its server does. {state}"
+    );
+    let has_an_error = format!(
+        "The server of the login \"work\" answers with an error (503). The login works again when its server does. {state}"
     );
     let needs_more = format!(
         "The login \"work\" doesn't have enough access for this, so nothing was done. \
@@ -172,7 +192,16 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         "The login \"work\" didn't work, because its server gave an answer that can't be used. \
          Check that the server works. {state}"
     );
-    let (works, sign_in, no_answer) = (json!(null), json!("sign_in"), json!("no_answer"));
+    let moved = format!(
+        "The login \"work\" didn't work, because its address only leads to another one. \
+         Add the other address in the dashboard, at {dashboard}."
+    );
+    let works = json!([null, null]);
+    let sign_in = json!(["sign_in", null]);
+    let silent = json!(["no_answer", null]);
+    let error = json!(["no_answer", "server_error"]);
+    let bad_answers = json!(["unusable", "bad_answers"]);
+    let elsewhere = json!(["unusable", "leads_elsewhere"]);
     let stays = None;
     let cases = [
         ("works", "works", None, Some(&works)),
@@ -191,11 +220,12 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
             Some(&sign_in),
         ),
         ("wants more access", "works", Some(&needs_more), stays),
-        ("is busy", "works", Some(&unknown), Some(&no_answer)),
-        ("ends early", "works", Some(&unknown), Some(&no_answer)),
-        ("cuts off", "works", Some(&unknown), Some(&no_answer)),
-        ("isn't there", "works", Some(&unknown), stays),
-        ("talks nonsense", "works", Some(&unknown), stays),
+        ("is busy", "works", Some(&got_an_error), Some(&error)),
+        ("ends early", "works", Some(&unanswered), Some(&silent)),
+        ("cuts off", "works", Some(&unanswered), Some(&silent)),
+        ("isn't there", "works", Some(&got_nonsense), stays),
+        ("talks nonsense", "works", Some(&got_nonsense), stays),
+        ("leads elsewhere", "works", Some(&got_nonsense), stays),
         ("works", "refuses", Some(&wrong_key), Some(&sign_in)),
         (
             "works",
@@ -204,9 +234,16 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
             Some(&sign_in),
         ),
         ("works", "wants more access", Some(&needs_more), stays),
-        ("works", "is busy", Some(&unreachable), Some(&no_answer)),
-        ("works", "cuts off", Some(&unreachable), Some(&no_answer)),
-        ("works", "talks nonsense", Some(&unusable), stays),
+        ("works", "is busy", Some(&has_an_error), Some(&error)),
+        ("works", "cuts off", Some(&unreachable), Some(&silent)),
+        (
+            "works",
+            "talks nonsense",
+            Some(&unusable),
+            Some(&bad_answers),
+        ),
+        ("works", "isn't there", Some(&unusable), Some(&bad_answers)),
+        ("works", "leads elsewhere", Some(&moved), Some(&elsewhere)),
     ];
     let mut random = random();
     let mut order: Vec<_> = (0..3).flat_map(|_| cases.iter()).collect();
@@ -217,12 +254,19 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         let reply = call(&proxy, "work").await;
         let said = reply.message["error"]["message"].as_str();
         assert_eq!(said, *message, "{calls}, {everything_else}: {reply:?}");
-        let is_known_to_be_worse = leads_to == &Some(&no_answer) && problem == &sign_in;
-        if let Some(new) = leads_to.filter(|_| !is_known_to_be_worse) {
+        let only_a_list_clears_it = [&bad_answers, &elsewhere].contains(&problem);
+        if let Some(new) = *leads_to
+            && if new == &works {
+                !only_a_list_clears_it
+            } else {
+                problem != &sign_in
+            }
+        {
             problem = new;
         }
-        let expected = json!({ "work": problem, "home": null });
-        assert_eq!(problems(&me).await, expected, "{calls}, {everything_else}");
+        let now = problem_and_reason(&me, "work").await;
+        assert_eq!(now, *problem, "{calls}, {everything_else}");
+        assert_eq!(problem_and_reason(&me, "home").await, works);
         assert!(call(&proxy, "home").await.worked());
     }
     assert_eq!(secrets_in(&proxy.logs()), [""; 0]);
@@ -261,6 +305,79 @@ async fn a_tool_list_shows_that_a_server_answers_but_not_that_a_key_is_right() {
     })
     .await;
     assert_eq!(problems(&me).await["home"], json!(null));
+}
+
+#[tokio::test]
+async fn a_failed_list_says_why_until_a_good_one_comes() {
+    let server = MoodyServer::start().await;
+    let (proxy, me) = server.proxy().await;
+    let works = json!([null, null]);
+    for (everything_else, with_a_list, without_one) in [
+        ("talks nonsense", ["unusable", "bad_answers"], "unusable"),
+        ("isn't there", ["unusable", "bad_answers"], "unusable"),
+        ("says no", ["unusable", "bad_answers"], "unusable"),
+        (
+            "leads elsewhere",
+            ["unusable", "leads_elsewhere"],
+            "unusable",
+        ),
+        ("is busy", ["no_answer", "server_error"], "no_answer"),
+        (
+            "wants more access",
+            ["old_list", "list_needs_access"],
+            "unusable",
+        ),
+    ] {
+        for (list_from_before, problem) in [(true, with_a_list[0]), (false, without_one)] {
+            if !list_from_before {
+                proxy.sql("update logins set tools_read_at = null where label = 'work'");
+            }
+            server.set("works", everything_else);
+            proxy.wait(61);
+            let expected = json!([problem, with_a_list[1]]);
+            wait_for(everything_else, async || {
+                (problem_and_reason(&me, "work").await == expected).then_some(())
+            })
+            .await;
+            assert_eq!(problem_and_reason(&me, "home").await, works);
+
+            server.set("works", "works");
+            proxy.wait(61);
+            wait_for("A good list", async || {
+                (problem_and_reason(&me, "work").await == works).then_some(())
+            })
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_an_older_version_saved_goes_before_a_reason_that_doesnt_fit() {
+    let server = MoodyServer::start().await;
+    let (proxy, me) = server.proxy().await;
+    for (reason, problem, shown) in [
+        ("bad_answers", "null", json!(["unusable", "bad_answers"])),
+        (
+            "server_error",
+            "'no_answer'",
+            json!(["no_answer", "server_error"]),
+        ),
+        ("server_error", "null", json!([null, null])),
+        ("server_error", "'sign_in'", json!(["sign_in", null])),
+        ("bad_answers", "'no_answer'", json!(["no_answer", null])),
+        ("list_too_long", "'client_id'", json!(["client_id", null])),
+        (
+            "from_a_newer_version",
+            "'no_answer'",
+            json!(["no_answer", null]),
+        ),
+    ] {
+        proxy.sql(&format!(
+            "update logins set reason = '{reason}', problem = {problem} where label = 'work'"
+        ));
+        let now = problem_and_reason(&me, "work").await;
+        assert_eq!(now, shown, "{reason}, {problem}");
+    }
 }
 
 #[tokio::test]

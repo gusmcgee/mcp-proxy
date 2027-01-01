@@ -3,8 +3,8 @@ use crate::{
     clock,
     proxy::failed_before_any_call,
     signin::access::Access,
-    store::{Found, Login, Route},
-    upstream::{self, PATIENCE, explain_failure},
+    store::{Found, Login, LoginProblem, Reason, Route},
+    upstream::{self, Failure, PATIENCE, explain_failure},
 };
 use futures_util::{
     FutureExt,
@@ -105,7 +105,13 @@ async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
     };
     let tools = match list.await {
         Ok(tools) => tools,
-        Err(failure) => return Err(explain_failure(&app, &login, &failure).await),
+        Err(failure) => {
+            if let Failure::NeedsMoreAccess { .. } = failure {
+                let (problem, reason) = (LoginProblem::OldList, Reason::ListNeedsAccess);
+                app.report_problem(&login, problem, Some(reason)).await;
+            }
+            return Err(explain_failure(&app, &login, &failure).await);
+        }
     };
     let saved = app
         .store

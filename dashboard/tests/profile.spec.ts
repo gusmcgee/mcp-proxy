@@ -65,6 +65,9 @@ test("a login shows its server, account, problem and how many tools are on, each
   expect(await left("calendar_work", "Not known")).toBe(await head("Account"));
   expect(await left("calendar_home", "5 of 5")).toBe(await head("Read"));
   expect(await left("mail_home", "14 of 14")).toBe(await head("Change"));
+  const box = async (text: string) => (await row(page, "mail_work").getByText(text, { exact: true }).boundingBox())!;
+  const name = await box("mail_work");
+  expect((await box("Needs sign-in")).y).toBeGreaterThanOrEqual(name.y + name.height);
 });
 
 test("a problem that you can solve leads to the page where you do", async ({ page }) => {
@@ -92,13 +95,12 @@ test("logins with a problem come first, then by name, and those of one server st
   expect(order).toEqual(IN_ORDER);
 });
 
-test("accounts and problems that no login has take no column", async ({ page }) => {
+test("accounts that no login has take no column", async ({ page }) => {
   await fake(page, oneMail(undefined, { account: null, problem: null }));
   await page.goto("/");
   await expect(row(page, "mail_home")).toContainText("7 of 7");
   await expect(profile(page, "general").getByText("Server", { exact: true })).toBeVisible();
   await expect(profile(page, "general").getByText("Account", { exact: true })).toHaveCount(0);
-  await expect(profile(page, "general").getByText("Problem", { exact: true })).toHaveCount(0);
 });
 
 test("a login opens to its tools by what they do, and closes again", async ({ page }) => {
@@ -512,9 +514,9 @@ test("in a narrow window, a login takes two lines", async ({ page }) => {
     (await row(page, "mail_work").getByText(text).filter({ visible: true }).boundingBox())!.y;
   const first = await top("mail_work");
   const second = await top("sam@work.example");
-  expect(Math.abs((await top("Needs sign-in")) - first)).toBeLessThan(4);
   expect(Math.abs((await top("1 Read, 1 Change, 1 Delete")) - second)).toBeLessThan(4);
   expect(second - first).toBeGreaterThan(14);
+  expect((await top("Needs sign-in")) - second).toBeGreaterThan(14);
   await expect(row(page, "mail_home")).toContainText("No tools on");
   await nothingSticksOut(page);
 });

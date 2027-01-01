@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
-import { Problem, Warning } from "../components/problem";
+import { Problem } from "../components/problem";
 import { useSend } from "../send";
-import { EFFECTS, type LoginHere, PROBLEMS, putLogins, putSwitches, shortAddress } from "./logins";
+import { EFFECTS, type LoginHere, putLogins, putSwitches, shortAddress } from "./logins";
+import { needsAccess, ProblemOf } from "./problem";
 import type * as Api from "../api.gen";
 
 const ROW = "lg:col-span-full lg:grid-cols-subgrid lg:gap-x-4";
@@ -14,13 +15,13 @@ export function LoginRow({
   profile,
   open,
   onOpen,
-  columns,
+  withAccount,
 }: {
   login: LoginHere;
   profile: Api.Profile;
   open: boolean;
   onOpen: () => void;
-  columns: { account: boolean; problem: boolean };
+  withAccount: boolean;
 }) {
   const { id, name, server, account, problem, tools, on } = login;
   const [leaving, setLeaving] = useState(false);
@@ -49,28 +50,13 @@ export function LoginRow({
         <p className="font-semibold wrap-anywhere">{name}</p>
       )}
       <p
-        className={`font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground max-lg:row-start-2 max-lg:truncate ${columns.account ? "max-lg:hidden" : ""}`}
+        className={`font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground max-lg:row-start-2 max-lg:truncate ${withAccount ? "max-lg:hidden" : ""}`}
       >
         {shortAddress(server)}
       </p>
-      {columns.account && (
+      {withAccount && (
         <p className={`wrap-anywhere max-lg:row-start-2 ${account ? "" : "text-muted-foreground"}`}>
           {account ?? "Not known"}
-        </p>
-      )}
-      {columns.problem && (
-        <p className="max-lg:col-start-2 max-lg:row-start-1">
-          {problem && (
-            <Warning>
-              {problem === "no_answer" ? (
-                PROBLEMS[problem]
-              ) : (
-                <Link to="/logins" className="relative underline">
-                  {PROBLEMS[problem]}
-                </Link>
-              )}
-            </Warning>
-          )}
         </p>
       )}
       {tools.length > 0 ? (
@@ -101,6 +87,18 @@ export function LoginRow({
           <MenuItem onPick={() => setLeaving(true)}>Take out of this profile</MenuItem>
         </Menu>
       </div>
+      <ProblemOf
+        login={login}
+        word={(word) =>
+          needsAccess(login) || problem === "client_id" ? (
+            <Link to="/logins" className="relative underline">
+              {word}
+            </Link>
+          ) : (
+            word
+          )
+        }
+      />
       <div className="col-span-full empty:hidden">
         <Problem what={`${name} didn't change.`} error={error} />
       </div>

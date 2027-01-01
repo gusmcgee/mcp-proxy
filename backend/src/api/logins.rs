@@ -5,7 +5,7 @@ use crate::{
         flow,
         oauth::{Wrong, discover},
     },
-    store::{Credential, Effect, LoginProblem, NewLogin as Saved, NotAdded, Store},
+    store::{Credential, Effect, LoginProblem, NewLogin as Saved, NotAdded, Reason, Store},
     tools,
     upstream::{self, Failure},
 };
@@ -18,6 +18,7 @@ use rmcp::model;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -33,6 +34,11 @@ pub struct Login {
     pub note: String,
     #[schema(required)]
     pub problem: Option<LoginProblem>,
+    #[schema(required)]
+    pub reason: Option<Reason>,
+    #[schema(required)]
+    #[serde(with = "rfc3339::option")]
+    pub tools_from: Option<OffsetDateTime>,
     pub tools: Vec<Tool>,
 }
 

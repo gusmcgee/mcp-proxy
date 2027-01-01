@@ -106,7 +106,9 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
         "own_client": false,
         "note": "For work",
         "problem": null,
+        "reason": null,
         "tools": tools,
+        "tools_from": login["tools_from"],
     });
     assert_eq!(login, expected);
     assert_eq!(it.logins().await, json!([expected]));
@@ -286,13 +288,14 @@ async fn a_changed_key_is_tried_first() {
     assert!(it.search("mail", "before").await.worked());
 
     let changed = it.change(&login, json!({ "key": key_of("new") })).await;
-    assert_eq!((changed.status.as_u16(), &changed.message), (200, &login));
+    assert_eq!(changed.status, 200, "{changed:?}");
+    let mut expected = with_newer_tools(&login, &changed.message);
+    assert_eq!(changed.message, expected);
     assert!(it.search("mail", "after").await.worked());
     assert!(it.search("other", "beside").await.worked());
     let calls = ["old", "new", "old"].map(|account| Some(account.to_owned()));
     assert_eq!(who_called(&server).await, calls);
 
-    let mut expected = login.clone();
     for note in ["Second", ""] {
         expected["note"] = json!(note);
         let changed = it.change(&login, json!({ "note": note })).await;
@@ -332,13 +335,15 @@ async fn a_key_in_the_address_is_changed_with_the_address() {
     }
     assert!(it.search("mail", "still").await.worked());
     let changed = it.change(&login, json!({ "url": with("home") })).await;
-    assert_eq!((changed.status.as_u16(), &changed.message), (200, &login));
+    assert_eq!(changed.status, 200, "{changed:?}");
+    let expected = with_newer_tools(&login, &changed.message);
+    assert_eq!(changed.message, expected);
     assert!(it.search("mail", "after").await.worked());
     let calls = ["work", "work", "home"].map(|account| Some(account.to_owned()));
     assert_eq!(who_called(&server).await, calls);
     assert_eq!(elsewhere.record().await, []);
 
-    assert_eq!(it.logins().await, json!([login]));
+    assert_eq!(it.logins().await, json!([expected]));
     assert_eq!(secrets_in(&it.proxy.stored()), [""; 0]);
     assert_eq!(secrets_in(&it.proxy.logs()), [""; 0]);
 }

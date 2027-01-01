@@ -97,7 +97,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
         const changed = backend.logins.find((login) => login.id === Number(id))!;
         if (typeof note === "string") changed.note = note;
         if (key) changed.kind = "key";
-        if (key || url) changed.problem &&= null;
+        if (key || url) changed.problem = changed.reason = null;
         return [200, changed];
       }
       case "DELETE /api/logins/{id}":
@@ -142,6 +142,8 @@ export async function fake(page: Page, given: Partial<Backend>) {
           account: null,
           own_client: false,
           problem: null,
+          reason: null,
+          tools_from: null,
         };
         backend.logins.push(made);
         for (const profile of backend.profiles) if (profiles.includes(profile.id)) profile.logins.push(start(made.id));
@@ -165,6 +167,8 @@ export async function fake(page: Page, given: Partial<Backend>) {
           own_client: false,
           note: "",
           problem: null,
+          reason: null,
+          tools_from: null,
           tools: tools ?? [],
         };
         backend.logins.push(kept);

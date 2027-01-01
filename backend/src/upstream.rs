@@ -71,7 +71,7 @@ pub async fn tools(
     let mut tools = match timeout_at(deadline, list).await {
         Ok(Ok(tools)) => tools,
         Ok(Err(failure)) => return Err(look_closer(clients, url, failure, deadline).await),
-        Err(_) => return Err(Failure::Unreachable),
+        Err(_) => return Err(Failure::Silent),
     };
     tools.retain(|tool| Store::can_hold(&tool.name));
     Ok(tools)
@@ -106,7 +106,7 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
 pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
     match timeout(PATIENCE, whole_list(connection)).await {
         Ok(listed) => listed.map(|_| ()),
-        Err(_) => Err(Failure::Unreachable),
+        Err(_) => Err(Failure::Silent),
     }
 }
 
@@ -120,7 +120,7 @@ pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Co
 
 // rmcp passes on no header of a 502, and a server can answer 502 itself.
 async fn look_closer(clients: &Clients, url: &Url, failure: Failure, deadline: Instant) -> Failure {
-    if !matches!(failure, Failure::BadGateway) {
+    if !matches!(failure, Failure::ServerError(502)) {
         return failure;
     }
     match timeout_at(deadline, clients.silent_port_on_localhost(url)).await {
@@ -169,7 +169,7 @@ async fn open(
             running: opened?,
             an_answer_was_too_long,
         }),
-        Err(_) => Err(Failure::Unreachable),
+        Err(_) => Err(Failure::Silent),
     }
 }
 

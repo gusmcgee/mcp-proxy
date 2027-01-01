@@ -38,7 +38,8 @@ impl Store {
         let access_version = sqlx::query_scalar(
             "update logins
              set sign_in_encrypted = $2, sign_in_version = sign_in_version + 1,
-                 access_version = access_version + 1, problem = null
+                 access_version = access_version + 1, problem = null,
+                 reason = null
              where id = $1 returning access_version",
         )
         .bind(login)

@@ -6,7 +6,13 @@ import { profilesQuery } from "./profiles";
 export type Login = Api.Login;
 export type LoginHere = Login & { on: string[] };
 
-export const PROBLEMS = { sign_in: "Needs sign-in", client_id: "Client ID rejected", no_answer: "Can't reach" };
+export const PROBLEMS = {
+  sign_in: "Needs sign-in",
+  client_id: "Client ID rejected",
+  no_answer: "Can't reach",
+  unusable: "Doesn't work",
+  old_list: "Old tool list",
+};
 export const EFFECTS = [
   { effect: "read", title: "Read" },
   { effect: "change", title: "Change" },
@@ -20,10 +26,7 @@ export const loginsQuery = queryOptions({
 
 export const shortAddress = (server: string) => server.replace(/^https:\/\//, "");
 
-export const columnsFor = (logins: Login[]) => ({
-  account: logins.some(({ account }) => account),
-  problem: logins.some(({ problem }) => problem),
-});
+export const anyAccount = (logins: Login[]) => logins.some(({ account }) => account);
 
 export function loginsOf(profile: Api.Profile, logins: Login[]): LoginHere[] {
   return logins.flatMap((login) => {

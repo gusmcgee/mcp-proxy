@@ -6,7 +6,7 @@ use crate::{
 use anyhow::Context;
 use reqwest::header::HeaderName;
 use secrecy::{ExposeSecret, SecretString};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use url::Url;
@@ -53,6 +53,46 @@ pub enum LoginProblem {
     SignIn,
     ClientId,
     NoAnswer,
+    Unusable,
+    OldList,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, sqlx::Type, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Reason {
+    ServerError,
+    NothingOnLocalhost,
+    InvalidCertificate,
+    BadAddress,
+    BadAnswers,
+    LeadsElsewhere,
+    ListTooLong,
+    ListNeedsAccess,
+}
+
+#[derive(FromRow)]
+struct SavedProblem {
+    problem: Option<LoginProblem>,
+    reason: Option<String>,
+}
+
+impl SavedProblem {
+    fn shown(self, has_a_list: bool) -> (Option<LoginProblem>, Option<Reason>) {
+        use LoginProblem::{NoAnswer, OldList, Unusable};
+        use Reason::*;
+        let reason = (self.reason).and_then(|name| serde_json::from_value(name.into()).ok());
+        let problem = match (self.problem, reason) {
+            (None, Some(ListTooLong | ListNeedsAccess)) if has_a_list => OldList,
+            (None, Some(BadAnswers | LeadsElsewhere | ListTooLong | ListNeedsAccess)) => Unusable,
+            (
+                Some(NoAnswer),
+                Some(ServerError | NothingOnLocalhost | InvalidCertificate | BadAddress),
+            ) => NoAnswer,
+            (problem, _) => return (problem, None),
+        };
+        (Some(problem), reason)
+    }
 }
 
 #[derive(Clone)]
@@ -87,7 +127,9 @@ pub(super) struct LoginRow {
 struct RowToApprove {
     id: i64,
     label: String,
-    problem: Option<LoginProblem>,
+    #[sqlx(flatten)]
+    problem: SavedProblem,
+    tools_read: bool,
     sign_in_encrypted: Option<Vec<u8>>,
 }
 
@@ -96,7 +138,9 @@ struct ShownRow {
     #[sqlx(flatten)]
     login: LoginRow,
     note: String,
-    problem: Option<LoginProblem>,
+    #[sqlx(flatten)]
+    problem: SavedProblem,
+    tools_read_at: Option<OffsetDateTime>,
     tools: Vec<Json<logins::Tool>>,
 }
 
@@ -163,6 +207,7 @@ impl Store {
              set note = coalesce($2, note), url_encrypted = coalesce($3, url_encrypted),
                  key_encrypted = coalesce($4, key_encrypted), key_header = coalesce($7, key_header),
                  problem = case when $6 then null else problem end,
+                 reason = case when $6 then null else reason end,
                  access_version = access_version + $6::integer
              where id = $1 and (access_version = $5 or not $6)
              returning access_version",
@@ -179,15 +224,38 @@ impl Store {
         Ok(access_version)
     }
 
-    pub async fn report(&self, login: &Login, problem: Option<LoginProblem>) -> anyhow::Result<()> {
+    pub async fn report_problem(
+        &self,
+        login: &Login,
+        problem: LoginProblem,
+        reason: Option<Reason>,
+    ) -> anyhow::Result<()> {
+        let known_to_every_version = match problem {
+            LoginProblem::Unusable | LoginProblem::OldList => None,
+            _ => Some(problem),
+        };
         sqlx::query(
-            "update logins set problem = $3
-             where id = $1 and access_version = $2 and problem is distinct from $3
-               and (problem is null or $3 is distinct from 'no_answer')",
+            "update logins set problem = $3, reason = $4
+             where id = $1 and access_version = $2
+               and (problem, reason) is distinct from ($3, $4)
+               and (problem is null or problem = 'no_answer' or $3 in ('sign_in', 'client_id'))",
         )
         .bind(login.id)
         .bind(login.access_version)
-        .bind(problem)
+        .bind(known_to_every_version)
+        .bind(reason)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn report_working_call(&self, login: &Login) -> anyhow::Result<()> {
+        sqlx::query(
+            "update logins set problem = null, reason = null
+             where id = $1 and access_version = $2 and problem is not null",
+        )
+        .bind(login.id)
+        .bind(login.access_version)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -239,9 +307,10 @@ impl Store {
 
     pub async fn logins_to_approve(&self, profile: &str) -> anyhow::Result<Vec<ProfileLogin>> {
         let rows: Vec<RowToApprove> = sqlx::query_as(
-            "select id, label, problem, sign_in_encrypted
+            "select id, label, problem, reason, tools_read_at is not null as tools_read,
+                    sign_in_encrypted
              from logins join profile_logins on login_id = id
-             where profile_id = $1 order by problem is null, label",
+             where profile_id = $1 order by coalesce(problem, reason) is null, label",
         )
         .bind(profile)
         .fetch_all(&self.pool)
@@ -252,7 +321,7 @@ impl Store {
             Ok(ProfileLogin {
                 name: row.label,
                 account: account.map(|account| account.shown),
-                problem: row.problem,
+                problem: row.problem.shown(row.tools_read).0,
             })
         };
         rows.into_iter().map(show).collect()
@@ -282,7 +351,8 @@ impl Store {
     pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<ShownRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note, problem,
+                    tools_read_at is not null as tools_read, access_version, note, problem, reason,
+                    tools_read_at,
                array(select jsonb_build_object(
                        'name', name,
                        'description', coalesce(definition ->> 'description', ''),
@@ -296,6 +366,7 @@ impl Store {
         let show = |row: ShownRow| {
             let login = self.login(row.login)?;
             let account = login.sign_in().and_then(|sign_in| sign_in.account.as_ref());
+            let (problem, reason) = row.problem.shown(login.tools_read);
             Ok(logins::Login {
                 id: login.id,
                 server: login.url.origin().ascii_serialization(),
@@ -309,7 +380,9 @@ impl Store {
                 own_client: login.own_client().is_some(),
                 name: login.label,
                 note: row.note,
-                problem: row.problem,
+                problem,
+                reason,
+                tools_from: row.tools_read_at,
                 tools: row.tools.into_iter().map(|Json(tool)| tool).collect(),
             })
         };

@@ -10,7 +10,7 @@ use crate::{
     settings::Addresses,
     signin::access::ServerAccess,
     signin::flow::SignIns,
-    store::{Login, LoginProblem, Store},
+    store::{Login, LoginProblem, Reason, Store},
     tools::ToolLists,
     upstream::{Clients, NAME},
 };
@@ -43,10 +43,23 @@ pub struct App {
 }
 
 impl App {
-    pub async fn report(&self, login: &Login, problem: Option<LoginProblem>) {
-        if let Err(error) = self.store.report(login, problem).await {
-            tracing::warn!("What is wrong with a login can't be saved: {error:#}");
-        }
+    pub async fn report_problem(
+        &self,
+        login: &Login,
+        problem: LoginProblem,
+        reason: Option<Reason>,
+    ) {
+        log_if_unsaved(self.store.report_problem(login, problem, reason).await);
+    }
+
+    pub async fn report_working_call(&self, login: &Login) {
+        log_if_unsaved(self.store.report_working_call(login).await);
+    }
+}
+
+fn log_if_unsaved(saved: anyhow::Result<()>) {
+    if let Err(error) = saved {
+        tracing::warn!("What is wrong with a login can't be saved: {error:#}");
     }
 }
 
