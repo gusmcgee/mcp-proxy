@@ -40,6 +40,11 @@ class Workflows(unittest.TestCase):
     def test_the_check_that_github_requires_has_the_name_its_rule_knows(self):
         self.assertIn("\n    name: Tests passed\n", (ROOT / ".github/workflows/ci.yml").read_text())
 
+    def test_a_check_runs_on_the_machine_that_was_chosen_for_it(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = re.split(r"(?m)^  (?=\w+:$)", ci.split("\n  check:\n", 1)[1])[0]
+        self.assertIn("\n    runs-on: ${{ matrix.machine || 'ubuntu-26.04' }}\n", job)
+
     def test_the_review_takes_an_earlier_pass_back_before_anything_that_can_fail(self):
         review = (ROOT / ".github/workflows/review.yml").read_text()
         first_step = re.split(r"\n      - ", review.split("\n    steps:\n", 1)[1])[0]

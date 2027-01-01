@@ -13,6 +13,7 @@ import needed_checks
 CONFIG = json.loads((ROOT / ".github/pipeline/config.json").read_text())
 CHECKS = json.loads((ROOT / CONFIG["checks"]).read_text())
 ALL = [check["name"] for check in CHECKS]
+ARM = "ubuntu-26.04-arm"
 
 
 class Needed(unittest.TestCase):
@@ -110,14 +111,27 @@ class Main(unittest.TestCase):
             needed_checks.main(*arguments)
         ((name, jobs),) = [call.args for call in output.call_args_list]
         self.assertEqual(name, "jobs")
-        return {job["name"]: needed_checks.shlex.split(job["checks"]) for job in jobs}
+        return {(job["name"], job.get("machine")): needed_checks.shlex.split(job["checks"]) for job in jobs}
 
-    def test_without_a_commit_to_compare_with_everything_runs_once(self):
-        self.assertCountEqual([name for names in self.jobs().values() for name in names], ALL)
+    def test_started_by_hand_everything_runs_once_and_the_app_also_starts_on_arm(self):
+        jobs = self.jobs()
+        on_arm = jobs.pop((f"Start commands and test servers on {ARM}", ARM))
+        self.assertEqual(on_arm, ["starting the app"])
+        self.assertEqual({machine for _, machine in jobs}, {None})
+        self.assertCountEqual([name for names in jobs.values() for name in names], ALL)
+
+    def test_no_job_has_a_comma_in_its_name_because_github_refuses_it_in_the_key_of_a_cache(self):
+        self.assertEqual([name for name, _ in self.jobs() if "," in name], [])
+
+    def test_a_change_runs_nothing_on_arm(self):
+        jobs = self.jobs("HEAD^", changed=["compose.yaml"])
+        self.assertEqual({machine for _, machine in jobs}, {None})
+        self.assertCountEqual([name for names in jobs.values() for name in names], ALL)
 
     def test_a_job_gets_only_the_checks_that_are_needed(self):
         self.assertEqual(
-            self.jobs("HEAD^", changed=["README.md"]), {"Vulnerable packages and leaked keys": ["forgotten keys"]}
+            self.jobs("HEAD^", changed=["README.md"]),
+            {("Vulnerable packages and leaked keys", None): ["forgotten keys"]},
         )
 
 
