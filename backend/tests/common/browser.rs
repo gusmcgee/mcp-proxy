@@ -107,6 +107,10 @@ impl Browser {
         received.as_str().unwrap().to_owned()
     }
 
+    pub fn name_app(&mut self, name: &str) {
+        self.fill("Name", name);
+    }
+
     pub fn back_at_the_app(&mut self) {
         let dashboard = self.dashboard();
         self.tell(json!({ "do": "left", "value": dashboard }));

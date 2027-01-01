@@ -28,6 +28,12 @@ impl Proxy {
     }
 
     pub fn setup(server: &TestServer, logins: &[Login], profile: &[&str]) -> Value {
+        let on = |labels: &[&str]| -> Value {
+            let tools = labels
+                .iter()
+                .map(|label| (label.to_string(), json!(["send"])));
+            Value::Object(tools.collect())
+        };
         let others: Vec<_> = logins
             .iter()
             .map(|login| login.label)
@@ -40,8 +46,8 @@ impl Proxy {
             })
             .collect();
         let profiles = json!([
-            { "id": PROFILE, "logins": profile, "key": APP_KEY },
-            { "id": "another1", "logins": others, "key": OTHER_APP_KEY },
+            { "id": PROFILE, "logins": profile, "key": APP_KEY, "tools": on(profile) },
+            { "id": "another1", "logins": others, "key": OTHER_APP_KEY, "tools": on(&others) },
         ]);
         json!({ "logins": logins, "profiles": profiles })
     }
@@ -179,6 +185,16 @@ impl Proxy {
         format!("{}/p/{PROFILE}/mcp", self.ports.public())
     }
 
+    pub fn key_for(&self, profile_url: &str) -> String {
+        let (_, path) = profile_url.split_once("/p/").unwrap();
+        let id = path.strip_suffix("/mcp").unwrap();
+        let key = key_of(&format!("app-{:016x}", fastrand::u64(..)));
+        self.sql(&format!(
+            "insert into app_keys (hash, profile_id) values (sha256('{key}'), '{id}')"
+        ));
+        key
+    }
+
     pub fn healthy(&self) -> bool {
         let mut health = program("backend", &self.database, &self.folder);
         let done = health
@@ -270,6 +286,25 @@ impl Proxy {
         }
     }
 
+    pub async fn tools_of(url: &str, token: &str) -> Vec<String> {
+        let reply = Self::list_tools(url, token).await;
+        let tools = reply.message["result"]["tools"].as_array();
+        let mut names: Vec<_> = tools
+            .unwrap_or_else(|| panic!("no tools: {reply:?}"))
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub async fn call_at(url: &str, token: &str, call: &Call) -> Reply {
+        let authorization = format!("Bearer {token}");
+        let headers = [("authorization", &*authorization)];
+        let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
+        Self::send_to(url, &headers, "tools/call", parameters).await
+    }
+
     pub async fn list_tools(url: &str, token: &str) -> Reply {
         let authorization = format!("Bearer {token}");
         let headers = [("authorization", &*authorization)];
@@ -277,9 +312,20 @@ impl Proxy {
     }
 
     pub async fn ask(&self, method: &str, path: &str, body: &Value) -> Reply {
+        self.ask_with(HeaderMap::new(), method, path, body).await
+    }
+
+    pub async fn ask_with(
+        &self,
+        headers: HeaderMap,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> Reply {
         let method = method.parse().unwrap();
         let request = reqwest::Client::new()
             .request(method, self.dashboard() + path)
+            .headers(headers)
             .header("origin", self.dashboard())
             .json(body);
         let response = request.send().await.unwrap();

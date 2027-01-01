@@ -33,6 +33,7 @@ These are settled. Changing one needs the maintainer.
 | Servers by URL only | Running commands for users is the hardest part to make safe with several users later. |
 | One user now, several later, public after that, maybe | The rules that keep this possible are under Direction in `CLAUDE.md`. |
 | It runs the same way on any host with Docker, from a laptop to a server, on x86 and ARM | There is one app to build and test. It runs all day, so idle use stays low, and no JavaScript runs in the backend. |
+| Servers on your own computer work by their `localhost` address | That's how they are set up everywhere else. |
 | A container per part, under Docker Compose | Clear separation, and closest to a version for several users. One container with SQLite would have been less to run. |
 | Rust backend, React dashboard, plain Postgres | Low idle use, and a database that can grow with more users. |
 | Apps sign in through the browser, like with any remote MCP server | One sign-in gives an app a whole profile, and it still works when the app goes public. |
@@ -75,13 +76,16 @@ flowchart LR
 | None | The server is open |
 | Fixed key | It takes a key, in a header or in the URL. It's encrypted either way |
 | Automatic sign-in | It lets the proxy register itself |
-| Your own client ID | It needs a client ID and secret made by hand |
+| Your own client ID | It needs a client ID made by hand, often with a secret |
 
 - Your password goes only to the server's own page, never to the proxy.
+- If you leave that page or say no there, nothing is saved. After a no, the dashboard says so.
+- A fixed key is tried before it's saved. If the server refuses it, the page says so and nothing is saved.
 - A login with your own client ID has two optional settings: extra sign-in parameters and starting permissions. It can reuse another login's client ID and secret. The setup screen shows the callback address to copy and links to the server's own instructions.
-- **Account check:** if the server's sign-in can report who signed in (OpenID), the login shows that account and refuses a reconnect with a different one. New credentials are saved only after that check.
-- **When there's no way to check,** the proxy shows "account not confirmed" and asks you to confirm before it uses a new sign-in.
-- **Refreshes** run one at a time per login. They always finish and save, even if the call that started them is cancelled.
+- **Account check:** if the server's sign-in can report who signed in (OpenID), you see that account before a new login is saved, by its email address if there is one. Signing in again with the same account saves it at once. With a different one it's refused, the message names that one, and the login keeps working as before.
+- **One account can't be two logins on a server.** A browser that is still signed in there hands over the same account again without asking, so this happens easily. The proxy asks the server to let you pick an account, if the server can do that. If the same one still comes back, it says which login already has it. An open server or a fixed key doesn't say whose it is, so nothing is compared there.
+- **When there's no way to check,** the proxy shows "account not confirmed", names the logins you already have on that server, and saves nothing until you confirm.
+- **Refreshes** run when a login's access has run out or the server refuses it, one at a time per login. They always finish and save, even if the call that started them is cancelled. A call that the server refused for its access is sent once more after the refresh. The login needs a new sign-in only if the refresh or that second try is refused too.
 - **Automatic sign-in** uses MCP's older registration method. The newest one needs a public web page about the proxy, so a server that accepts only that needs your own client ID.
 - **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, with no tool switched on.
 
@@ -118,14 +122,14 @@ sequenceDiagram
 
 - Names are `<login>__<tool>`. Labels are lowercase, at most 16 characters, can't contain `__` and never change. Two logins never share one.
 - Calls are routed by a stored lookup, not by splitting the name.
-- Each profile has a switch per tool, checked on every call.
-- Adding a login turns on only the tools its server labels read-only. Unlabeled tools start off.
-- Tools a server adds later start off. A tool whose description changes is flagged, and is turned off if it stops claiming to be read-only.
-- The last good tool list is saved, so one slow server can't stall a profile.
+- Each profile has a switch per tool, checked on every call. The answer to a call of a tool that's off says that it's switched off.
+- Adding a login turns on only the tools its server labels read-only. If there's no list from that server yet, this happens when the first one comes. Unlabeled tools start off.
+- Tools a server adds later start off. A tool that stops claiming to be read-only is turned off. New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
+- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background.
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
 - It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
-- Codex needs a new session to see tool list changes.
+- An app that is already open may show a tool you turned on only in its next session. A tool you turn off is refused at once.
 
 ### Approval prompts
 
@@ -156,31 +160,32 @@ sequenceDiagram
 
 ### When something breaks
 
-A login has one of these states, and only its own tools are affected:
+A login with a problem shows which one it is, and only its own tools are affected:
 
-| State | Meaning | What you do |
+| Problem | Meaning | What you do |
 |---|---|---|
-| Connected | Its token is valid | Nothing |
-| Needs sign-in | The server rejected it | Reconnect |
-| Can't reach | The server is down, or the computer it runs on is asleep | Nothing. It retries |
-| App details rejected | The client ID or secret is wrong | Fix them |
-| Missing permission | Signed in, without the access a tool needs | Reconnect with more access |
+| Needs sign-in | The server rejected its access or key | Sign in again, or change the key |
+| Client ID rejected | The client ID or secret is wrong | Correct them |
+| Can't reach | The server is down, or the computer it runs on is asleep | Nothing. It works again by itself |
 
-A failed call says which login it is and what to do, with a link to the page that fixes it. Listing tools doesn't prove a login works, because some servers list them without one. The Test button makes a real read-only call where a server has one that needs no input.
+- A failed call says which login it is and what to do, with the address of the dashboard.
+- If a tool needs more access than the login has, the call says so and the login stays as it is. The next sign-in asks for that access.
+- Listing tools doesn't prove that a login works, because some servers list them without one. A problem shows with the first call that meets it.
+- No error ever deletes a login.
 
 ### Dashboard
 
 | Screen | What you do there |
 |---|---|
 | First visit | Set the password, with the one-time code from the backend's log |
-| Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps |
+| Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, take a login out of the profile, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps |
 | New profile | Name it and pick its logins |
 | Add logins | Pick from the logins you have, to put them in a profile |
-| Logins | See every login with its server, account, state and profiles. Test, edit, reconnect or delete it |
-| New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note, profiles and tools, then sign in |
+| Logins | See every login with its server, account, problem and profiles. Change its note or key, sign in again, or delete it |
+| New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note and profiles, then sign in. It says how many tools will be on. You turn on others on the profile's page |
 | Connect an app | Copy the setup for Claude Code, Codex or another app |
 | Sign in, then approve an app | The page an app opens in your browser |
-| New tools | Review what a server added or changed |
+| New tools | Review what a server added or changed. It comes with the milestone "Keep working when servers change or fail" |
 | Activity | Filter calls by profile, login and problems. It comes later than the other screens, and nothing links to it until it works |
 
 - Activity is kept for 30 days. It never stores what was sent or returned.
@@ -228,7 +233,7 @@ At most one filled button per problem or form.
 
 ## Running it
 
-Three containers under Compose, the same on every host:
+Four containers under Compose, the same on every host:
 
 ```mermaid
 flowchart LR
@@ -236,14 +241,17 @@ flowchart LR
     D["dashboard: serves the pages, forwards the rest"]
     B["backend: profiles, sign-ins, tool calls"]
     DB[("postgres: only the backend reaches it")]
+    F["localhost: passes requests on, and nothing else"]
     D --> B --> DB
+    B --> F
   end
   Br["Your browser"] --> D
   Ap["Apps"] --> B
   B --> R["MCP servers"]
+  F --> L["Servers on the host's own localhost"]
 ```
 
-Postgres is on its own isolated network. The backend runs as an unused user number, and no other user of the host can read its key.
+Postgres is on its own isolated network. `localhost` runs the backend's image with another command. The backend runs as an unused user number, and no other user of the host can read its key.
 
 Two more containers do one job at every start and then end:
 
@@ -256,7 +264,7 @@ Two more containers do one job at every start and then end:
 
 | Address | What it serves |
 |---|---|
-| `http://localhost:8800` | Dashboard and app approval page |
+| `http://localhost:8800` | Dashboard, app approval page, and the page that servers send you back to |
 | `http://localhost:8801` | Profile URLs, and the parts of sign-in that apps call |
 
 - Only this computer can reach the two addresses.
@@ -264,10 +272,18 @@ Two more containers do one job at every start and then end:
 - The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
 - To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up.
 - A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
+- **Servers on this computer** work by their `localhost` address, also one that only this computer can reach. Inside a container, `localhost` means the container. So the backend hands such requests, address unchanged, to a small forwarder in the computer's own network.
+  - The forwarder has no key, no password, no database and no port. The backend reaches it through a Unix socket in a volume that only those two share.
+  - It passes on only to this computer's `localhost` and refuses every other address. Only a login whose address you typed as `localhost` gets there.
+  - It needs no setting. For each request it tries `127.0.0.1`, then `[::1]`, then `host.docker.internal`, and uses the first that takes the connection. Nothing is sent before that, so no call runs twice. Where Docker runs in a virtual machine, as on a Mac, the first two are that machine, and the third is the computer around it.
+  - So on a Mac, a port that the virtual machine uses itself hides the same port of the Mac, such as 22.
+  - If nothing answers, the message says at which port. It also says to check that the server is running, and that it listens on `127.0.0.1` and not only on `[::1]`. On a Mac, one that listens only on `[::1]` can't be reached.
+  - Prototypes worked on Linux with Docker, rootless Docker and rootless Podman. **Nothing was tried on a Mac or with `[::1]`.**
+- `127.0.0.1` and `[::1]` count as `localhost`. Any other number or name that only means "this computer", such as `0.0.0.0`, `127.8.9.1` or `notes.localhost`, is refused, and the message says to use `localhost`. `https://localhost` and the proxy's own two addresses are refused too. The address that this computer has in your network works like any other server's.
 
 ### On any other host
 
-It's the same app and the same three containers. What it adds is an address that your other devices can reach, and only those: keep it inside a private network, because this version isn't made for the public internet. The address needs HTTPS, from whatever you already use for it, such as a reverse proxy in that network.
+It's the same app and the same four containers. What it adds is an address that your other devices can reach, and only those: keep it inside a private network, because this version isn't made for the public internet. The address needs HTTPS, from whatever you already use for it, such as a reverse proxy in that network.
 
 | Address | What it serves |
 |---|---|
@@ -287,12 +303,14 @@ It's the same app and the same three containers. What it adds is an address that
 ## Safety
 
 - The dashboard has one password, set with a one-time code from the backend's log. A command resets it.
-- Stored credentials are encrypted before they reach Postgres. The key is a file outside it.
+- Stored credentials are encrypted before they reach Postgres. The key is a file outside it. If the key doesn't fit the database, the backend doesn't start and its log says so.
 - App tokens and keys are stored only as hashes.
 - Unknown web origins and host names are rejected.
-- Keys in URLs are kept out of logs and errors.
+- Keys in URLs are kept out of logs and errors. Of a saved server's address, the dashboard shows only the part up to the port, because a key can be in the rest.
 - The app has no demo mode and no built-in password.
 - The dashboard's session is a secret that its own page keeps and sends, not a cookie. A browser sends a cookie to every port of `localhost`, so any other program there could collect it.
+- What a server says about its sign-in can't lead the proxy or your browser to `localhost` or into your home network, unless the server is there itself. Sign-in pages open only over `https`, or on the server's own host.
+- Whoever takes over the backend can reach every web server on this computer's `localhost` through the forwarder. The security review looks at that part again.
 - **What this can't stop:** anyone with administrator or Docker access to the machine can read everything. On your own computer, so can any program that runs as you. An app that can run commands could answer its own prompt. Only a switched-off tool stops that. Instructions hidden in one account's content could try to make a model act from another. Starting with read-only tools limits this and doesn't remove it.
 
 ## Testing
@@ -325,9 +343,9 @@ The main risk is a call that goes through the wrong login while everything looks
 | 5 | Add a profile to Claude Code, Codex or another app | It needs only a URL and one browser sign-in, and no server asks you again | Both apps call a tool, and still can after their tokens expire |
 | 6 | Turn on only some of a server's tools | The app sees those and no others | Calls to the rest are refused |
 | 7 | Call a tool that asks for approval | Only the app that made the call is asked, and nothing happens until you approve | Accepted, declined and ignored prompts, with two apps connected, on each pair of versions |
-| 8 | Add a server that runs on your own computer | It works like any other server | A test server on a separate network, behind a key check |
+| 8 | Add a server that runs on your own computer | It works like any other server | Test servers on `localhost`, with and without a key, also from inside the container |
 | 9 | Put servers on old and new MCP versions in one profile | Tools from both work | One test server of each kind |
-| 10 | A login expires or is revoked | Only its tools fail, with a link to reconnect. The rest keeps working | Many calls at the moment it expires cause one refresh |
+| 10 | A login expires or is revoked | Only its tools fail, and the message says to sign in again. The rest keeps working | Many calls at the moment it expires cause one refresh |
 | 11 | A server is down | The message says it can't be reached, not that you need to sign in | A test server that stops, stalls and cuts off |
 | 12 | The machine restarts | Every login works with no new sign-in | Every container killed and restarted, once with a wrong clock |
 | 13 | Turn a tool off while an app is still open | The call is refused, even if the app still shows the tool | It never reaches the record |
@@ -346,10 +364,10 @@ Each milestone ends with something you can try. They are built in this order.
 | Add servers on a dashboard | One plain page: set the password, make a profile and add a server by its URL | 1, for open servers |
 | Sign in to any server, with several accounts | The first version for real accounts. One command that starts the app and keeps its data. App sign-in through the browser, and approval prompts from servers on the new version. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15, and 7 for that version |
 | Keep working when servers change or fail | Flagged tool changes, prompts of servers on old MCP versions, and cut-off or cancelled calls | 7 on every version, 9 and 14 |
-| A complete dashboard | Every screen above | 1 to 4 and 6, start to finish |
+| A complete dashboard | What's left of the screens above, such as Activity and copying an app's setup | 1 to 4 and 6, start to finish |
 | Run it on any host, with backups | A public address over HTTPS, a practiced update and rollback, an encrypted backup and a tested restore | All 15 |
 
-Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come with them, so a real account never exposes every tool.
+Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come before them, so a real account never exposes every tool.
 
 ## Examples
 
@@ -371,7 +389,7 @@ The maintainer approves each milestone's examples before it's built. Each one be
 
 ### Add servers on a dashboard
 
-All of them use made-up test servers. Servers that need a sign-in and ones on `localhost` come with the next milestone, so the fourth example is only for now.
+All of them use made-up test servers.
 
 **The dashboard**
 
@@ -380,7 +398,7 @@ All of them use made-up test servers. Servers that need a sign-in and ones on `l
 | `the_first_visit_sets_the_password` | The first time I open it, it asks for a one-time code from the log and a new password. The code works once. |
 | `the_dashboard_needs_the_password` | Someone without the password sees nothing and can change nothing. |
 | `a_server_is_added_by_its_url` | I paste a server's URL, name it and pick a profile. Apps on that profile can use its tools. |
-| `a_server_that_cant_be_used_says_why` | If the URL is wrong, needs a sign-in or is `localhost`, it isn't added, and the page says why. |
+| `a_server_that_cant_be_used_says_why` | If the URL is wrong or leads to something that isn't an MCP server, it isn't added, and the page says why. |
 
 **Connecting apps**
 
@@ -400,7 +418,58 @@ All of them use made-up test servers. Servers that need a sign-in and ones on `l
 
 ### Sign in to any server, with several accounts
 
-It's built in parts, and the maintainer approves each part's examples before that part is built.
+All of them use made-up servers and accounts, and `work` and `home` are two accounts on one server. The server's own record decides what really happened. They come in five groups, built in this order.
+
+**An app gets in**
+
+| Test | Example |
+|---|---|
+| `an_app_has_the_name_i_gave_it` | I approve Claude Code twice, as "laptop" and "desk". The dashboard shows both names, and removing one leaves the other working. |
+| `other_local_pages_cant_use_the_dashboard` | I open the page of another program on my computer while I'm signed in to the dashboard. Nothing that my browser sends it there opens the dashboard. |
+
+**Tools under control**
+
+| Test | Example |
+|---|---|
+| `a_profile_shows_only_its_logins` | A profile with only `work` never shows `home`'s tools, and a call to one is refused. |
+| `only_reading_is_on_at_first` | I add a login to a profile. Tools that the server calls read-only are on. The rest are off, not shown to apps, and a call to one never reaches the server. |
+| `a_switch_works_at_once` | I turn a tool off while an app is open. Its next call is refused, although the app still shows the tool. |
+| `a_switch_is_for_one_profile` | I turn a tool on in one profile. It stays off in the others. |
+| `a_new_tool_starts_off` | The server adds a tool later, even a read-only one. It's off until I turn it on. |
+| `a_tool_that_stops_being_read_only_turns_off` | The server no longer calls a tool read-only. It turns off in every profile. |
+| `one_slow_server_holds_up_nobody` | One server stops answering. Apps still get their tool list at once, and calls to the others work. That's also true if this server never answered before. |
+
+**`localhost` and keys**
+
+| Test | Example |
+|---|---|
+| `a_localhost_server_works` | I add a server by its `localhost` address. It works like any other, with or without a key. |
+| `a_key_signs_me_in` | A server that wants a key takes it in the form. The key is never shown again. |
+| `a_deleted_login_is_gone` | I delete a login. Every profile loses it, its next call is refused, and its key or access is no longer in the database. |
+| `a_server_thats_down_isnt_a_lost_login` | The server is off for a while. The message says it can't be reached, not that I should sign in. When it's back, it works by itself. |
+
+**Signing in on the server's page**
+
+| Test | Example |
+|---|---|
+| `i_sign_in_on_the_servers_page` | I paste a server's address and press the button. Its own page opens, I pick my work account, and I see that name before anything is saved. After I keep it, apps can use it. |
+| `two_accounts_on_one_server` | I add `work` and `home` from the same server. A call to each reaches the server once, from that account. |
+| `the_wrong_account_is_refused` | I sign in to `work` again but pick my home account. It's refused, and `work` keeps working as before. |
+| `an_unknown_account_asks_me` | A server can't say who signed in. I'm told so, with the logins I already have there, and nothing is saved until I confirm. |
+| `the_same_account_twice_is_noticed` | I add `home` while my browser is still signed in at the server as my work account. The proxy says that `work` already uses this account, and saves nothing. |
+| `my_own_client_id_signs_me_in` | A server that wants a client ID of my own shows me the address to enter there, and then I sign in as usual. |
+| `leaving_the_sign_in_saves_nothing` | I close the server's page, or say no there. No login is added, and I can start again. |
+| `access_renews_itself` | After the access has run out, many calls at once all work, and the server was asked for new access once. |
+| `a_restart_keeps_me_signed_in` | I restart everything after the access has run out. Both accounts still work, and I don't sign in again. |
+| `an_ended_login_says_so` | The server ends my work account's access. The app hears that `work` needs a new sign-in, the dashboard shows the button, and `home` keeps working. After I sign in again, `work` works. |
+| `a_server_elsewhere_cant_reach_my_computer` | A server on the internet tries to send the proxy to a `localhost` address, or to one in my home network, by name or by number. Nothing there is asked. |
+
+**Everything together**
+
+| Test | Example |
+|---|---|
+| `no_call_ever_uses_another_account` | Several apps make hundreds of calls through several accounts while access runs out, logins get renewed and switches change. Every call in the record comes from the account that was named, and no call arrives twice. |
+| `nothing_secret_is_left_lying_around` | After all of this I search the logs, the pages, the answers and the database for the keys, the access and the client secrets. I find none. |
 
 ## Stack
 
@@ -416,7 +485,7 @@ Columns, routes, modules, the encryption library, log format and other timeouts 
 Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check them again when upgrading.
 
 - `rmcp` saves new tokens before the account can be checked. Exchange into a temporary store, then commit.
-- `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables instead.
+- `rmcp`'s own restore can't refresh a login that has a client secret, and can delete a login if discovery returns 404. Restore from our tables, with `set_metadata` and `configure_client`.
 - `rmcp` refuses sign-in addresses on private networks unless told to allow them.
 - `rmcp` replaces per-call `_meta` with the connection's own. Send each app's prompt support through the request options.
 - Relay old-style prompts inside the handler of the call that caused them. Forwarding them from the client side mixes up calls.
