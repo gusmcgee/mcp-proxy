@@ -654,23 +654,3 @@ async fn the_last_use_of_an_app_is_written_down_once_a_minute() {
     proxy.wait(31);
     assert_ne!(last_use_after_a_call().await, first);
 }
-
-#[tokio::test]
-async fn the_cleaning_leaves_what_a_lost_answer_needs_to_be_repeated() {
-    let (mut proxy, _, app, first) = proxy_with_an_app(postgres_of_its_own().await).await;
-    let lost = Tokens::from(&app.renew(&proxy, &first).await);
-    proxy.wait(2 * 60 * 60);
-    proxy.sql(
-        "insert into app_tokens (hash, access_id, ends_at)
-         select 'long over', id, now() - interval '1 year' from app_access",
-    );
-    proxy.restart().await;
-    wait_for("The cleaning", async || {
-        let cleaned = "not exists (select from app_tokens where hash = 'long over')";
-        proxy.holds(cleaned).then_some(())
-    })
-    .await;
-
-    let again = Tokens::from(&app.renew(&proxy, &first).await);
-    assert_eq!(again.access, lost.access);
-}

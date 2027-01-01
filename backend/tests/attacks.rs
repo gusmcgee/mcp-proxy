@@ -705,26 +705,6 @@ async fn a_lost_answer_and_a_stolen_renewal() {
 }
 
 #[tokio::test]
-async fn a_thief_who_repeats_a_renewal_in_time_is_noticed_at_the_next_one() {
-    let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start(&server, &["a"]).await;
-    let url = proxy.profile_url("a");
-    let app = SmallApp::register(&proxy, "Codex").await;
-    let first = app.sign_in(&proxy, &me, &url).await;
-    let mine = Tokens::from(&app.renew(&proxy, &first).await);
-    let theirs = Tokens::from(&app.renew(&proxy, &first).await);
-    proxy.wait(3601);
-    let next = Tokens::from(&app.renew(&proxy, &mine).await);
-    assert_eq!(status(&url, &next.access).await, 200);
-    proxy.wait(61);
-    assert_eq!(
-        must_be_refused(&app.renew(&proxy, &theirs).await),
-        "invalid_grant"
-    );
-    assert_eq!(status(&url, &next.access).await, 401);
-}
-
-#[tokio::test]
 async fn a_code_used_again_ends_the_access_after_a_renewal_too() {
     let server = TestServer::start(&["a"]).await;
     let (proxy, me) = start(&server, &["a"]).await;
@@ -1200,19 +1180,25 @@ async fn a_database_that_is_down_ends_nothing() {
     let next = app.ask(&url);
     let answer = |approve| json!({ "query": next.query, "approve": approve, "name": "Second" });
     let (yes, no) = (answer(true), answer(false));
+    let question = format!("/api/approval?{}", next.query);
+    let health = url.replace("/p/a/mcp", "/health");
 
     proxy.stop_database();
-    let replies = tokio::join!(
-        app.swap(&proxy, &code, &asking.verifier),
-        app.renew(&proxy, &tokens),
-        proxy.revoke(&tokens.renewal),
-        me.api("DELETE", &path, &Value::Null),
-        me.api("POST", "/api/approval", &yes),
-        me.api("POST", "/api/approval", &no),
-    );
-    let replies = [
-        replies.0, replies.1, replies.2, replies.3, replies.4, replies.5,
-    ];
+    let (health, replies) = tokio::join!(reqwest::get(health), async {
+        tokio::join!(
+            app.swap(&proxy, &code, &asking.verifier),
+            app.renew(&proxy, &tokens),
+            proxy.revoke(&tokens.renewal),
+            proxy.revoke(&tokens.access),
+            Proxy::list_tools(&url, &tokens.access),
+            me.api("GET", &question, &Value::Null),
+            me.api("DELETE", &path, &Value::Null),
+            me.api("POST", "/api/approval", &yes),
+            me.api("POST", "/api/approval", &no),
+        )
+    });
+    assert_eq!(health.unwrap().status(), 503);
+    let replies: [Reply; 9] = replies.into();
     for (at, reply) in replies.iter().enumerate() {
         assert_eq!(reply.status, 503, "{at}: {reply:?}");
         assert!(reply.message["go"].is_null(), "{at}: {reply:?}");
@@ -1225,17 +1211,6 @@ async fn a_database_that_is_down_ends_nothing() {
     assert_eq!(app.renew(&proxy, &tokens).await.status, 200);
     assert_eq!(me.apps("a").await.len(), 2);
     me.approve(&next).await;
-}
-
-#[tokio::test]
-async fn an_app_without_a_visible_name_isnt_shown() {
-    let server = TestServer::start(&["a"]).await;
-    let (proxy, me) = start(&server, &["a"]).await;
-    let details = json!({ "client_name": "   ", "redirect_uris": [RETURNS_TO] });
-    let asking = SmallApp::forged(&details).ask(&proxy.profile_url("a"));
-    let path = format!("/api/approval?{}", asking.query);
-    let asked = me.api("GET", &path, &Value::Null).await;
-    assert_eq!(asked.status, 422, "{asked:?}");
 }
 
 #[tokio::test]

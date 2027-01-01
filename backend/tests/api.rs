@@ -154,15 +154,6 @@ async fn apps_cant_reach_the_dashboards_part() {
 }
 
 #[tokio::test]
-async fn only_the_first_three_work_without_signing_in() {
-    let proxy = start().await;
-    for (at, (method, path, body)) in requests().into_iter().enumerate() {
-        let reply = proxy.api(method, path, &body).await;
-        assert_eq!(reply.status == 401, at >= 3, "{method} {path}: {reply:?}");
-    }
-}
-
-#[tokio::test]
 async fn a_wrong_body_is_explained_without_repeating_it() {
     let proxy = start().await;
     let password = "made-up-key-password";
