@@ -18,6 +18,7 @@ pub struct Habits {
     pub can_ask_for_the_account: bool,
     pub anyone_lists_tools: bool,
     pub scope_for_send: Option<&'static str>,
+    pub asks: bool,
 }
 
 impl Default for Habits {
@@ -30,6 +31,7 @@ impl Default for Habits {
             can_ask_for_the_account: true,
             anyone_lists_tools: false,
             scope_for_send: None,
+            asks: false,
         }
     }
 }
@@ -82,7 +84,7 @@ impl SignInServer {
             "address": host,
             "port": mcp,
             "accounts": {},
-            "settings": {},
+            "settings": { "asks": habits.asks },
             "signIn": { "port": pages, "setting": setting },
         });
         Self {
@@ -153,6 +155,10 @@ impl SignInServer {
 
     pub async fn end_access(&self, account: &str) {
         self.mcp.set("end", &json!(account)).await;
+    }
+
+    pub async fn refuse_any_access(&self, refuse: bool) {
+        self.mcp.set("refuse", &json!(refuse)).await;
     }
 
     pub async fn hold_renewals(&self) {

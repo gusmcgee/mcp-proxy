@@ -106,7 +106,9 @@ async fn check_server(
     let url = check::address(&app.addresses, &asked.url).map_err(refused)?;
     let (needs, tools) = match upstream::tools(&app.clients, &url, &Credential::Open).await {
         Ok(tools) => (Needs::Nothing, Some(shown(&tools)?)),
-        Err(Failure::SignIn | Failure::NeedsMoreAccess) => (Needs::Key, None),
+        Err(Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. }) => {
+            (Needs::Key, None)
+        }
         Err(failure) => {
             let why = check::why_not(&app.clients, &url, &Credential::Open, &failure);
             return Err(refused(why));
