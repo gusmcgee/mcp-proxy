@@ -108,7 +108,7 @@ sequenceDiagram
   A->>P: Use tools, access renews by itself
 ```
 
-- The approval page shows the account and state of every login in the profile, and names each switched-on tool that can change or delete something.
+- The approval page shows the account and state of every login in the profile, and names each switched-on tool that can change or delete something. If there are more than ten, it says how many, and their names are in a list that you open. Otherwise a long list would push what you check, and the Approve button, out of sight.
 - You name the app there, such as "Claude Code (laptop)", because two copies of one app introduce themselves the same way. The field starts with what the app calls itself, with a number if the profile has that name already. Two apps of one profile can't share a name. In the dashboard, an app says which other profiles have an app of the same name.
 - The approve button works only once the page has been in front for a moment, so another page can't trick you into clicking it.
 - Any app on your computer can ask this way, not only known ones. The browser only ever returns to an address on that computer.
