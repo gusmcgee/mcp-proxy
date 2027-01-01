@@ -88,14 +88,14 @@ test.describe("an open page", () => {
     await openWithAllAnswers(page, "/");
     await expect(tabs(page)).toBeVisible();
     const pauses = await page.evaluateHandle(() => {
-      const pauses: { [path: string]: number[] } = {};
-      const answered: { [path: string]: number } = {};
-      const { fetch } = window;
+      const pauses: { [url: string]: number[] } = {};
+      const answered: { [url: string]: number } = {};
+      const ask = window.fetch.bind(window);
       window.fetch = async (request, options) => {
-        const path = String(request);
-        if (path in answered) (pauses[path] ??= []).push(Date.now() - answered[path]!);
-        const answer = await fetch(request, options);
-        answered[path] = Date.now();
+        const { url } = new Request(request);
+        if (url in answered) (pauses[url] ??= []).push(Date.now() - answered[url]!);
+        const answer = await ask(request, options);
+        answered[url] = Date.now();
         return answer;
       };
       return pauses;
@@ -108,7 +108,10 @@ test.describe("an open page", () => {
       await expect(tabs(page).getByRole("link", { name: `profile_${round}` })).toBeVisible();
     }
     const pausesOf = await pauses.jsonValue();
-    expect(Object.keys(pausesOf).sort()).toEqual(["/api/logins", "/api/profiles"]);
+    expect(Object.keys(pausesOf).sort()).toEqual([
+      "http://localhost:4173/api/logins",
+      "http://localhost:4173/api/profiles",
+    ]);
     for (const pauses of Object.values(pausesOf)) {
       expect(pauses).toHaveLength(2);
       expect(Math.min(...pauses)).toBeGreaterThanOrEqual(10_000);
