@@ -1032,6 +1032,7 @@ async fn a_deleted_login_is_gone() {
     }
     assert_eq!(server.calls().await, reached);
     me.go("/");
+    me.see_in("Garden", "stays");
     for profile in ["Garden", "Kitchen"] {
         me.see_in(profile, "/p/");
         assert!(!me.profile(profile).contains("mail"));

@@ -81,6 +81,7 @@ impl Browser {
     pub fn logins(&mut self) -> String {
         self.go("/logins");
         self.see("New login");
+        self.tell(json!({ "do": "loaded" }));
         self.text()
     }
 

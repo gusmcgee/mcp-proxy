@@ -63,6 +63,7 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
     await Promise.any([alert().waitFor(), page.waitForURL((url) => url.href !== before)]);
     return page.url() === before ? alert().innerText() : null;
   },
+  loaded: () => page.waitForLoadState("networkidle"),
   received: async () => (await Promise.all(received)).join("\n") + (await page.content()),
   text: async (instruction) => {
     const place = within(page, instruction);
