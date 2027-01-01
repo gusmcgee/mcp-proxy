@@ -221,8 +221,10 @@ async fn a_login_with_ended_access_says_to_sign_in_again() {
     let it = Setup::start(Habits::default()).await;
     it.add("home", "home").await;
     it.add("work", "work").await;
+    let call = Call::new("work", "search", "a");
+    assert!(it.proxy.call(&call).await.worked());
     it.server.end_access("work").await;
-    let reply = it.proxy.call(&Call::new("work", "search", "a")).await;
+    let reply = it.proxy.call(&call).await;
     let expected = format!(
         "The server of the login \"work\" refuses its access. Sign in again in the dashboard, at {}.",
         it.proxy.dashboard()
