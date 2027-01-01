@@ -3,7 +3,7 @@ mod failure;
 
 use crate::{
     prompts,
-    store::{Login, SavedTool, Store},
+    store::{Login, Store},
 };
 use rmcp::{
     ErrorData, RoleClient,
@@ -14,7 +14,6 @@ use rmcp::{
     },
 };
 use secrecy::{ExposeSecret, SecretString};
-use serde_json::Value;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -47,24 +46,6 @@ pub async fn tools(
         .unwrap_or(Err(Failure::Unreachable))?;
     tools.retain(|tool| Store::can_hold(&tool.name));
     Ok(tools)
-}
-
-pub fn to_save(tool: &Tool) -> SavedTool {
-    let schema = Value::Object((*tool.input_schema).clone());
-    SavedTool {
-        name: tool.name.to_string(),
-        wants_headers: may_want_headers(&schema),
-    }
-}
-
-fn may_want_headers(schema: &Value) -> bool {
-    match schema {
-        Value::Object(parts) => {
-            parts.contains_key("x-mcp-header") || parts.values().any(may_want_headers)
-        }
-        Value::Array(parts) => parts.iter().any(may_want_headers),
-        _ => false,
-    }
 }
 
 // rmcp repeats parameters as headers only for tools that it has listed on the same connection.

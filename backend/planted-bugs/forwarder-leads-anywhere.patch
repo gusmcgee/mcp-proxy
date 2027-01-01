@@ -1,0 +1,23 @@
+Must fail: nothing_leads_to_another_computer
+diff --git a/backend/src/forward.rs b/backend/src/forward.rs
+index 34d2614..8ed8f95 100644
+--- a/backend/src/forward.rs
++++ b/backend/src/forward.rs
+@@ -59,7 +59,7 @@ async fn pass_on(State(client): State<Client>, request: Request) -> Response {
+         let mut request = client
+             .request(
+                 asked.method.clone(),
+-                format!("http://{computer}:{port}{path}"),
++                format!("http://{}{path}", asked.headers[HOST].to_str().unwrap_or(computer)),
+             )
+             .headers(asked.headers.clone());
+         if has_body {
+@@ -83,7 +83,7 @@ async fn pass_on(State(client): State<Client>, request: Request) -> Response {
+ 
+ fn port_on_localhost(headers: &HeaderMap) -> Option<u16> {
+     let host = headers.get(HOST)?.to_str().ok()?.to_ascii_lowercase();
+-    let port = LOCALHOST.iter().find_map(|name| host.strip_prefix(name))?;
++    let port = host.trim_start_matches(|letter| letter != ':');
+     if port.is_empty() {
+         Some(80)
+     } else {

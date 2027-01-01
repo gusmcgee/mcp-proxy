@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
-import { Problem, Warning } from "../components/problem";
-import { useSend } from "../send";
-import { EFFECTS, type LoginHere, PROBLEMS, putLogins, putSwitches, shortAddress } from "./logins";
+import { Warning } from "../components/problem";
+import { EFFECTS, type LoginHere, PROBLEMS, putLogins, shortAddress } from "./logins";
 import type * as Api from "../api.gen";
 
 const ROW = "lg:col-span-full lg:grid-cols-subgrid lg:gap-x-4";
@@ -11,40 +10,23 @@ const ROW = "lg:col-span-full lg:grid-cols-subgrid lg:gap-x-4";
 export function LoginRow({
   login,
   profile,
-  open,
-  onOpen,
   columns,
 }: {
   login: LoginHere;
   profile: Api.Profile;
-  open: boolean;
-  onOpen: () => void;
   columns: { account: boolean; problem: boolean };
 }) {
   const { id, name, server, account, problem, tools, on } = login;
   const [leaving, setLeaving] = useState(false);
-  const { send, error } = useSend((switches: Partial<Api.Switches>) => putSwitches(profile.id, id, switches));
   const counts = EFFECTS.map(({ effect, title }) => {
     const names = tools.filter((tool) => tool.effect === effect).map((tool) => tool.name);
-    const off = names.filter((name) => !on.includes(name));
-    return { effect, title, names, off, on: names.length - off.length };
+    return { title, all: names.length, on: names.filter((name) => on.includes(name)).length };
   });
   const summary = counts.filter(({ on }) => on > 0).map(({ on, title }) => `${on} ${title}`);
 
   return (
     <li className={`relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 py-1.5 pr-9 pl-3 ${ROW}`}>
-      {tools.length > 0 ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={onOpen}
-          className="cursor-pointer text-left font-semibold wrap-anywhere after:absolute after:inset-0"
-        >
-          {name}
-        </button>
-      ) : (
-        <p className="font-semibold wrap-anywhere">{name}</p>
-      )}
+      <p className="font-semibold wrap-anywhere">{name}</p>
       <p
         className={`font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground max-lg:row-start-2 ${columns.account ? "max-lg:hidden" : ""}`}
       >
@@ -59,11 +41,11 @@ export function LoginRow({
         <p className="max-lg:col-start-2 max-lg:row-start-1">{problem && <Warning>{PROBLEMS[problem]}</Warning>}</p>
       )}
       {tools.length > 0 ? (
-        counts.map(({ title, names, on }) => (
+        counts.map(({ title, all, on }) => (
           <p key={title} className="text-muted-foreground max-lg:hidden">
-            {names.length > 0 && (
+            {all > 0 && (
               <>
-                <span className={on > 0 ? "font-semibold text-foreground" : ""}>{on}</span> of {names.length}
+                <span className={on > 0 ? "font-semibold text-foreground" : ""}>{on}</span> of {all}
               </>
             )}
           </p>
@@ -76,20 +58,8 @@ export function LoginRow({
       </p>
       <div className="relative -my-px self-center justify-self-end max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1">
         <Menu label={`More for ${name}`}>
-          {counts.map(
-            ({ effect, title, off }) =>
-              off.length > 0 &&
-              effect !== "delete" && (
-                <MenuItem key={title} onPick={() => send({ on: off })}>
-                  Turn on all {title} tools
-                </MenuItem>
-              ),
-          )}
           <MenuItem onPick={() => setLeaving(true)}>Take out of this profile</MenuItem>
         </Menu>
-      </div>
-      <div className="col-span-full empty:hidden">
-        <Problem what={`${name} didn't change.`} error={error} />
       </div>
       <Dialog
         open={leaving}

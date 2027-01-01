@@ -53,7 +53,7 @@ The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
-    <img src="docs/images/dashboard-light.png" alt="The dashboard, showing the profile general with its four logins, the two apps that use it, the URL to copy, and a switch for every tool of two mail logins.">
+    <img src="docs/images/dashboard-light.png" alt="The dashboard, showing the profile general with its four logins, the two apps that use it, and the URL to copy.">
   </picture>
 </p>
 

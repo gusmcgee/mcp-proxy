@@ -1,6 +1,8 @@
 pub mod apps;
+pub mod logins;
 pub mod password;
 mod profiles;
+mod tools;
 
 use crate::{http::asks_for, settings::Addresses, store::Store};
 use axum::{
@@ -19,6 +21,7 @@ use utoipa::{
     ToSchema,
     openapi::{Info, OpenApi},
 };
+use utoipa_axum::router::OpenApiRouter;
 
 pub struct App {
     pub store: Store,
@@ -62,11 +65,23 @@ impl From<JsonRejection> for Problem {
     }
 }
 
+fn refused(reason: impl Into<String>) -> Problem {
+    Problem(StatusCode::UNPROCESSABLE_ENTITY, reason.into())
+}
+
+type Routes = OpenApiRouter<Arc<App>>;
+
+fn routes(protect: impl FnOnce(Routes) -> Routes) -> Routes {
+    let behind_the_password = profiles::routes()
+        .merge(tools::routes())
+        .merge(logins::routes())
+        .merge(apps::routes());
+    password::routes().merge(protect(behind_the_password))
+}
+
 pub fn router(app: Arc<App>) -> Router {
-    let behind = profiles::routes()
-        .merge(apps::routes())
-        .route_layer(from_fn_with_state(app.clone(), password::require_session));
-    let (router, _) = password::routes().merge(behind).split_for_parts();
+    let session = from_fn_with_state(app.clone(), password::require_session);
+    let (router, _) = routes(|routes| routes.route_layer(session)).split_for_parts();
     router
         .fallback(async || Problem(StatusCode::NOT_FOUND, "There's nothing here.".to_owned()))
         .layer(from_fn_with_state(
@@ -77,10 +92,7 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 pub fn description() -> OpenApi {
-    let routes = password::routes()
-        .merge(profiles::routes())
-        .merge(apps::routes());
-    let mut description = routes.into_openapi();
+    let mut description = routes(|routes| routes).into_openapi();
     description.info = Info::new("mcp-proxy", env!("CARGO_PKG_VERSION"));
     description
 }

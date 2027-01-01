@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::{collections::HashSet, process::Command};
 
-fn requests() -> [(&'static str, &'static str, Value); 10] {
+fn requests() -> [(&'static str, &'static str, Value); 13] {
     let password = "made-up-key-password";
     [
         ("GET", "/api/state", Value::Null),
@@ -19,12 +19,23 @@ fn requests() -> [(&'static str, &'static str, Value); 10] {
         ("POST", "/api/session", json!({ "password": password })),
         ("DELETE", "/api/session", Value::Null),
         ("GET", "/api/profiles", Value::Null),
-        ("POST", "/api/profiles", json!({ "name": "a" })),
+        (
+            "POST",
+            "/api/profiles",
+            json!({ "name": "a", "logins": [] }),
+        ),
         (
             "POST",
             "/api/servers",
             json!({ "url": "http://machine.example/mcp", "name": "a", "profile": "a" }),
         ),
+        ("PUT", "/api/profiles/{id}/logins", json!({ "logins": [1] })),
+        (
+            "PUT",
+            "/api/profiles/{id}/logins/{login}/tools",
+            json!({ "on": ["a"], "off": [] }),
+        ),
+        ("GET", "/api/logins", Value::Null),
         ("DELETE", "/api/apps/{id}", Value::Null),
         ("GET", "/api/approval", Value::Null),
         (

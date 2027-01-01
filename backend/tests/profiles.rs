@@ -1,12 +1,20 @@
 use crate::common;
 
-use backend::{settings::Settings, store::Store};
+use backend::{
+    settings::Settings,
+    store::{LoginInProfile, NotMade, Store},
+};
 use common::*;
 use futures_util::future::join_all;
+use rmcp::model::Tool;
 use secrecy::SecretBox;
 use serde_json::{Value, json};
 use std::{
     net::TcpListener,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 
@@ -19,11 +27,11 @@ async fn open(database: &Database) -> Store {
 }
 
 #[tokio::test]
-async fn a_profile_comes_back_with_its_servers() {
+async fn a_profile_comes_back_with_its_logins() {
     let database = empty_database().await;
     let store = open(&database).await;
-    let garden = store.make_profile("Garden").await.unwrap().unwrap();
-    let attic = store.make_profile("Attic").await.unwrap().unwrap();
+    let garden = store.make_profile("Garden", &[]).await.unwrap().unwrap();
+    let attic = store.make_profile("Attic", &[]).await.unwrap().unwrap();
     let ids = [&garden.id, &attic.id];
     for id in ids {
         assert_eq!(id.len(), 22);
@@ -32,11 +40,13 @@ async fn a_profile_comes_back_with_its_servers() {
     assert_ne!(garden.id, attic.id);
 
     let url = "http://machine.example:81/mcp?part=1";
-    let shown = "http://machine.example:81";
+    let mut ids = Vec::new();
     for (name, profile) in [("b", &garden), ("a", &garden), ("c", &attic)] {
-        let added = store.add_server(&profile.id, name, url).await.unwrap();
-        assert!(added.is_some());
+        ids.push(store.add_server(&profile.id, name, url).await.unwrap());
     }
+    let [Some(b), Some(a), Some(c)] = ids[..] else {
+        panic!("not all were added: {ids:?}");
+    };
     for login in store.logins(&garden.id).await.unwrap() {
         assert!(login.key.is_none() && !login.tools_read);
         assert_eq!(login.url, url);
@@ -48,20 +58,18 @@ async fn a_profile_comes_back_with_its_servers() {
     added.await.unwrap();
 
     let expected = [
-        (attic.id, "Attic", ["c"].as_slice()),
-        (garden.id, "Garden", &["a", "b"]),
-        (without_a_name.to_owned(), without_a_name, &["a"]),
+        (attic.id, "Attic", vec![c]),
+        (garden.id, "Garden", vec![a, b]),
+        (without_a_name.to_owned(), without_a_name, vec![a]),
     ];
     let all = store.profiles().await.unwrap();
     assert_eq!(all.len(), expected.len());
-    for (found, (id, name, names)) in all.into_iter().zip(expected) {
+    for (found, (id, name, logins)) in all.into_iter().zip(expected) {
         let alone = store.profile(&id).await.unwrap().unwrap();
         for profile in [found, alone] {
             assert_eq!((&*profile.id, &*profile.name), (&*id, name));
-            let servers = names
-                .iter()
-                .map(|name| (name.to_string(), shown.to_owned()));
-            assert_eq!(profile.servers, servers.collect::<Vec<_>>());
+            let found: Vec<_> = profile.logins.iter().map(|it| it.login).collect();
+            assert_eq!(found, logins);
         }
     }
     for unknown in ["", "Garden", "a\0"] {
@@ -73,20 +81,24 @@ async fn a_profile_comes_back_with_its_servers() {
 async fn a_taken_name_changes_nothing() {
     let database = empty_database().await;
     let store = open(&database).await;
-    let garden = store.make_profile("Garden").await.unwrap().unwrap();
-    let attic = store.make_profile("Attic").await.unwrap().unwrap();
-    assert!(store.make_profile("Garden").await.unwrap().is_none());
+    let garden = store.make_profile("Garden", &[]).await.unwrap().unwrap();
+    let attic = store.make_profile("Attic", &[]).await.unwrap().unwrap();
+    let taken = store.make_profile("Garden", &[]).await.unwrap().err();
+    assert_eq!(taken, Some(NotMade::NameTaken));
 
     let first = store.add_server(&garden.id, "notes", "http://one.example/mcp");
-    assert!(first.await.unwrap().is_some());
+    let notes = first.await.unwrap().unwrap();
     let second = store.add_server(&attic.id, "notes", "http://two.example/mcp");
     assert!(second.await.unwrap().is_none());
 
     let all = store.profiles().await.unwrap();
-    let servers: Vec<_> = all.into_iter().map(|it| (it.name, it.servers)).collect();
-    let kept = ("notes".to_owned(), "http://one.example".to_owned());
+    let logins: Vec<_> = all.into_iter().map(|it| (it.name, it.logins)).collect();
+    let kept = LoginInProfile {
+        login: notes,
+        tools_on: vec![],
+    };
     assert_eq!(
-        servers,
+        logins,
         [("Attic".into(), vec![]), ("Garden".into(), vec![kept])]
     );
 }
@@ -108,10 +120,15 @@ async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
         assert!(reply.worked(), "{reply:?}");
     }
 
-    let shown = me.api("GET", "/api/profiles", &Value::Null).await;
+    let shown = me.api("GET", "/api/logins", &Value::Null).await;
     let origin = server.url().replace("/mcp", "");
-    let expected = json!([{ "name": "path", "url": origin }, { "name": "query", "url": origin }]);
-    assert_eq!(shown.message[0]["servers"], expected, "{shown:?}");
+    let logins = shown.message.as_array().unwrap().iter();
+    let servers: Vec<_> = logins.map(|it| (&it["name"], &it["server"])).collect();
+    let expected = [
+        (&json!("path"), &json!(origin)),
+        (&json!("query"), &json!(origin)),
+    ];
+    assert_eq!(servers, expected, "{shown:?}");
     let (stored, logs) = (proxy.stored(), proxy.logs());
     for marker in MARKERS {
         for (place, text) in [("page", &shown.text), ("database", &stored), ("log", &logs)] {
@@ -130,16 +147,18 @@ async fn add_server(me: &Session, url: &str, name: &str, profile: &str) -> Reply
     me.api("POST", "/api/servers", &body).await
 }
 
-async fn server_names_by_profile(me: &Session) -> Vec<(String, Vec<String>)> {
+async fn login_names_by_profile(me: &Session) -> Vec<(String, Vec<String>)> {
+    let logins = all_logins(me).await;
     let reply = me.api("GET", "/api/profiles", &Value::Null).await;
     assert_eq!(reply.status, 200, "{reply:?}");
     let text = |value: &Value| value.as_str().unwrap().to_owned();
     let profiles = reply.message.as_array().unwrap().iter().map(|profile| {
-        let servers = profile["servers"].as_array().unwrap().iter();
-        (
-            text(&profile["name"]),
-            servers.map(|server| text(&server["name"])).collect(),
-        )
+        let here = profile["logins"].as_array().unwrap().iter();
+        let names = here.map(|here| {
+            let login = logins.iter().find(|login| login["id"] == here["login"]);
+            text(&login.unwrap()["name"])
+        });
+        (text(&profile["name"]), names.collect())
     });
     profiles.collect()
 }
@@ -152,9 +171,8 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let added = add_server(&me, &server.url(), "notes", PROFILE).await;
     assert_eq!(added.status, 201, "{added:?}");
     let shown = me.api("GET", "/api/profiles", &Value::Null).await;
-    let origin = server.url().replace("/mcp", "");
-    let notes = json!({ "name": "notes", "url": origin });
-    let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "servers": [notes], "apps": [] });
+    let login = json!({ "login": id_of(&me, "notes").await, "tools_on": ["search"] });
+    let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "logins": [login], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 
     let call = Call::new("notes", "send", "hello");
@@ -192,7 +210,7 @@ async fn a_refused_server_isnt_added() {
         assert!(error.contains(expected), "{error}");
     }
     assert_eq!(
-        server_names_by_profile(&me).await,
+        login_names_by_profile(&me).await,
         [(PROFILE.to_owned(), vec![])]
     );
     let added = add_server(&me, &open.url(), "notes", PROFILE).await;
@@ -240,7 +258,7 @@ async fn names_follow_the_rules() {
         }
     }
     assert!(added.len() > 20, "{added:?}");
-    let [(_, mut shown)] = <[_; 1]>::try_from(server_names_by_profile(&me).await).unwrap();
+    let [(_, mut shown)] = <[_; 1]>::try_from(login_names_by_profile(&me).await).unwrap();
     shown.sort();
     added.sort();
     assert_eq!(shown, added);
@@ -251,7 +269,7 @@ async fn a_profile_needs_a_name_of_its_own() {
     let proxy = start_with_profile().await;
     let me = proxy.signed_in().await;
     let make = async |name: &str| {
-        let body = json!({ "name": name });
+        let body = json!({ "name": name, "logins": [] });
         me.api("POST", "/api/profiles", &body).await
     };
     let long = "é".repeat(60);
@@ -260,7 +278,7 @@ async fn a_profile_needs_a_name_of_its_own() {
         assert_eq!(made.status, 201, "{made:?}");
         let id = made.message["id"].as_str().unwrap();
         let url = proxy.url().replace(PROFILE, id);
-        let expected = json!({ "id": id, "name": name, "url": url, "servers": [], "apps": [] });
+        let expected = json!({ "id": id, "name": name, "url": url, "logins": [], "apps": [] });
         assert_eq!(made.message, expected);
     }
     for (name, expected) in [
@@ -275,7 +293,7 @@ async fn a_profile_needs_a_name_of_its_own() {
         let error = reply.message["error"].as_str().unwrap();
         assert!(error.contains(expected), "{name:?}: {error}");
     }
-    assert_eq!(server_names_by_profile(&me).await.len(), 3);
+    assert_eq!(login_names_by_profile(&me).await.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -285,7 +303,7 @@ async fn two_profiles_can_be_filled_at_once() {
     let me = proxy.signed_in().await;
     let mut ids = Vec::new();
     for name in ["Attic", "Garden"] {
-        let body = json!({ "name": name });
+        let body = json!({ "name": name, "logins": [] });
         let made = me.api("POST", "/api/profiles", &body).await;
         ids.push(made.message["id"].as_str().unwrap().to_owned());
     }
@@ -312,7 +330,7 @@ async fn two_profiles_can_be_filled_at_once() {
         assert_eq!(reply.status, 201, "{reply:?}");
     }
 
-    assert_eq!(server_names_by_profile(&me).await, expected);
+    assert_eq!(login_names_by_profile(&me).await, expected);
 }
 
 #[tokio::test]
@@ -332,8 +350,359 @@ async fn a_dead_server_doesnt_slow_the_page() {
     let started = Instant::now();
     let names = ["home", "notes", "work"].map(str::to_owned).to_vec();
     assert_eq!(
-        server_names_by_profile(&me).await,
+        login_names_by_profile(&me).await,
         [(PROFILE.to_owned(), names)]
     );
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+async fn all_logins(me: &Session) -> Vec<Value> {
+    let reply = me.api("GET", "/api/logins", &Value::Null).await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    reply.message.as_array().unwrap().clone()
+}
+
+async fn id_of(me: &Session, login: &str) -> i64 {
+    let logins = all_logins(me).await;
+    let login = logins.iter().find(|it| it["name"] == login).unwrap();
+    login["id"].as_i64().unwrap()
+}
+
+async fn logins_of(me: &Session, profile: &str) -> Value {
+    let reply = me.api("GET", "/api/profiles", &Value::Null).await;
+    let profiles = reply.message.as_array().unwrap();
+    let profile = profiles.iter().find(|it| it["id"] == profile).unwrap();
+    profile["logins"].clone()
+}
+
+async fn set_logins(me: &Session, profile: &str, logins: &[i64]) -> Reply {
+    let path = format!("/api/profiles/{profile}/logins");
+    me.api("PUT", &path, &json!({ "logins": logins })).await
+}
+
+async fn switch(me: &Session, profile: &str, login: &str, on: &[&str], off: &[&str]) -> Reply {
+    let path = format!("/api/profiles/{profile}/logins/{login}/tools");
+    me.api("PUT", &path, &json!({ "on": on, "off": off })).await
+}
+
+fn assert_gone(reply: &Reply) {
+    assert_eq!(reply.status, 422, "{reply:?}");
+    let error = reply.message["error"].as_str().unwrap();
+    assert!(error.contains("gone"), "{error}");
+}
+
+struct TwoLogins {
+    me: Session,
+    work: i64,
+    home: i64,
+    _server: TestServer,
+    _proxy: Proxy,
+}
+
+async fn two_logins_in_no_profile() -> TwoLogins {
+    let server = TestServer::start(&["work", "home"]).await;
+    let proxy = Proxy::start(&server, &logins(&["work", "home"]), &[]).await;
+    let list = Proxy::list_tools(&proxy.url().replace(PROFILE, "another1"), OTHER_APP_KEY).await;
+    assert_eq!(list.status, 200, "{list:?}");
+    let me = proxy.signed_in().await;
+    TwoLogins {
+        work: id_of(&me, "work").await,
+        home: id_of(&me, "home").await,
+        me,
+        _server: server,
+        _proxy: proxy,
+    }
+}
+
+#[tokio::test]
+async fn every_login_shows_its_tools() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let tool = |name: &str, more: Value| -> Tool {
+        let mut tool = json!({ "name": name, "inputSchema": {} });
+        for (key, value) in more.as_object().unwrap() {
+            tool[key] = value.clone();
+        }
+        serde_json::from_value(tool).unwrap()
+    };
+    let key = key_of("work").into();
+    let url = "http://machine.example:81/mcp?part=1";
+    let work = store.add_login("work", url, &key).await.unwrap();
+    store.add_login("home", url, &key).await.unwrap();
+    let gone = tool("gone", json!({ "annotations": { "readOnlyHint": true } }));
+    store.save_tools(work, &[gone]).await.unwrap();
+    let made = store.make_profile("Garden", &[work]).await.unwrap();
+    let garden = made.unwrap();
+    assert_eq!(garden.logins[0].tools_on, ["gone"]);
+    let says = json!({ "destructiveHint": false });
+    let list = [
+        tool(
+            "send",
+            json!({ "description": "Send a message", "annotations": says }),
+        ),
+        tool("about", json!({ "annotations": { "readOnlyHint": true } })),
+        tool("remove", json!({ "title": "Remove" })),
+    ];
+    store.save_tools(work, &list).await.unwrap();
+    let garden = store.profile(&garden.id).await.unwrap().unwrap();
+    assert!(garden.logins[0].tools_on.is_empty());
+
+    let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await;
+    let logins = all_logins(&proxy.signed_in().await).await;
+    let server = "http://machine.example:81";
+    let tools = json!([
+        { "name": "about", "description": "", "effect": "read" },
+        { "name": "remove", "description": "", "effect": "delete" },
+        { "name": "send", "description": "Send a message", "effect": "change" },
+    ]);
+    let [home, work_again] = &logins[..] else {
+        panic!("{logins:?}")
+    };
+    assert_eq!(
+        *home,
+        json!({ "id": home["id"], "name": "home", "server": server, "tools": [] })
+    );
+    assert_eq!(
+        *work_again,
+        json!({ "id": work, "name": "work", "server": server, "tools": tools })
+    );
+}
+
+#[tokio::test]
+async fn a_new_profile_has_the_logins_it_was_made_with() {
+    let TwoLogins { me, work, home, .. } = &two_logins_in_no_profile().await;
+    let make = async |logins: Value| {
+        let body = json!({ "name": "Garden", "logins": logins });
+        me.api("POST", "/api/profiles", &body).await
+    };
+    assert_gone(&make(json!([work, 999])).await);
+
+    let made = make(json!([work, home, work])).await;
+    assert_eq!(made.status, 201, "its name isn't free: {made:?}");
+    let reads = |login| json!({ "login": login, "tools_on": ["search"] });
+    let expected = json!([reads(home), reads(work)]);
+    assert_eq!(made.message["logins"], expected);
+    let id = made.message["id"].as_str().unwrap();
+    assert_eq!(logins_of(me, id).await, expected);
+}
+
+#[tokio::test]
+async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
+    let TwoLogins { me, work, home, .. } = &two_logins_in_no_profile().await;
+    let on = |login: &i64, tools: &[&str]| json!({ "login": login, "tools_on": tools });
+    let both = set_logins(me, PROFILE, &[*work, *home]).await;
+    assert_eq!(both.status, 200, "{both:?}");
+    assert_eq!(both.message["id"], PROFILE);
+    assert_eq!(
+        both.message["logins"],
+        json!([on(home, &["search"]), on(work, &["search"])])
+    );
+    for login in [work, home] {
+        let login = login.to_string();
+        let switched = switch(me, PROFILE, &login, &["send"], &["search"]).await;
+        assert_eq!((switched.status.as_u16(), &*switched.text), (204, ""));
+    }
+
+    let one = set_logins(me, PROFILE, &[*work]).await;
+    assert_eq!(one.message["logins"], json!([on(work, &["send"])]));
+    let changed = json!([on(home, &["search"]), on(work, &["send"])]);
+    let again = set_logins(me, PROFILE, &[*home, *work]).await;
+    assert_eq!(again.message["logins"], changed, "home starts anew");
+    let elsewhere = logins_of(me, "another1").await;
+    assert_eq!(
+        elsewhere,
+        json!([on(home, &["search", "send"]), on(work, &["search", "send"])])
+    );
+
+    assert_gone(&set_logins(me, PROFILE, &[*work, 999]).await);
+    for unknown in ["unknown", "a%00"] {
+        assert_gone(&set_logins(me, unknown, &[*work]).await);
+    }
+    assert_eq!(logins_of(me, PROFILE).await, changed);
+    let none = set_logins(me, PROFILE, &[]).await;
+    assert_eq!(none.message["logins"], json!([]));
+    assert_eq!(logins_of(me, "another1").await, elsewhere);
+}
+
+#[tokio::test]
+async fn a_switch_for_something_that_is_gone_is_refused() {
+    let TwoLogins { me, work, home, .. } = &two_logins_in_no_profile().await;
+    set_logins(me, PROFILE, &[*work]).await;
+    let before = logins_of(me, PROFILE).await;
+    let [work, home] = [work, home].map(ToString::to_string);
+    for (profile, login, on) in [
+        (PROFILE, &*home, "send"),
+        (PROFILE, "x", "send"),
+        (PROFILE, &work, "never listed"),
+        ("unknown", &work, "send"),
+        ("a%00", &work, "send"),
+    ] {
+        assert_gone(&switch(me, profile, login, &[on], &["search"]).await);
+    }
+    assert_eq!(logins_of(me, PROFILE).await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_changes_at_once_dont_block_each_other() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let mut ids = Vec::new();
+    for label in ["a", "b", "c", "d"] {
+        let key = key_of(label).into();
+        let added = store.add_login(label, "http://machine.example/mcp", &key);
+        ids.push(added.await.unwrap());
+    }
+    let [one, other] = ["One", "Other"].map(|name| store.make_profile(name, &ids));
+    let profiles = [one.await.unwrap().unwrap(), other.await.unwrap().unwrap()];
+    let tool: Tool = serde_json::from_value(
+        json!({ "name": "search", "inputSchema": {}, "annotations": { "readOnlyHint": true } }),
+    )
+    .unwrap();
+    let mut random = random();
+    for _ in 0..30 {
+        let orders: Vec<Vec<i64>> = (0..8)
+            .map(|_| {
+                let mut order = ids.clone();
+                random.shuffle(&mut order);
+                order.truncate(random.usize(1..=4));
+                order
+            })
+            .collect();
+        let changes = orders.iter().enumerate().map(|(number, order)| {
+            let profile = &profiles[number % 2].id;
+            store.set_logins(profile, order)
+        });
+        let saves = ids
+            .iter()
+            .map(|id| store.save_tools(*id, std::slice::from_ref(&tool)));
+        let (changed, saved) = tokio::join!(join_all(changes), join_all(saves));
+        for changed in changed {
+            assert!(changed.unwrap());
+        }
+        for saved in saved {
+            saved.unwrap();
+        }
+        for (number, profile) in profiles.iter().enumerate() {
+            let now = store.profile(&profile.id).await.unwrap().unwrap().logins;
+            let mut found: Vec<_> = now.iter().map(|it| it.login).collect();
+            found.sort();
+            let wanted = orders.iter().skip(number).step_by(2).any(|order| {
+                let mut order = order.clone();
+                order.sort();
+                order == found
+            });
+            assert!(wanted, "{found:?} mixes several of {orders:?}");
+            assert!(now.iter().all(|it| it.tools_on == ["search"]), "{now:?}");
+        }
+    }
+
+    let profile = &profiles[0].id;
+    for _ in 0..50 {
+        assert!(store.set_logins(profile, &[]).await.unwrap());
+        let changes = [&ids[..1], &ids[1..2]].map(|one| store.set_logins(profile, one));
+        for changed in join_all(changes).await {
+            assert!(changed.unwrap());
+        }
+        let now = store.profile(profile).await.unwrap().unwrap().logins;
+        assert_eq!(now.len(), 1, "the later change replaces the other: {now:?}");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Member {
+    Yes,
+    No,
+    Changing,
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_call_goes_through_a_login_that_isnt_in_the_profile() {
+    const LOGINS: [&str; 4] = ["work", "home", "club", "shop"];
+    let server = TestServer::start(&LOGINS).await;
+    let proxy = Proxy::start(&server, &logins(&LOGINS), &LOGINS).await;
+    assert!(!proxy.tools().await.is_empty());
+    let me = proxy.signed_in().await;
+    let mut ids = Vec::new();
+    for login in LOGINS {
+        ids.push(id_of(&me, login).await);
+    }
+    let elsewhere = set_logins(&me, "another1", &ids).await;
+    assert_eq!(elsewhere.status, 200, "{elsewhere:?}");
+    let history = Mutex::new(vec![[Member::Yes; LOGINS.len()]]);
+    let calling = AtomicBool::new(true);
+
+    let change = async {
+        let mut random = random();
+        while calling.load(SeqCst) {
+            let wanted: Vec<_> = (0..LOGINS.len()).filter(|_| random.bool()).collect();
+            let after = std::array::from_fn(|login| match wanted.contains(&login) {
+                true => Member::Yes,
+                false => Member::No,
+            });
+            let before = *history.lock().unwrap().last().unwrap();
+            let during = std::array::from_fn(|login| match before[login] == after[login] {
+                true => before[login],
+                false => Member::Changing,
+            });
+            history.lock().unwrap().push(during);
+            let wanted: Vec<_> = wanted.into_iter().map(|login| ids[login]).collect();
+            let reply = set_logins(&me, PROFILE, &wanted).await;
+            assert_eq!(reply.status, 200, "{reply:?}");
+            history.lock().unwrap().push(after);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let call = async {
+        let apps = (0..8).map(|app| {
+            let (proxy, history) = (&proxy, &history);
+            async move {
+                let mut outcomes = Vec::new();
+                for number in 0..40 {
+                    let login = (app + number) % LOGINS.len();
+                    let call = Call::new(LOGINS[login], "search", &format!("{app}-{number}"));
+                    let start = history.lock().unwrap().len() - 1;
+                    let worked = proxy.call(&call).await.worked();
+                    let history = history.lock().unwrap();
+                    let during: Vec<_> = history[start..].iter().map(|it| it[login]).collect();
+                    outcomes.push((call, during, worked));
+                }
+                outcomes
+            }
+        });
+        let outcomes = join_all(apps).await.concat();
+        calling.store(false, SeqCst);
+        outcomes
+    };
+    let (outcomes, ()) = tokio::join!(call, change);
+
+    let record = server.calls().await;
+    let arrived: Vec<_> = record
+        .iter()
+        .map(|seen| seen.text.clone().unwrap())
+        .collect();
+    let (mut inside, mut outside) = (0, 0);
+    for (call, during, worked) in &outcomes {
+        assert_eq!(arrived.contains(&call.text), *worked, "{call:?}");
+        if during.iter().all(|it| *it == Member::Yes) {
+            assert!(worked, "{call:?} was refused, although its login was there");
+            inside += 1;
+        }
+        if during.iter().all(|it| *it == Member::No) {
+            assert!(
+                !worked,
+                "{call:?} went through, although its login wasn't there"
+            );
+            outside += 1;
+        }
+    }
+    assert!(
+        inside > 20 && outside > 20,
+        "{inside} inside, {outside} outside"
+    );
+    let meant: Vec<_> = outcomes
+        .into_iter()
+        .filter_map(|(call, _, worked)| worked.then_some(call))
+        .collect();
+    let mistakes = mistakes(&meant, &record);
+    assert!(mistakes.is_empty(), "{mistakes:#?}");
 }

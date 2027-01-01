@@ -3,7 +3,7 @@ use crate::common;
 use backend::{
     callers::Caller,
     settings::Settings,
-    store::{Route, SavedTool, Store},
+    store::{Found, Route, Store},
 };
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -12,7 +12,7 @@ use chacha20poly1305::{
 use common::*;
 use futures_util::future::join_all;
 use rmcp::{
-    model::InitializeRequestParams,
+    model::{InitializeRequestParams, Tool},
     transport::streamable_http_server::session::{SessionState, SessionStore},
 };
 use secrecy::{ExposeSecret, SecretBox, SecretString};
@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use std::{
     collections::HashSet,
     fs,
+    net::TcpListener,
     path::Path,
     process::Stdio,
     time::{Duration, Instant},
@@ -28,26 +29,45 @@ use std::{
 
 const KEY_FILE: [u8; 32] = [7; 32];
 
-async fn try_to_open(database_url: String) -> anyhow::Result<Store> {
+const ANOTHER_KEY_FILE: [u8; 32] = [251; 32];
+
+async fn try_to_open(database_url: String, key_file: [u8; 32]) -> anyhow::Result<Store> {
     let settings = Settings {
         database_url: database_url.into(),
-        key: SecretBox::new(Box::new(KEY_FILE)),
+        key: SecretBox::new(Box::new(key_file)),
     };
     Store::open(&settings).await
 }
 
-async fn open(database: &Database) -> Store {
-    try_to_open(database.url()).await.unwrap()
+pub(crate) async fn open(database: &Database) -> Store {
+    try_to_open(database.url(), KEY_FILE).await.unwrap()
 }
 
-async fn add_login(store: &Store, label: &str) -> i64 {
+async fn fits(database: &Database, key_file: [u8; 32]) -> bool {
+    match try_to_open(database.url(), key_file).await {
+        Ok(_) => true,
+        Err(error) => {
+            assert!(error.to_string().contains("doesn't fit"), "{error:?}");
+            false
+        }
+    }
+}
+
+fn make_it_as_the_version_before_left_it(database: &Database) {
+    database.sql(
+        "drop table key_check;
+         delete from _sqlx_migrations where description = 'key check'",
+    );
+}
+
+pub(crate) async fn add_login(store: &Store, label: &str) -> i64 {
     store
         .add_login(label, "http://example.com/mcp", &key_of(label).into())
         .await
         .unwrap()
 }
 
-async fn add_profile(store: &Store, id: &str, labels: &[&str]) {
+pub(crate) async fn add_profile(store: &Store, id: &str, labels: &[&str]) {
     let labels: Vec<_> = labels.iter().map(ToString::to_string).collect();
     store
         .add_profile(id, &labels, &app_key(id).into())
@@ -66,12 +86,24 @@ struct Target {
     name_on_server: String,
 }
 
+pub(crate) async fn is_known(store: &Store, profile: &str, name: &str) -> bool {
+    !matches!(store.find(profile, name).await.unwrap(), Found::Unknown)
+}
+
+async fn route(store: &Store, profile: &str, name: &str) -> Option<Route> {
+    match store.find(profile, name).await.unwrap() {
+        Found::Route(route) => Some(route),
+        Found::Off { .. } => panic!("{name} is off"),
+        Found::Unknown => None,
+    }
+}
+
 async fn find(store: &Store, profile: &str, name: &str) -> Option<Target> {
     let Route {
         login,
         name_on_server,
         ..
-    } = store.find(profile, name).await.unwrap()?;
+    } = route(store, profile, name).await?;
     Some(Target {
         label: login.label,
         key: login.key.unwrap().expose_secret().into(),
@@ -79,15 +111,19 @@ async fn find(store: &Store, profile: &str, name: &str) -> Option<Target> {
     })
 }
 
-fn tool(name: &str, wants_headers: bool) -> SavedTool {
-    let name = name.to_owned();
-    SavedTool {
-        name,
-        wants_headers,
-    }
+fn tool(name: &str, wants_headers: bool) -> Tool {
+    let part = if wants_headers {
+        json!({ "type": "string", "x-mcp-header": "Part" })
+    } else {
+        json!({ "type": "string" })
+    };
+    let schema = json!({ "type": "object", "anyOf": [{ "properties": { "part": part } }] });
+    let says = json!({ "readOnlyHint": true });
+    let tool = json!({ "name": name, "inputSchema": schema, "annotations": says });
+    serde_json::from_value(tool).unwrap()
 }
 
-fn plain(names: &[&str]) -> Vec<SavedTool> {
+fn plain(names: &[&str]) -> Vec<Tool> {
     names.iter().map(|name| tool(name, false)).collect()
 }
 
@@ -144,7 +180,7 @@ async fn a_login_comes_back_with_its_key() {
         [login(home, "home", false), login(work, "work", false)]
     );
 
-    store.replace_tools(work, &plain(&["send"])).await.unwrap();
+    store.save_tools(work, &plain(&["send"])).await.unwrap();
     assert_eq!(
         logins(&store, "a").await,
         [login(home, "home", false), login(work, "work", true)]
@@ -193,10 +229,7 @@ async fn a_tool_is_only_found_in_its_own_profile() {
             let id = add_login(&store, &label).await;
             let own: Vec<_> = own.into_iter().collect();
             let tools_of_login: Vec<_> = own.iter().map(String::as_str).collect();
-            store
-                .replace_tools(id, &plain(&tools_of_login))
-                .await
-                .unwrap();
+            store.save_tools(id, &plain(&tools_of_login)).await.unwrap();
             tools.extend(own.into_iter().map(|tool| (profile, label.clone(), tool)));
             members[profile].push(label);
         }
@@ -216,6 +249,15 @@ async fn a_tool_is_only_found_in_its_own_profile() {
     }
 }
 
+async fn names_and_servers(store: &Store) -> Vec<(String, String)> {
+    let logins = store.all_logins().await.unwrap().into_iter();
+    logins.map(|login| (login.name, login.server)).collect()
+}
+
+fn shown(name: &str, server: &str) -> (String, String) {
+    (name.to_owned(), server.to_owned())
+}
+
 #[tokio::test]
 async fn only_the_start_of_a_server_url_is_readable() {
     let database = empty_database().await;
@@ -229,8 +271,7 @@ async fn only_the_start_of_a_server_url_is_readable() {
     assert!(added.is_some());
 
     assert_eq!(store.logins("a").await.unwrap()[0].url, url);
-    let shown = store.profile("a").await.unwrap().unwrap().servers;
-    assert_eq!(shown, [("notes".to_owned(), start.to_owned())]);
+    assert_eq!(names_and_servers(&store).await, [shown("notes", start)]);
     let stored = database.stored();
     assert!(stored.contains(start), "{stored}");
     for marker in MARKERS {
@@ -244,7 +285,7 @@ async fn a_name_that_two_logins_share_is_not_found() {
     let store = open(&database).await;
     for (label, tool) in [("a_", "x"), ("a", "_x")] {
         let id = add_login(&store, label).await;
-        store.replace_tools(id, &plain(&[tool])).await.unwrap();
+        store.save_tools(id, &plain(&[tool])).await.unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "first", &["a_"]).await;
@@ -262,21 +303,15 @@ async fn saving_tools_replaces_the_old_ones() {
     let work = add_login(&store, "work").await;
     let home = add_login(&store, "home").await;
     add_profile(&store, "a", &["work", "home"]).await;
-    store.replace_tools(home, &plain(&["x"])).await.unwrap();
+    store.save_tools(home, &plain(&["x"])).await.unwrap();
 
-    store
-        .replace_tools(work, &plain(&["x", "y"]))
-        .await
-        .unwrap();
+    store.save_tools(work, &plain(&["x", "y"])).await.unwrap();
     let with_one_named_twice = plain(&["y", "z", "z"]);
-    store
-        .replace_tools(work, &with_one_named_twice)
-        .await
-        .unwrap();
+    store.save_tools(work, &with_one_named_twice).await.unwrap();
 
     assert_eq!(find(&store, "a", "work__x").await, None);
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
-    assert_eq!(find(&store, "a", "work__z").await, found("work", "z"));
+    assert!(is_known(&store, "a", "work__z").await);
     assert_eq!(find(&store, "a", "home__x").await, found("home", "x"));
 }
 
@@ -289,15 +324,16 @@ async fn two_lists_saved_at_once_never_mix() {
     let lists = [["a1", "a2"], ["b1", "b2"]].map(|names| plain(&names));
 
     for _ in 0..20 {
-        store.replace_tools(work, &plain(&["old"])).await.unwrap();
-        let saves = lists.each_ref().map(|list| store.replace_tools(work, list));
+        store.save_tools(work, &plain(&["old"])).await.unwrap();
+        let saves = lists.each_ref().map(|list| store.save_tools(work, list));
         for saved in join_all(saves).await {
             saved.unwrap();
         }
         let mut kept = Vec::new();
         for name in ["a1", "a2", "b1", "b2"] {
-            let tool = find(&store, "a", &format!("work__{name}")).await;
-            kept.extend(tool.map(|_| name));
+            if is_known(&store, "a", &format!("work__{name}")).await {
+                kept.push(name);
+            }
         }
         assert!(
             [["a1", "a2"], ["b1", "b2"]].contains(&kept[..].try_into().unwrap()),
@@ -313,14 +349,14 @@ async fn it_knows_which_tools_want_headers() {
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
     let wants = async |tool: &str| {
-        let found = store.find("a", &format!("work__{tool}")).await.unwrap();
+        let found = route(&store, "a", &format!("work__{tool}")).await;
         found.unwrap().wants_headers
     };
 
     for (x, y) in [(false, true), (true, false)] {
         let tools = [("x", x), ("y", y), ("twice", x), ("twice", y)];
         let tools = tools.map(|(name, wants)| tool(name, wants));
-        store.replace_tools(work, &tools).await.unwrap();
+        store.save_tools(work, &tools).await.unwrap();
         let saved = [wants("x").await, wants("y").await];
         assert_eq!(saved, [x, y], "the names stay, and only this changes");
         assert!(wants("twice").await, "one of the two wants them");
@@ -404,9 +440,8 @@ async fn the_version_before_can_still_use_its_logins() {
     assert_eq!(logins[1].0, "work");
     assert_eq!(logins[1].1, "http://example.com/mcp");
 
-    let shown = store.profile("a").await.unwrap().unwrap().servers;
-    let origin = |name: &str| (name.to_owned(), "http://example.com".to_owned());
-    assert_eq!(shown, [origin("notes"), origin("work")]);
+    let both = ["notes", "work"].map(|name| shown(name, "http://example.com"));
+    assert_eq!(names_and_servers(&store).await, both);
 }
 
 #[tokio::test]
@@ -438,14 +473,10 @@ async fn tools_that_the_version_before_saved_may_want_headers_until_they_are_lis
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    store.replace_tools(work, &plain(&["x"])).await.unwrap();
+    store.save_tools(work, &plain(&["x"])).await.unwrap();
     let wants = async || {
-        store
-            .find("a", "work__x")
-            .await
-            .unwrap()
-            .unwrap()
-            .wants_headers
+        let found = route(&store, "a", "work__x").await;
+        found.unwrap().wants_headers
     };
 
     let save_as_the_version_before = || {
@@ -455,7 +486,7 @@ async fn tools_that_the_version_before_saved_may_want_headers_until_they_are_lis
     save_as_the_version_before();
     assert!(wants().await);
 
-    store.replace_tools(work, &plain(&["x"])).await.unwrap();
+    store.save_tools(work, &plain(&["x"])).await.unwrap();
     assert!(!wants().await);
 }
 
@@ -552,6 +583,87 @@ async fn a_wrong_key_file_is_explained() {
 }
 
 #[tokio::test]
+async fn the_backend_doesnt_start_with_a_key_that_doesnt_fit() {
+    let database = empty_database().await;
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("a-key-that-doesnt-fit");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address_that_ends_every_start = taken.local_addr().unwrap().to_string();
+    let start_with = |key_file: [u8; 32]| {
+        fs::write(folder.join("key"), key_file).unwrap();
+        let done = program("backend", &database, &folder)
+            .env("LISTEN", &address_that_ends_every_start)
+            .env("LISTEN_DASHBOARD", "127.0.0.1:0")
+            .env("PUBLIC_ADDRESS", "http://localhost:8000")
+            .env("DASHBOARD_PORT", "8001")
+            .output()
+            .unwrap();
+        assert!(!done.status.success());
+        String::from_utf8([done.stdout, done.stderr].concat()).unwrap()
+    };
+    let only_the_address_is_wrong = format!("{address_that_ends_every_start} can't be used");
+
+    let first = start_with(KEY_FILE);
+    let swapped = start_with(ANOTHER_KEY_FILE);
+    let put_back = start_with(KEY_FILE);
+    fs::remove_dir_all(&folder).unwrap();
+
+    assert!(first.contains(&only_the_address_is_wrong), "{first}");
+    assert!(
+        swapped.contains("KEY_FILE doesn't fit this database"),
+        "{swapped}"
+    );
+    assert!(swapped.contains("Put the key back"), "{swapped}");
+    assert!(!swapped.contains("251"), "{swapped}");
+    assert!(!swapped.contains("fbfb"), "{swapped}");
+    assert!(put_back.contains(&only_the_address_is_wrong), "{put_back}");
+}
+
+#[tokio::test]
+async fn a_database_from_the_version_before_keeps_the_key_that_opens_its_logins() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    make_it_as_the_version_before_left_it(&database);
+
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    assert!(fits(&database, KEY_FILE).await);
+    database.sql("delete from logins");
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    assert!(fits(&database, KEY_FILE).await);
+}
+
+#[tokio::test]
+async fn one_login_that_cant_be_opened_doesnt_stop_an_older_database() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    for label in ["damaged", "work", "damaged-too"] {
+        add_login(&store, label).await;
+    }
+    add_profile(&store, "a", &["work"]).await;
+    database.sql("update logins set key_encrypted = 'x' where label like 'damaged%'");
+    make_it_as_the_version_before_left_it(&database);
+
+    assert!(!fits(&database, ANOTHER_KEY_FILE).await);
+    let store = open(&database).await;
+    assert_eq!(logins(&store, "a").await[0].key, key_of("work"));
+}
+
+#[tokio::test]
+async fn of_several_keys_at_once_only_one_gets_an_empty_database() {
+    let database = empty_database().await;
+    open(&database).await;
+    for _ in 0..10 {
+        database.sql("delete from key_check");
+        let starts = (0..8).map(|key| fits(&database, [key; 32]));
+        let fitting = join_all(starts).await.into_iter().filter(|fits| *fits);
+        assert_eq!(fitting.count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn odd_text_from_outside_breaks_nothing() {
     let database = empty_database().await;
     let store = open(&database).await;
@@ -562,7 +674,7 @@ async fn odd_text_from_outside_breaks_nothing() {
     let too_long_for_an_index = "x".repeat(10_000);
     let odd = [with_a_zero, &too_long_for_an_index];
     let names = plain(&[odd[0], odd[1], "y"]);
-    store.replace_tools(work, &names).await.unwrap();
+    store.save_tools(work, &names).await.unwrap();
 
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
     for name in odd {
@@ -577,7 +689,10 @@ async fn odd_text_from_outside_breaks_nothing() {
 async fn an_app_hears_soon_that_the_database_is_down() {
     let nobody_listens = "postgres://postgres:postgres@127.0.0.1:1/postgres";
     let started = Instant::now();
-    let error = try_to_open(nobody_listens.to_owned()).await.err().unwrap();
+    let error = try_to_open(nobody_listens.to_owned(), KEY_FILE)
+        .await
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("can't be reached"), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
 }

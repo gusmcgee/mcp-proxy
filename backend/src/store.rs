@@ -8,15 +8,15 @@ mod tools;
 mod vault;
 
 use crate::settings::Settings;
-use anyhow::{Context, ensure};
+use anyhow::Context;
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 
 pub use logins::Login;
-pub use profiles::Profile;
-pub use tools::{Route, SavedTool};
+pub use profiles::{LoginInProfile, NotMade, Profile};
+pub use tools::{Effect, Found, Route};
 pub(crate) use vault::hash;
 
 #[derive(Clone)]
@@ -38,7 +38,9 @@ impl Store {
             .await
             .context("the database can't be brought up to date")?;
         let cipher = XChaCha20Poly1305::new(settings.key.expose_secret().into());
-        Ok(Self { pool, cipher })
+        let store = Self { pool, cipher };
+        store.check_key().await?;
+        Ok(store)
     }
 
     pub async fn check(&self) -> anyhow::Result<()> {
@@ -63,15 +65,12 @@ impl Store {
             .execute(&mut *transaction)
             .await?;
         for label in labels {
-            let added = sqlx::query(
-                "insert into profile_logins (profile_id, login_id)
-                 select $1, id from logins where label = $2",
-            )
-            .bind(id)
-            .bind(label)
-            .execute(&mut *transaction)
-            .await?;
-            ensure!(added.rows_affected() == 1, "no login is called {label:?}");
+            let login = sqlx::query_scalar("select id from logins where label = $1")
+                .bind(label)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .with_context(|| format!("no login is called {label:?}"))?;
+            self.put_in_profile(&mut transaction, id, login).await?;
         }
         sqlx::query("insert into app_keys (hash, profile_id) values ($1, $2)")
             .bind(hash(app_key.expose_secret()))

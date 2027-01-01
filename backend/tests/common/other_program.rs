@@ -24,7 +24,7 @@ impl OtherProgram {
     pub async fn start(proxy: &Proxy) -> Self {
         let page = r#"<!doctype html><body><script type="module">
             const profiles = "DASHBOARD/api/profiles";
-            const body = JSON.stringify({ name: "Theirs" });
+            const body = JSON.stringify({ name: "Theirs", logins: [] });
             const headers = { "content-type": "application/json" };
             for (const request of [
                 {},

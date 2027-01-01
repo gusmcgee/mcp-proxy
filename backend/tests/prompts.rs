@@ -456,6 +456,25 @@ async fn an_app_that_cant_show_questions_is_told() {
     assert_eq!(server.deleted().await, [""; 0]);
 }
 
+#[tokio::test]
+async fn a_server_that_needs_more_than_forms_isnt_said_to_ask() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let tasks = json!({ "extensions": { "io.modelcontextprotocol/tasks": {} } });
+    let error = json!({
+        "code": -32021,
+        "message": "Missing required client capability",
+        "data": { "requiredCapabilities": tasks },
+    });
+    let call = Call::new("work", "send", &json!({ "error": error }).to_string());
+    for capabilities in [json!({}), json!({ "elicitation": {} })] {
+        let app = OldApp::open_with(&proxy, APP_KEY, capabilities).await;
+        let end = app.call(&call).await;
+        let expected = "The login \"work\" needs an app that can do more than show forms, such as run tools as tasks. The proxy only passes on forms, so nothing was done.";
+        assert_eq!(end["error"]["message"], expected, "{end}");
+    }
+}
+
 struct ScriptedServer {
     url: String,
     calls: Calls,
@@ -520,7 +539,11 @@ impl ScriptedServer {
                 result
             }
         };
-        Json(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }))
+        let (kind, answer) = match result.get("error") {
+            Some(error) => ("error", error),
+            None => ("result", &result),
+        };
+        Json(json!({ "jsonrpc": "2.0", "id": message["id"], kind: answer }))
     }
 }
 

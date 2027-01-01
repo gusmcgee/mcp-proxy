@@ -1,22 +1,17 @@
-use crate::{
-    store::SavedTool,
-    upstream::{self, Failure},
-};
+use crate::upstream::{self, Failure};
+use rmcp::model::Tool;
 use std::net::IpAddr;
 use url::{Host, Url};
 
 pub struct Usable {
     pub url: Url,
-    pub tools: Vec<SavedTool>,
+    pub tools: Vec<Tool>,
 }
 
 pub async fn usable(client: &reqwest::Client, url: &str) -> Result<Usable, String> {
     let url = allowed_address(url)?;
     match upstream::tools(client, url.as_str(), None).await {
-        Ok(tools) => Ok(Usable {
-            url,
-            tools: tools.iter().map(upstream::to_save).collect(),
-        }),
+        Ok(tools) => Ok(Usable { url, tools }),
         Err(failure) => Err(match failure {
             Failure::LeadsToThisMachine => LOCALHOST,
             Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
