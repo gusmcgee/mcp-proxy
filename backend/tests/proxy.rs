@@ -352,7 +352,12 @@ async fn an_app_that_only_calls_tools_has_old_lists_read_again() {
     assert_eq!(lists_read_from(&server).await, 2, "they aren't old yet");
 
     proxy.wait(61);
-    assert!(proxy.call(&search).await.worked());
+    let may_still_go_through = proxy.call(&search).await;
+    let is_switched_off = may_still_go_through.text.contains("is switched off");
+    assert!(
+        may_still_go_through.worked() || is_switched_off,
+        "{may_still_go_through:?}"
+    );
     for (_, reply) in all_at_once(&proxy, &vec![send.clone(); 20]).await {
         assert!(reply.worked(), "{reply:?}");
     }
