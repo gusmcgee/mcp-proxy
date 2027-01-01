@@ -275,7 +275,7 @@ Two more containers do one job at every start and then end:
 - Only this computer can reach the two addresses.
 - An optional `.env` file next to `compose.yaml` changes the ports.
 - The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
-- To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up.
+- To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up. A release can need one more step, which its notes give. That step keeps the data from before until you delete it.
 - A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 - **Servers on this computer** work by their `localhost` address, also one that only this computer can reach. Inside a container, `localhost` means the container. So the backend hands such requests, address unchanged, to a small forwarder in the computer's own network.
   - The forwarder has no key, no password, no database and no port. The backend reaches it through a Unix socket in a volume that only those two share.

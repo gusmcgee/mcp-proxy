@@ -8,7 +8,7 @@ Run these in the folder with `compose.yaml`. They need Compose 2.39 or newer, wh
 | see the one-time code for the first password | `docker compose logs backend` |
 | see which part isn't running | `docker compose ps --all`, then `docker compose logs` and the part's name for the reason |
 | stop it | `docker compose stop` |
-| update it | `git fetch`, then `git checkout` with the tag of the newest [release](https://github.com/gusmcgee/mcp-proxy/releases), such as `git checkout v0.2.0`, then `docker compose up -d`. It builds the new version first, so the app is only gone for some seconds |
+| update it | Read the notes of each [release](https://github.com/gusmcgee/mcp-proxy/releases) since yours, because one can need more than this. Then `git fetch`, `git checkout` with the newest release's tag, such as `git checkout v0.2.0`, and `docker compose up -d`. It builds the new version first, so the app is only gone for some seconds |
 
 In the list of parts, `secrets` and `database-user` do one job and end, so `Exited (0)` is right for them.
 
