@@ -6,6 +6,12 @@ use std::{
 
 pub const PASSWORD: &str = "made-up-password-7";
 
+// Chromium gives up requests when a network of the computer changes, unless it can't see that.
+const HIDES_NETWORK_CHANGES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../test-servers/hides-network-changes.json"
+);
+
 pub type PageError = String;
 
 pub struct Browser {
@@ -17,8 +23,13 @@ pub struct Browser {
 
 impl Browser {
     pub fn open(proxy: &Proxy) -> Self {
+        Self::open_at(proxy.dashboard())
+    }
+
+    pub fn open_at(address: String) -> Self {
         let mut program = Command::new("docker")
             .args(["run", "--rm", "--interactive", "--init", "--network=host"])
+            .arg(format!("--security-opt=seccomp={HIDES_NETWORK_CHANGES}"))
             .arg(&*BROWSER)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -28,7 +39,7 @@ impl Browser {
             input: program.stdin.take().unwrap(),
             output: BufReader::new(program.stdout.take().unwrap()),
             program,
-            dashboard: proxy.dashboard(),
+            dashboard: address,
         };
         browser.go("/");
         browser
@@ -100,6 +111,14 @@ impl Browser {
     pub fn leave_by(&mut self, button: &str) -> Option<PageError> {
         let error = self.tell(json!({ "do": "leave", "name": button }));
         error.as_str().map(str::to_owned)
+    }
+
+    pub fn ask_for(&mut self, seconds: u32) {
+        self.tell(json!({ "do": "ask", "value": seconds.to_string() }));
+    }
+
+    pub fn failed_requests(&mut self) -> Value {
+        self.tell(json!({ "do": "failed" }))
     }
 
     pub fn received(&mut self) -> String {

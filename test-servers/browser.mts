@@ -10,6 +10,11 @@ page.setDefaultTimeout(10_000);
 const received: Promise<string>[] = [];
 page.on("response", (response) => received.push(response.text().catch(() => "")));
 
+const failed: string[] = [];
+page.on("requestfailed", (request) =>
+  failed.push(`${request.method()} ${request.url()}: ${request.failure()?.errorText}`),
+);
+
 const alert = () => page.getByRole("alert").filter({ hasText: /./ }).first();
 
 function within(page: Page, { section, item }: Instruction): Page | Locator {
@@ -68,6 +73,13 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
     return page.url() === before ? alert().innerText() : null;
   },
   loaded: () => page.waitForLoadState("networkidle"),
+  ask: ({ value }) =>
+    page.evaluate(async (seconds) => {
+      const end = Date.now() + seconds * 1000;
+      const ask = () => fetch("/", { method: "PUT" }).catch(() => null);
+      while (Date.now() < end) await Promise.all(Array.from({ length: 40 }, ask));
+    }, Number(value)),
+  failed: async () => failed,
   received: async () => (await Promise.all(received)).join("\n") + (await page.content()),
   text: async (instruction) => {
     const place = within(page, instruction);
@@ -88,7 +100,9 @@ for await (const line of createInterface(process.stdin)) {
       .locator("body")
       .innerText()
       .catch(() => "");
-    console.log(JSON.stringify({ failed: `${error}\nThe page at ${page.url()} says:\n${text}` }));
+    const requests = failed.join("\n") || "none";
+    const problem = `${error}\nRequests that failed: ${requests}\nThe page at ${page.url()} says:\n${text}`;
+    console.log(JSON.stringify({ failed: problem }));
   }
 }
 await browser.close();
