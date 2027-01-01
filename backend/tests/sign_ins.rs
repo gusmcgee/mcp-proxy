@@ -452,6 +452,20 @@ async fn signing_in_again_replaces_only_the_same_account() {
 }
 
 #[tokio::test]
+async fn a_login_whose_account_isnt_known_is_named() {
+    let it = Setup::start(Habits::default()).await;
+    it.server
+        .lie(json!({ "server": { "scopes_supported": ["read"] } }))
+        .await;
+    it.add("office", "work").await;
+    it.server.lie(json!({})).await;
+    it.add("cottage", "home").await;
+    let finished = it.finish(&it.answer_for("mail", "work").await).await;
+    assert_eq!(finished.message["account"], "work@example.com");
+    assert_eq!(finished.message["others"], json!(["office"]));
+}
+
+#[tokio::test]
 async fn an_account_that_gets_known_later_is_compared_then() {
     let it = Setup::start(Habits::default()).await;
     it.server
