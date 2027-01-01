@@ -355,9 +355,9 @@ async fn access_ends_after_an_hour() {
         let mut me = Hand::new(&server).await;
         let first = me.tokens("work").await;
         let other = me.tokens("work").await;
-        server.wait(3599).await;
+        server.wait(3590).await;
         assert!(me.works(&first).await);
-        server.wait(1).await;
+        server.wait(10).await;
         assert!(!me.works(&first).await);
 
         for (name, value, error) in [

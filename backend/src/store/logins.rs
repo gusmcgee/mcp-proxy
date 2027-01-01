@@ -1,5 +1,5 @@
 use super::Store;
-use crate::api::logins;
+use crate::{api::logins, signin::oauth::SignIn};
 use anyhow::Context;
 use reqwest::header::HeaderName;
 use secrecy::{ExposeSecret, SecretString};
@@ -23,6 +23,7 @@ pub enum Credential {
         header: Option<HeaderName>,
         key: SecretString,
     },
+    SignIn(Box<SignIn>),
 }
 
 pub struct NewLogin {
@@ -47,6 +48,7 @@ pub(super) struct LoginRow {
     url_encrypted: Option<Vec<u8>>,
     key_encrypted: Vec<u8>,
     key_header: Option<String>,
+    sign_in_encrypted: Option<Vec<u8>>,
     tools_read: bool,
 }
 
@@ -60,9 +62,10 @@ struct ShownRow {
 
 impl Store {
     pub async fn add_login(&self, new: &NewLogin) -> anyhow::Result<Result<i64, NotAdded>> {
-        let (header, key) = match &new.credential {
-            Credential::Open => (None, ""),
-            Credential::Key { header, key } => (header.as_ref(), key.expose_secret()),
+        let (header, key, sign_in) = match &new.credential {
+            Credential::Open => (None, "", None),
+            Credential::Key { header, key } => (header.as_ref(), key.expose_secret(), None),
+            Credential::SignIn(sign_in) => (None, "", Some(sign_in)),
         };
         let mut change = self.pool.begin().await?;
         let id: Option<i64> = sqlx::query_scalar(
@@ -78,12 +81,17 @@ impl Store {
         let Some(id) = id else {
             return Ok(Err(NotAdded::NameTaken));
         };
-        sqlx::query("update logins set url_encrypted = $2, key_encrypted = $3 where id = $1")
-            .bind(id)
-            .bind(self.encrypt_for(id, new.url.as_str())?)
-            .bind(self.encrypt_for(id, key)?)
-            .execute(&mut *change)
-            .await?;
+        let sign_in = sign_in.map(|sign_in| self.seal_sign_in(id, sign_in));
+        sqlx::query(
+            "update logins set url_encrypted = $2, key_encrypted = $3, sign_in_encrypted = $4
+             where id = $1",
+        )
+        .bind(id)
+        .bind(self.encrypt_for(id, new.url.as_str())?)
+        .bind(self.encrypt_for(id, key)?)
+        .bind(sign_in.transpose()?)
+        .execute(&mut *change)
+        .await?;
         for profile in &new.profiles {
             let is_there = Self::can_hold(profile)
                 && sqlx::query_scalar("select exists (select from profiles where id = $1)")
@@ -133,7 +141,7 @@ impl Store {
 
     pub async fn saved_login(&self, id: i64) -> anyhow::Result<Option<Login>> {
         let row: Option<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, key_header,
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
                     tools_read_at is not null as tools_read
              from logins where id = $1",
         )
@@ -145,7 +153,7 @@ impl Store {
 
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, key_header,
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
                     tools_read_at is not null as tools_read
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
@@ -163,7 +171,7 @@ impl Store {
         end: OffsetDateTime,
     ) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, key_header,
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
                     tools_read_at is not null as tools_read
              from logins
              where (tools_read_at between $2 and $3) is not true
@@ -179,7 +187,7 @@ impl Store {
 
     pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<ShownRow> = sqlx::query_as(
-            "select id, label, url, url_encrypted, key_encrypted, key_header,
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
                     tools_read_at is not null as tools_read, note,
                array(select jsonb_build_object(
                        'name', name,
@@ -198,6 +206,7 @@ impl Store {
                 server: login.url.origin().ascii_serialization(),
                 kind: match login.credential {
                     Credential::Key { .. } => logins::Kind::Key,
+                    Credential::SignIn(_) => logins::Kind::SignIn,
                     Credential::Open if login.url.query().is_some() => logins::Kind::Address,
                     Credential::Open => logins::Kind::Open,
                 },
@@ -220,7 +229,12 @@ impl Store {
             None => row.url.into(),
         };
         let key = self.open_part(row.id, &row.label, &row.key_encrypted)?;
-        let credential = if key.expose_secret().is_empty() {
+        let credential = if let Some(sealed) = &row.sign_in_encrypted {
+            let sign_in = self.open_sign_in(row.id, sealed).with_context(|| {
+                format!("the sign-in of the login {:?} can't be used", row.label)
+            })?;
+            Credential::SignIn(Box::new(sign_in))
+        } else if key.expose_secret().is_empty() {
             Credential::Open
         } else {
             let header = row.key_header.map(|name| name.parse()).transpose()?;
