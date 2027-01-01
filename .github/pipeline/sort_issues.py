@@ -125,7 +125,7 @@ def sort(address, issue, answer, milestones, already_linked, issues):
 
 
 def apply(repository):
-    given, asked = json.loads(os.environ["ANSWERS"]), json.loads(os.environ["NUMBERS"])
+    given, asked = github.handed_on("sort")["findings"], json.loads(os.environ["NUMBERS"])
     if sorted(answer["number"] for answer in given) != sorted(asked):
         raise SystemExit("Claude didn't answer once for every issue, so nothing was sorted.")
     answers, issues = {answer["number"]: answer for answer in given}, our_open_issues(repository)

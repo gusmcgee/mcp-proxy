@@ -128,7 +128,8 @@ class Apply(unittest.TestCase):
         with (
             mock.patch.object(sort_issues.github, "pages", there.pages),
             mock.patch.object(sort_issues.github, "call", there.call),
-            mock.patch.dict(os.environ, NUMBERS=json.dumps(numbers), ANSWERS=json.dumps(answers)),
+            mock.patch.object(sort_issues.github, "handed_on", {"sort": {"findings": answers}}.__getitem__),
+            mock.patch.dict(os.environ, NUMBERS=json.dumps(numbers)),
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit) if fails else contextlib.nullcontext(),
         ):

@@ -35,7 +35,6 @@ jobs:
       issues: read
     outputs:
       numbers: ${{ steps.start.outputs.numbers }}
-      answers: ${{ steps.sort.outputs.findings }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,6 +54,21 @@ jobs:
         with:
           task: sort
           token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: Refuse an answer that holds a token of this job
+        if: steps.start.outputs.numbers != '[]'
+        env:
+          ANSWER: ${{ steps.sort.outputs.answer }}
+          CLAUDES_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUBS_TOKEN: ${{ github.token }}
+        run: uv run .github/pipeline/review.py hand-on sort
+      - name: Hand on the answer
+        if: steps.start.outputs.numbers != '[]'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sort
+          path: handed-on/sort.json
+          if-no-files-found: error
+          retention-days: 1
 
   apply:
     name: Set labels, milestones and what blocks them
@@ -70,8 +84,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/uv
+      - uses: actions/download-artifact@v8
+        with:
+          name: sort
+          path: handed-on
       - env:
           GH_TOKEN: ${{ github.token }}
           NUMBERS: ${{ needs.claude.outputs.numbers }}
-          ANSWERS: ${{ needs.claude.outputs.answers }}
         run: uv run .github/pipeline/sort_issues.py apply

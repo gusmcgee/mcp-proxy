@@ -1,5 +1,6 @@
 import io
 import sys
+import tempfile
 import unittest
 from email.message import Message
 from pathlib import Path
@@ -38,6 +39,17 @@ class Call(unittest.TestCase):
 
     def test_a_refusal_is_final(self):
         self.assertEqual(self.call("GET", [404, 200]), (1, "failed"))
+
+
+class HandOn(unittest.TestCase):
+    def test_what_one_job_hands_on_another_reads(self):
+        value = {"why": "It sends a login.\nTwice. \U0001f600"}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with mock.patch.object(github, "HANDED_ON", Path(folder.name, "handed-on")):
+            github.hand_on("whole", value)
+            github.hand_on("sort", [])
+            self.assertEqual((github.handed_on("whole"), github.handed_on("sort")), (value, []))
 
 
 if __name__ == "__main__":

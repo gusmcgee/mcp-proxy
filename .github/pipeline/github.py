@@ -58,6 +58,10 @@ def hand_on(name, value):
     (HANDED_ON / f"{name}.json").write_text(json.dumps(value))
 
 
+def handed_on(name):
+    return json.loads((HANDED_ON / f"{name}.json").read_text())
+
+
 def output(name, value):
     text = value if isinstance(value, str) else json.dumps(value)
     if "\n" in text:

@@ -1,3 +1,4 @@
+import itertools
 import re
 import sys
 import unittest
@@ -48,16 +49,52 @@ class Workflows(unittest.TestCase):
             first_step,
         )
 
-    def test_the_reviews_jobs_hand_on_text_only_as_files_because_github_drops_an_output_that_looks_like_a_login(self):
-        review = (ROOT / ".github/workflows/review.yml").read_text()
-        outputs = re.findall(r"(?m)^    outputs:\n((?:^      .+\n)+)", review)
-        names = {name for block in outputs for name in re.findall(r"(?m)^      (\w+):", block)}
-        self.assertEqual(names, {"pull", "commit", "reviewers", "said", "decision"})
-        handed_on = re.findall(r"path: (\S+)/(.+)\.json\n", review)
+    def test_what_claude_or_others_wrote_is_handed_on_only_as_a_file_because_github_drops_an_output_like_a_login(self):
+        texts = {file.name: file.read_text() for file in (ROOT / ".github/workflows").glob("*.yml")}
+        with_claude = {name: text for name, text in texts.items() if "/run-reviewer\n" in text}
+        outputs = {
+            name: {
+                output
+                for block in re.findall(r"(?m)^    outputs:\n((?:^      .+\n)+)", text)
+                for output in re.findall(r"(?m)^      (\w+):", block)
+            }
+            for name, text in with_claude.items()
+        }
+        short_facts = {
+            "review.yml": {"pull", "commit", "reviewers", "said", "decision"},
+            "whole-review.yml": {"milestones"},
+            "sort-issues.yml": {"numbers"},
+        }
+        self.assertEqual(outputs, short_facts)
+        files = {
+            name: re.findall(rf"path: {github.HANDED_ON}/(.+)\.json\n", text) for name, text in with_claude.items()
+        }
         self.assertEqual(
-            handed_on, [(str(github.HANDED_ON), "gate"), (str(github.HANDED_ON), "${{ matrix.reviewer }}")]
+            files,
+            {
+                "review.yml": ["gate", "${{ matrix.reviewer }}"],
+                "whole-review.yml": ["whole"],
+                "sort-issues.yml": ["sort"],
+            },
         )
-        self.assertEqual(review.count(f"path: {github.HANDED_ON}\n"), 2, "the reviewers and the decision read them")
+        self.assertEqual(
+            {name: text.count(f"path: {github.HANDED_ON}\n") for name, text in with_claude.items()},
+            {"review.yml": 2, "whole-review.yml": 1, "sort-issues.yml": 1},
+            "every job that needs a file downloads it",
+        )
+
+    def test_every_answer_of_claude_is_searched_for_the_jobs_tokens_right_before_it_is_handed_on(self):
+        checked = []
+        for file in (ROOT / ".github/workflows").glob("*.yml"):
+            steps = re.split(r"\n      - ", file.read_text())
+            for before, step in itertools.pairwise(steps):
+                if "uses: actions/upload-artifact@" in step and "name: gate\n" not in step:
+                    with self.subTest(file.name):
+                        self.assertIn("CLAUDES_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n", before)
+                        self.assertIn("GITHUBS_TOKEN: ${{ github.token }}\n", before)
+                        self.assertRegex(before, r"run: uv run \.github/pipeline/review\.py hand-on \S+$")
+                    checked.append(file.name)
+        self.assertEqual(sorted(checked), ["review.yml", "sort-issues.yml", "whole-review.yml"])
 
 
 if __name__ == "__main__":
