@@ -38,11 +38,7 @@ fn setup(logins: &[(&str, &str)]) -> Value {
         .iter()
         .map(|(label, url)| json!({ "label": label, "url": url, "key": key_of(label) }))
         .collect();
-    let on: HashMap<_, _> = labels
-        .iter()
-        .map(|label| (*label, ["send", "route", "plain", "gone"]))
-        .collect();
-    let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY, "tools": on });
+    let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY });
     json!({ "logins": logins, "profiles": [profile] })
 }
 
@@ -338,73 +334,6 @@ async fn an_old_list_is_read_again_once_while_apps_get_the_last_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_that_only_calls_tools_has_old_lists_read_again() {
-    let server = TestServer::start(&["work", "home"]).await;
-    let logins = ["work", "home"].map(|label| (label, server.url()));
-    let logins = logins.each_ref().map(|(label, url)| (*label, &**url));
-    let proxy = Arc::new(Proxy::start_with(&setup(&logins)).await);
-    assert_eq!(proxy.tools().await.len(), 4);
-    let search = Call::new("work", "search", "hello");
-    let send = Call::new("work", "send", "hello");
-
-    server.says("search", json!({})).await;
-    assert!(proxy.call(&search).await.worked());
-    assert_eq!(lists_read_from(&server).await, 2, "they aren't old yet");
-
-    proxy.wait(61);
-    let may_still_go_through = proxy.call(&search).await;
-    let is_switched_off = may_still_go_through.text.contains("is switched off");
-    assert!(
-        may_still_go_through.worked() || is_switched_off,
-        "{may_still_go_through:?}"
-    );
-    for (_, reply) in all_at_once(&proxy, &vec![send.clone(); 20]).await {
-        assert!(reply.worked(), "{reply:?}");
-    }
-    wait_for("The switch", async || {
-        let reply = proxy.call(&search).await;
-        reply.text.contains("is switched off").then_some(())
-    })
-    .await;
-    assert_eq!(lists_read_from(&server).await, 3, "only the login in use");
-
-    let clock_was_wrong_and_went_back = -3600;
-    proxy.wait(clock_was_wrong_and_went_back);
-    assert!(proxy.call(&send).await.worked());
-    wait_for("The new list", async || {
-        (lists_read_from(&server).await == 4).then_some(())
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn no_call_waits_for_the_new_list_or_asks_for_a_second_one_meanwhile() {
-    let server = OddServer::start().await;
-    let url = format!("{}?notes-lists", server.url);
-    let proxy = Proxy::start_with(&setup(&[("work", &url)])).await;
-    proxy.sql("insert into tools select id, 'send', false from logins");
-    let noted = |what: &str| {
-        let texts = server.texts.lock().unwrap();
-        texts.iter().filter(|text| *text == what).count()
-    };
-
-    let start = Instant::now();
-    for _ in 0..3 {
-        let reply = proxy.call(&Call::new("work", "send", "work")).await;
-        assert!(reply.worked(), "{reply:?}");
-        wait_for("The question for the list", async || {
-            (noted("list") > 0).then_some(())
-        })
-        .await;
-        proxy.wait(61);
-    }
-    let time = start.elapsed();
-
-    assert!(time < Duration::from_secs(5), "it took {time:?}");
-    assert_eq!((noted("work"), noted("list")), (3, 1));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_never_answered_holds_up_one_request() {
     let good = TestServer::start(&["good"]).await;
     let silent = TestServer::start(&["silent"]).await;
@@ -448,7 +377,7 @@ async fn a_server_that_never_answered_holds_up_one_request() {
 }
 
 #[tokio::test]
-async fn a_call_before_the_first_list_waits_for_the_switches() {
+async fn only_a_tool_that_is_off_is_refused_before_the_first_list() {
     let server = TestServer::start(&["work"]).await;
     let login = json!({ "label": "work", "url": server.url(), "key": key_of("work") });
     let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
@@ -457,15 +386,17 @@ async fn a_call_before_the_first_list_waits_for_the_switches() {
         "insert into tools (login_id, name) select id, unnest(array['search', 'send']) from logins";
     proxy.sql(saved_by_a_version_without_switches);
 
-    let search = proxy.call(&Call::new("work", "search", "hello")).await;
-    assert!(search.worked(), "{search:?}");
-    let send = proxy.call(&Call::new("work", "send", "hello")).await;
+    let send = Call::new("work", "send", "hello");
+    let works = proxy.call(&send).await;
+    assert!(works.worked(), "{works:?}");
+    proxy.turn_off(PROFILE, "work", "send");
+    let refused = proxy.call(&send).await;
     let expected = format!(
         "The tool \"send\" of the login \"work\" is switched off in this profile. \
          It can be switched on in the dashboard, at {}.",
         proxy.dashboard()
     );
-    assert_eq!(error(&send), expected);
+    assert_eq!(error(&refused), expected);
 }
 
 #[tokio::test]
@@ -649,10 +580,6 @@ impl OddServer {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
             Some("tools/list") if query.as_deref() == Some("silent") => pending().await,
-            Some("tools/list") if query.as_deref() == Some("notes-lists") => {
-                texts.lock().unwrap().push(json!("list"));
-                pending().await
-            }
             Some("tools/list") => {
                 let names = ["send", "send", "zero\0"];
                 let tools =
@@ -928,7 +855,6 @@ async fn an_invalid_certificate_gets_nothing() {
         assert!(reply.worked(), "{reply:?}");
         let added = add(name).await;
         assert_eq!(added.status, 201, "{added:?}");
-        proxy.turn_on("send");
         let reply = proxy.call(&Call::new(name, "send", "work")).await;
         assert!(reply.worked(), "{reply:?}");
     };

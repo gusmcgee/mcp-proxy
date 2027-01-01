@@ -48,7 +48,7 @@ export const login = (name: string) => LOGINS.find((login) => login.name === nam
 
 export const inProfile = (name: string, tools_on?: string[]): Api.LoginInProfile => {
   const { id, tools } = login(name);
-  return { login: id, tools_on: tools_on ?? tools.filter(({ effect }) => effect === "read").map(({ name }) => name) };
+  return { login: id, tools_on: tools_on ?? tools.map(({ name }) => name) };
 };
 
 export const profile = (name: string, logins: Api.LoginInProfile[] = [], apps: Api.ConnectedApp[] = []) => ({

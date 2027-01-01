@@ -1,12 +1,11 @@
 Must fail: a_tool_is_only_found_in_its_own_profile
 diff --git a/backend/src/store/tools.rs b/backend/src/store/tools.rs
-index e79e88d..48e84eb 100644
 --- a/backend/src/store/tools.rs
 +++ b/backend/src/store/tools.rs
-@@ -254,7 +254,7 @@ impl Store {
+@@ -242,7 +242,7 @@
               join tools on tools.login_id = id
-              left join tool_switches on tool_switches.profile_id = profile_logins.profile_id
-                and tool_switches.login_id = id and tool = name
+              left join tools_off on tools_off.profile_id = profile_logins.profile_id
+                and tools_off.login_id = id and tool = name
 -             where profile_logins.profile_id = $1 and listed and label || '__' || name = $2",
 +             where $1::text is not null and listed and label || '__' || name = $2",
          )

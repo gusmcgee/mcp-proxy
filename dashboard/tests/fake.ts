@@ -60,7 +60,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
 
   function start(id: number): Api.LoginInProfile {
     const { tools } = backend.logins.find((login) => login.id === id)!;
-    return { login: id, tools_on: tools.filter(({ effect }) => effect === "read").map(({ name }) => name) };
+    return { login: id, tools_on: tools.map(({ name }) => name) };
   }
 
   function answer(request: string, body: any, authorization?: string): [status: number, answer?: unknown] {

@@ -11,8 +11,7 @@ const PROJECT: &str = "project-0123456789";
 async fn proxy_for(server: &ScriptedServer, key: &str) -> Proxy {
     let url = format!("{}?project={PROJECT}&short=project", server.url);
     let login = json!({ "label": "work", "url": url, "key": key });
-    let profile =
-        json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY, "tools": { "work": ["send"] } });
+    let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
     Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await
 }
 

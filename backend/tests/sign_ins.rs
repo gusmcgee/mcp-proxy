@@ -201,7 +201,9 @@ async fn a_new_login_is_saved_only_after_keep() {
     assert_eq!(kept.message, expected);
     assert_eq!(it.logins().await["mail"], expected);
     assert_refused(&it.keep(&finished).await, UNKNOWN);
-    assert_eq!(it.proxy.tools().await, ["mail__search"]);
+    let named = |tool: &Value| format!("mail__{}", tool["name"].as_str().unwrap());
+    let offered: Vec<_> = tools.iter().map(named).collect();
+    assert_eq!(it.proxy.tools().await, offered);
     it.assert_calls_reach(&[("mail", "work")]).await;
 
     for reply in [checked, started, finished, kept] {
@@ -719,7 +721,6 @@ async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
     for name in ["scope", "access_type", "tenant"] {
         assert_eq!(asked(&again, name), asked(&page, name), "{name}");
     }
-    it.proxy.turn_on("send");
     it.proxy.call(&Call::new("mail", "send", "hello")).await;
     let again = go(&it.start_again(&mail, json!({})).await);
     let scope = asked(&again, "scope").unwrap();
@@ -739,7 +740,6 @@ async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
     let finished = it.finish(&press(&page, "work").await).await;
     let mail = it.keep(&finished).await.message;
     let new = go(&it.start_at(&it.server, "more", set).await);
-    it.proxy.turn_on("send");
     let needs = async |scope: &str| {
         it.server.lie(json!({ "scopeForSend": scope })).await;
         it.proxy.call(&Call::new("mail", "send", scope)).await;

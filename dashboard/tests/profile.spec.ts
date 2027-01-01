@@ -46,7 +46,7 @@ test("a login shows its server, account, problem and how many tools are on, each
   await fake(page, SAMPLE);
   await page.goto("/");
   await expect(row(page, "mail_home")).toHaveText(
-    /mail_home\s*mail\.example\s*sam@home\.example\s*7 of 7\s*0 of 14\s*0 of 9/,
+    /mail_home\s*mail\.example\s*sam@home\.example\s*7 of 7\s*14 of 14\s*9 of 9/,
   );
   await expect(row(page, "mail_work")).toContainText("Needs sign-in");
   await expect(row(page, "mail_club")).toContainText("Client ID rejected");
@@ -64,7 +64,7 @@ test("a login shows its server, account, problem and how many tools are on, each
   expect(await left("mail_home", "sam@home.example")).toBe(await head("Account"));
   expect(await left("calendar_work", "Not known")).toBe(await head("Account"));
   expect(await left("calendar_home", "5 of 5")).toBe(await head("Read"));
-  expect(await left("mail_home", "0 of 14")).toBe(await head("Change"));
+  expect(await left("mail_home", "14 of 14")).toBe(await head("Change"));
 });
 
 test("a problem that you can solve leads to the page where you do", async ({ page }) => {
@@ -223,7 +223,6 @@ test("a switch changes one tool of one login in one profile, once the backend ha
   ]);
   await tab(page, "general").click();
   await button(page, "calendar_work").click();
-  await expect(tool(page, "calendar_work__invite")).not.toBeChecked();
   await expect(tool(page, "calendar_work__list_events")).toBeChecked();
 });
 
@@ -254,12 +253,12 @@ test("a switch shows its new state before the page is loaded again, and no other
   await page.goto("/");
   await button(page, "calendar_work").click();
   const release = await holdAnswers(page, "**/api/profiles");
-  await tool(page, "calendar_work__invite").click();
-  await expect(tool(page, "calendar_work__invite")).toBeChecked();
-  await expect(tool(page, "calendar_home__invite")).not.toBeChecked();
+  await tool(page, "calendar_work__list_events").click();
+  await expect(tool(page, "calendar_work__list_events")).not.toBeChecked();
+  await expect(tool(page, "calendar_home__list_events")).toBeChecked();
   await tab(page, "work").click();
   await button(page, "calendar_work").click();
-  await expect(tool(page, "calendar_work__invite")).not.toBeChecked();
+  await expect(tool(page, "calendar_work__list_events")).toBeChecked();
   release();
 });
 
@@ -273,42 +272,43 @@ test("two switches pressed right after each other both end up as the backend has
   await expect(row(page, "mail_home")).toContainText("2 of 14");
 });
 
-test("a login's menu turns on all tools that read or change, never those that delete or overwrite", async ({
-  page,
-}) => {
+test("a login's menu turns whole groups on and off", async ({ page }) => {
   const backend = await fake(page, {
     logins: [login("calendar_home")],
-    profiles: [made("general", [inProfile("calendar_home", ["get_event", "create_event", "delete_event"])])],
+    profiles: [made("general", [inProfile("calendar_home", ["get_event", "delete_event"])])],
   });
   await page.goto("/");
   await button(page, "More for calendar_home").click();
   await expect(page.getByRole("menuitem")).toHaveText([
     "Turn on all Read tools",
+    "Turn off all Read tools",
     "Turn on all Change tools",
+    "Turn on all Delete or overwrite tools",
+    "Turn off all Delete or overwrite tools",
     "Take out of this profile",
   ]);
   await item(page, "Turn on all Change tools").click();
   await expect(row(page, "calendar_home")).toContainText("4 of 4");
-  await expect(row(page, "calendar_home")).toContainText("1 of 5");
-  await expect(row(page, "calendar_home")).toContainText("1 of 3");
-  expect(sent(backend, "PUT").map(([, body]) => body)).toEqual([
-    { on: ["invite", "respond", "update_event"], off: [] },
-  ]);
-
   await button(page, "More for calendar_home").click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Turn on all Read tools", "Take out of this profile"]);
+  await item(page, "Turn off all Delete or overwrite tools").click();
+  await expect(row(page, "calendar_home")).toContainText("0 of 3");
+  await expect(row(page, "calendar_home")).toContainText("1 of 5");
+  expect(sent(backend, "PUT").map(([, body]) => body)).toEqual([
+    { on: ["create_event", "invite", "respond", "update_event"], off: [] },
+    { on: [], off: ["delete_event"] },
+  ]);
 });
 
-test("a whole group that couldn't be turned on says so at its login", async ({ page }) => {
+test("a whole group that couldn't be turned off says so at its login", async ({ page }) => {
   await fake(page, {
     ...oneMail(),
     refuse: { "PUT /api/profiles/{id}/logins/{login}/tools": [503, "Something went wrong."] },
   });
   await page.goto("/");
   await button(page, "More for mail_home").click();
-  await item(page, "Turn on all Change tools").click();
+  await item(page, "Turn off all Change tools").click();
   await expect(row(page, "mail_home").getByRole("alert")).toHaveText("mail_home didn't change. Something went wrong.");
-  await expect(row(page, "mail_home")).toContainText("0 of 14");
+  await expect(row(page, "mail_home")).toContainText("14 of 14");
 });
 
 test("logins are added from those that aren't in the profile yet, and the others keep their switches", async ({

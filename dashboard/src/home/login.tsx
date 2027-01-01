@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
 import { Problem, Warning } from "../components/problem";
@@ -27,10 +27,12 @@ export function LoginRow({
   const { send, error } = useSend((switches: Partial<Api.Switches>) => putSwitches(profile.id, id, switches));
   const counts = EFFECTS.map(({ effect, title }) => {
     const names = tools.filter((tool) => tool.effect === effect).map((tool) => tool.name);
-    const off = names.filter((name) => !on.includes(name));
-    return { effect, title, names, off, on: names.length - off.length };
+    const isOn = (name: string) => on.includes(name);
+    return { title, names, on: names.filter(isOn), off: names.filter((name) => !isOn(name)) };
   });
-  const summary = counts.filter(({ on }) => on > 0).map(({ on, title }) => `${on} ${title.split(" ", 1)[0]}`);
+  const summary = counts
+    .filter(({ on }) => on.length > 0)
+    .map(({ on, title }) => `${on.length} ${title.split(" ", 1)[0]}`);
 
   return (
     <li className={`relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 py-1.5 pr-9 pl-3 ${ROW}`}>
@@ -76,7 +78,8 @@ export function LoginRow({
           <p key={title} className="text-muted-foreground max-lg:hidden">
             {names.length > 0 && (
               <>
-                <span className={on > 0 ? "font-semibold text-foreground" : ""}>{on}</span> of {names.length}
+                <span className={on.length > 0 ? "font-semibold text-foreground" : ""}>{on.length}</span> of{" "}
+                {names.length}
               </>
             )}
           </p>
@@ -89,15 +92,12 @@ export function LoginRow({
       </p>
       <div className="relative -my-px self-center justify-self-end max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1">
         <Menu label={`More for ${name}`}>
-          {counts.map(
-            ({ effect, title, off }) =>
-              off.length > 0 &&
-              effect !== "delete" && (
-                <MenuItem key={title} onPick={() => send({ on: off })}>
-                  Turn on all {title} tools
-                </MenuItem>
-              ),
-          )}
+          {counts.map(({ title, on, off }) => (
+            <Fragment key={title}>
+              {off.length > 0 && <MenuItem onPick={() => send({ on: off })}>Turn on all {title} tools</MenuItem>}
+              {on.length > 0 && <MenuItem onPick={() => send({ off: on })}>Turn off all {title} tools</MenuItem>}
+            </Fragment>
+          ))}
           <MenuItem onPick={() => setLeaving(true)}>Take out of this profile</MenuItem>
         </Menu>
       </div>
@@ -116,7 +116,7 @@ export function LoginRow({
         }
         onClose={() => setLeaving(false)}
       >
-        <p className="text-pretty">Apps here lose its tools. If you add it again, only its Read tools are on.</p>
+        <p className="text-pretty">Apps here lose its tools. If you add it again, all its tools are on.</p>
       </Dialog>
     </li>
   );

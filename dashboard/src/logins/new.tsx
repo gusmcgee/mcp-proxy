@@ -148,8 +148,7 @@ function Details({
 }) {
   const id = useId();
   const { way, key, header, name, note } = typed;
-  const tools = checked.tools ?? [];
-  const count = tools.length > 0 && `, ${tools.filter(({ effect }) => effect === "read").length} of ${tools.length}`;
+  const count = checked.tools?.length ?? 0;
   const plain = { labelBeside: true, readOnly, autoCapitalize: "none", spellCheck: false };
   const details = useRef<HTMLDivElement>(null);
   useEffect(() => details.current?.querySelector<HTMLInputElement>("input:not([type=radio])")?.focus(), []);
@@ -211,7 +210,8 @@ function Details({
           </fieldset>
           {picked.length > 0 && (
             <p id={`${id}-tools`} className="text-hint text-muted-foreground">
-              Only its Read tools will be on{count}. You turn on others on the profile's page.
+              {count > 1 ? `Its ${count} tools will all be on` : "All its tools will be on"}. You turn off the ones you
+              don't want on the profile's page.
             </p>
           )}
         </Beside>
