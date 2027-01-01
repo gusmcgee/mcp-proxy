@@ -4,6 +4,7 @@
     reason = "each test file uses a part of this"
 )]
 
+mod answers;
 mod api;
 mod app;
 mod browser;
@@ -23,6 +24,7 @@ mod sign_in;
 mod test_server;
 mod trap;
 
+pub use answers::*;
 pub use app::*;
 pub use browser::*;
 pub use containers::*;

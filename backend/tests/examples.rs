@@ -1506,9 +1506,11 @@ async fn no_call_ever_uses_another_account() {
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let mut random = random();
+    let answered = Answers::to_apps(4);
     let mut apps = JoinSet::new();
     for number in 0..4 {
         let (_, url) = profiles[number % 2].clone();
+        let answered = answered.clone();
         let app = proxy.key_for(&url);
         let (stopped, mut random) = (stopped.clone(), random.fork());
         apps.spawn(async move {
@@ -1524,6 +1526,7 @@ async fn no_call_ever_uses_another_account() {
                     together.spawn(async move { (Proxy::call_at(&url, &app, &call).await, call) });
                 }
                 answers.extend(together.join_all().await);
+                answered.count(number);
                 let pause = Duration::from_millis(random.u64(0..100));
                 tokio::time::sleep(pause).await;
             }
@@ -1531,10 +1534,20 @@ async fn no_call_ever_uses_another_account() {
         });
     }
 
+    let (_, url) = &profiles[0];
+    let app = proxy.key_for(url);
+    let mut renewed = Vec::new();
     let mut events = ["both know", "only the server knows", "switch", "again"].repeat(3);
     random.shuffle(&mut events);
     for event in events {
         println!("{event}");
+        if event.contains("know") {
+            for login in ["work", "home"] {
+                let call = Call::new(login, "search", &format!("{:x}", random.u64(..)));
+                renewed.push((Proxy::call_at(url, &app, &call).await, call));
+            }
+            answered.to_all_running_calls().await;
+        }
         match event {
             "both know" => {
                 server.wait(3601).await;
@@ -1558,7 +1571,8 @@ async fn no_call_ever_uses_another_account() {
         tokio::time::sleep(pause).await;
     }
     stop.send(true).unwrap();
-    let answers: Vec<_> = apps.join_all().await.into_iter().flatten().collect();
+    let by_apps = apps.join_all().await.into_iter().flatten();
+    let answers: Vec<_> = by_apps.chain(renewed).collect();
 
     let (mut meant, mut off) = (Vec::new(), 0);
     for (reply, call) in answers {

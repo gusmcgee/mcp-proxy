@@ -7,10 +7,7 @@ use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
@@ -53,13 +50,26 @@ struct Made {
     reply: Reply,
 }
 
+async fn search(url: &str, label: &'static str, random: &mut fastrand::Rng) -> Made {
+    let text = format!("{:x}", random.u64(..));
+    let sent = Instant::now();
+    let reply = Proxy::call_at(url, APP_KEY, &Call::new(label, "search", &text)).await;
+    Made {
+        label,
+        text,
+        sent,
+        answered: Instant::now(),
+        reply,
+    }
+}
+
 #[tokio::test]
 async fn a_name_used_again_never_leads_to_the_deleted_login() {
     let it = Setup::start(Habits::default()).await;
     let keys = TestServer::start(&["work", "home"]).await;
     let mut random = random();
 
-    let answers: Arc<[AtomicUsize; APPS]> = Arc::default();
+    let answers = Answers::to_apps(APPS);
     let (stop, stopped) = watch::channel(false);
     let mut apps = JoinSet::new();
     for app in 0..APPS {
@@ -69,18 +79,8 @@ async fn a_name_used_again_never_leads_to_the_deleted_login() {
             let mut made = Vec::new();
             while !*stopped.borrow() {
                 let label = random.choice(LABELS).unwrap();
-                let text = format!("{:x}", random.u64(..));
-                let call = Call::new(label, "search", &text);
-                let sent = Instant::now();
-                let reply = Proxy::call_at(&url, APP_KEY, &call).await;
-                made.push(Made {
-                    label,
-                    text,
-                    sent,
-                    answered: Instant::now(),
-                    reply,
-                });
-                answers[app].fetch_add(1, Ordering::Relaxed);
+                made.push(search(&url, label, &mut random).await);
+                answers.count(app);
                 tokio::time::sleep(Duration::from_millis(random.u64(0..20))).await;
             }
             made
@@ -89,8 +89,7 @@ async fn a_name_used_again_never_leads_to_the_deleted_login() {
 
     let mut lives: Vec<Life> = Vec::new();
     let mut now = BTreeMap::new();
-    let answers_now = || answers.each_ref().map(|one| one.load(Ordering::Relaxed));
-    let mut answers_when_access_ended = [0; APPS];
+    let mut renewed = Vec::new();
     for round in 0..16 {
         let label = LABELS[round % 2];
         if let Some((id, life)) = now.remove(label) {
@@ -129,13 +128,11 @@ async fn a_name_used_again_never_leads_to_the_deleted_login() {
         });
         tokio::time::sleep(Duration::from_millis(random.u64(50..250))).await;
         if random.bool() {
-            wait_for("An answer to every call that lost its access", async || {
-                let mut both = answers_now().into_iter().zip(answers_when_access_ended);
-                both.all(|(now, then)| now > then).then_some(())
-            })
-            .await;
+            for label in now.keys() {
+                renewed.push(search(&it.proxy.url(), label, &mut random).await);
+            }
+            answers.to_all_running_calls().await;
             it.server.wait(3601).await;
-            answers_when_access_ended = answers_now();
         }
         if random.bool() {
             it.proxy.wait(3601);
@@ -143,7 +140,8 @@ async fn a_name_used_again_never_leads_to_the_deleted_login() {
         tokio::time::sleep(Duration::from_millis(random.u64(0..100))).await;
     }
     stop.send(true).unwrap();
-    let made: Vec<Made> = apps.join_all().await.into_iter().flatten().collect();
+    let by_apps = apps.join_all().await.into_iter().flatten();
+    let made: Vec<Made> = by_apps.chain(renewed).collect();
 
     let mut arrived: BTreeMap<String, Vec<Account>> = BTreeMap::new();
     for (server, calls) in [
