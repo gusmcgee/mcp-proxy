@@ -73,11 +73,18 @@ async fn a_server_that_wants_secrets_gives_one() {
         let body: Value = serde_json::from_str(&at.asked().pop().unwrap().body).unwrap();
         assert_eq!(body["token_endpoint_auth_method"], asked_for);
     }
-    at.says(
-        "/register",
-        &json!({ "client_id": "app", "client_secret": "" }),
-    );
-    assert!(register_at(&at, BACK).await.unwrap().secret.is_none());
+    for no_secret in [
+        json!({ "client_id": "app", "client_secret": "" }),
+        json!({
+            "client_id": "app",
+            "client_secret": at.key("secret"),
+            "token_endpoint_auth_method": "none",
+        }),
+    ] {
+        at.says("/register", &no_secret);
+        let client = register_at(&at, BACK).await.unwrap();
+        assert!(client.secret.is_none(), "{no_secret}");
+    }
 }
 
 #[tokio::test]
