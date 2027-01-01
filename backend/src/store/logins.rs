@@ -1,7 +1,8 @@
 use super::Store;
+use crate::api::logins;
 use anyhow::Context;
 use secrecy::{ExposeSecret, SecretString};
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use url::Url;
 
 pub struct Login {
@@ -56,6 +57,29 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(|row| self.login(row)).collect()
+    }
+
+    pub(crate) async fn all_logins(&self) -> anyhow::Result<Vec<logins::Login>> {
+        let rows: Vec<(i64, String, String, Vec<Json<logins::Tool>>)> = sqlx::query_as(
+            "select id, label, url,
+               array(select jsonb_build_object(
+                       'name', name,
+                       'description', coalesce(definition ->> 'description', ''),
+                       'effect', effect)
+                     from tools where login_id = id and listed order by name)
+             from logins order by label",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let logins = rows
+            .into_iter()
+            .map(|(id, name, url, tools)| logins::Login {
+                id,
+                name,
+                server: origin(&url),
+                tools: tools.into_iter().map(|Json(tool)| tool).collect(),
+            });
+        Ok(logins.collect())
     }
 
     pub(super) fn login(&self, row: LoginRow) -> anyhow::Result<Login> {

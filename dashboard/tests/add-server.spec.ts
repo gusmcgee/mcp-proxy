@@ -13,6 +13,7 @@ const made = (name: string) => ({
   name,
   url: `https://machine.example/p/${name}/mcp`,
   servers: [],
+  logins: [],
   apps: [],
 });
 const PROFILES = () => ({ profiles: [made("home"), made("work")] });

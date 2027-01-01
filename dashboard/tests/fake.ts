@@ -51,6 +51,7 @@ export async function fake(page: Page, start: Partial<Backend>) {
           name,
           url: `https://machine.example/p/${encodeURIComponent(name)}/mcp`,
           servers: [],
+          logins: [],
           apps: [],
         };
         backend.profiles.push(made);
