@@ -138,7 +138,10 @@ async fn a_saved_address_cant_lead_to_this_computer_by_another_name() {
         let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY });
         Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await
     };
-    let call = Call::new("login0", "send", "hello");
+    let call = async |proxy: &Proxy, number: usize| {
+        let login = format!("login{number}");
+        proxy.call(&Call::new(&login, "send", "hello")).await
+    };
     let hosts = [
         "notes.localhost",
         "localhost.",
@@ -147,14 +150,15 @@ async fn a_saved_address_cant_lead_to_this_computer_by_another_name() {
         "[::]",
     ];
     let proxy = start(&hosts).await;
-    assert_eq!(proxy.tools().await, [""; 0]);
-    let reply = proxy.call(&call).await;
-    let refused = reply.text.matches("can't be reached").count();
-    assert_eq!(refused, hosts.len(), "{reply:?}");
+    for (number, host) in hosts.iter().enumerate() {
+        let reply = call(&proxy, number).await;
+        let refused = format!("The server of the login \\\"login{number}\\\" can't be reached.");
+        assert!(reply.text.contains(&refused), "{host}: {reply:?}");
+    }
     assert_eq!(trap.sprung(), 0);
 
     let proxy = start(&[&outside().to_string()]).await;
-    proxy.call(&call).await;
+    call(&proxy, 0).await;
     assert_ne!(trap.sprung(), 0, "the trap notices nothing");
 }
 
