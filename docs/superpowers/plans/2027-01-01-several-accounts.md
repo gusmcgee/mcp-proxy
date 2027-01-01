@@ -169,7 +169,7 @@ pub async fn run(socket: &Path) -> anyhow::Result<()>;
 
 // signin/oauth.rs (4.1): talks to sign-in servers, stores nothing. The only file that knows rmcp's auth module
 pub struct AuthServer { pub issuer: String, pub authorize: Url, pub token: Url, pub register: Option<Url>, pub userinfo: Option<Url>,
-                        pub resource: Option<String>, pub scopes: Vec<String>, pub says_who: bool, pub sends_issuer: bool, pub secret_in: SecretIn }
+                        pub resource: Option<String>, pub scopes: Vec<String>, pub help: Option<Url>, pub says_who: bool, pub sends_issuer: bool, pub secret_in: SecretIn }
 pub struct Client { pub id: String, pub secret: Option<SecretString> }
 pub struct Asked { pub scopes: Vec<String>, pub extra: Vec<(String, String)> }
 pub struct Tokens { pub access: SecretString, pub refresh: Option<SecretString>, pub ends_at: Option<OffsetDateTime> }
@@ -191,7 +191,7 @@ impl Store {
 
 // signin/access.rs (4.2)
 impl ServerAccess {
-  /// The headers for a request to this login's server. Renews first if the access is about to end.
+  /// The headers for a request to this login's server. Renews first if the access has run out.
   pub async fn headers(&self, app: &Arc<App>, login: &Login) -> Result<Sent, Wrong>;
   /// After a 401. True if there's newer access than what was `sent`, so one more try makes sense.
   pub async fn renewed(&self, app: &Arc<App>, login: &Login, sent: &Sent) -> Result<bool, Wrong>;
@@ -205,7 +205,7 @@ Every answer that isn't 2xx is a `Refusal` with a sentence for the person.
 | Request | Body | Answer | Task |
 |---|---|---|---|
 | `GET /api/profiles` | | `[Profile]`, now with logins | 2.1 |
-| `POST /api/profiles` | `{name}` | `Profile`, now with logins | 2.1 |
+| `POST /api/profiles` | `{name, logins: [id]}` | `Profile`, now with logins | 2.1 |
 | `PUT /api/profiles/{id}/logins` | `{logins: [id]}` | `Profile` | 2.1 |
 | `PUT /api/profiles/{id}/logins/{login}/tools` | `{on: [name], off: [name]}` | 204 | 2.1 |
 | `GET /api/logins` | | `[Login]` | 2.1, then 3.3 |
@@ -224,7 +224,7 @@ Approval { profile, name, says, returns_to, logins: { name, account, problem }[]
 Login    { id, name, server, tools: { name, description, effect: "read"|"change"|"delete" }[],          // 2.1
            kind: "open"|"key"|"sign_in", note, problem: "sign_in"|"client_id"|"no_answer"|null,             // 3.3
            account: string|null, account_confirmed: boolean, own_client: boolean }                          // 4.3
-Checked  { url, needs: "nothing"|"key"|"browser"|"own_client", callback, tools: Tool[]|null }
+Checked  { url, needs: "nothing"|"key"|"browser"|"own_client", callback, help: string|null, tools: Tool[]|null }
 NewLogin { url, name, note, profiles: string[], key?: string, key_header?: string }
 own_client  { id, secret? } | { from_login: number }
 Finished { id, account: string|null, saved: Login|null }   // `saved` is null while it waits for "keep"
@@ -248,7 +248,7 @@ Two pull requests. First, saving tools and switches:
 
 Then, a profile's logins:
 
-- [ ] `PUT …/logins` adds and removes in one transaction. A login that stays keeps its switches. A new one starts with `start_switches`.
+- [ ] `POST /api/profiles` makes a profile with its logins in one transaction, and `PUT …/logins` adds and removes in one. A login that stays keeps its switches. A new one starts with `start_switches`.
 - [ ] `Profile` keeps `servers` until 2.2's page no longer uses it.
 - [ ] A random test that changes profiles while apps call shows no call through a login that isn't in the profile.
 - [ ] `router()` and `description()` are built from one list of routes, so none can be missing from the description.
@@ -261,6 +261,7 @@ The tabs, apps, "Copy URL", first steps and "Add server" are there. This task ad
 
 - [ ] It uses the parts in `dashboard/src/components/`, which `dashboard/tests/parts/page.tsx` shows. No new package.
 - [ ] `dashboard/tests/fake.ts` answers every request in the table above with two profiles, seven logins on three servers in every state, and 30 tools. So pages don't wait for the backend.
+- [ ] "New profile": name it and pick its logins.
 - [ ] Each login with its account and problem, switches by effect, "Add logins", and "Take out of this profile" in the login's menu.
 - [ ] Two logins of one server share one list of tools, with a column of switches each. The menu turns on a whole group, but never "Delete or overwrite", whose tools go one by one.
 - [ ] A switch shows the new state only once the backend has it. A failed change says so and goes back.
@@ -318,12 +319,13 @@ Two pull requests: `backend forward` with its tests, which 4.1 waits for, and th
 - [ ] Refuses `0.0.0.0`, other loopback numbers and names such as `notes.localhost`, and says to use `localhost`. Refuses the proxy's own two ports, and says that this is the proxy itself. `127.0.0.1` and `[::1]` become `localhost`. An ordinary test checks each of these, with its sentence.
 - [ ] A key is tried before it's saved. If the server refuses it, nothing is saved.
 - [ ] A refused key is the problem `sign_in`, no answer is `no_answer`. The next call that works clears it. Messages say the login, the reason and what to do, with the dashboard's address.
+- [ ] A server that is off, never answers or cuts off its reply never makes a message ask for a sign-in. One test for each.
 - [ ] Old-style servers: list and call work, tested against the TypeScript library's old mode. The proxy doesn't tell them that it can show questions, so they say no by themselves.
 
 ### Task 3.4: New login and logins pages
 
 - [ ] New login: address and "Check", the found way to sign in chosen, key, name, note, profiles, and how many tools will be on. It takes the place of the page "Add server", and `POST /api/servers` goes with it.
-- [ ] Logins: server (its address up to the port), account, note, problem, profiles, "Change key", "Delete" with a dialog that names the profiles it leaves. Same rules for screenshots as 2.2. Wherever a page says "server" and means an account on one, it now says "login".
+- [ ] Logins: server (its address up to the port), account, note, problem, profiles, "Change note", "Change key", "Delete" with a dialog that names the profiles it leaves. Same rules for screenshots as 2.2. Wherever a page says "server" and means an account on one, it now says "login".
 
 Task 3.4 makes the four examples of this group pass.
 
@@ -347,6 +349,7 @@ Three pull requests: the package, the exception, the official tests and `Clients
 
 - [ ] **First** the official client tests, `@modelcontextprotocol/conformance` 0.2.0, pinned in `test-servers/package.json`, against a small command that only runs this module. Red at the start, and the judge from then on. They run on `localhost`, so this task's first pull request makes `Clients`, and the command starts a forwarder of its own. What can't pass is listed with a reason.
 - [ ] Finds the server's metadata from the 401's `resource_metadata`, then at the two well-known places. Then the sign-in server's own, OAuth first and OpenID second, with the issuer's path in both positions.
+- [ ] `help` is where the server explains how to get a client ID: `service_documentation` of the sign-in server, else `resource_documentation` of the MCP server. Like a sign-in page, it only opens over `https` or on the server's own host. Otherwise, or if neither is there, it's `None`.
 - [ ] `resource` in the metadata must be this server's address or a parent of it. `issuer` must be the one asked for.
 - [ ] **Ours:** every address goes through `clients.for_sign_in`, by our own `OAuthHttpClient`. The page that the browser opens is checked the same way.
 - [ ] **Ours:** refuses a server without PKCE `S256` in its metadata, with a sentence.
@@ -364,7 +367,7 @@ Three pull requests: the package, the exception, the official tests and `Clients
 Two pull requests: the migration and `store/sign_ins.rs`, then the rest.
 
 - [ ] One lock per login. A renewal runs in its own task, so it finishes and saves when the call that started it is cancelled. Everyone who waited shares its result, also a failure, so a sign-in server that's down costs one wait and not one per call.
-- [ ] Renews ahead at 30 seconds before the end or at half its life, whichever is shorter. If that fails while the access is still valid, the call goes on with it.
+- [ ] Renews when the access has run out by our clock, or after a 401. Never earlier, because each renewal is a chance to lose the login. A 401 also covers a clock that is wrong.
 - [ ] New access that can't be saved stays in memory and is saved again until it works. On a stop signal the backend finishes a renewal first. Many servers accept each renewal token once, so losing the answer loses the login.
 - [ ] Saves with the version it read. If that has changed, its result is thrown away.
 - [ ] A 401 to a call: one renewal, one more try. A second 401 is the problem `sign_in`. A 403 that asks for more access keeps the login as it is, remembers the scopes for the next sign-in, and says which login needs it.
@@ -378,9 +381,9 @@ Two pull requests: the migration and `store/sign_ins.rs`, then the rest.
 - [ ] The return address is the page `/signed-in` on the dashboard, not a request of the API. The page takes the code out of the address bar at once and posts it.
 - [ ] **A browser that is still signed in at the server gives the same account again.** If another login on this server has the same issuer and subject, the new one is refused: "This is the account that `work` already uses. Sign out on the server's page, then try again." If the server can't say who signed in and it already has a login, the question says exactly that, with the other logins' names.
 - [ ] A no on the server's page comes back as an error. Nothing is saved, and the page says so.
-- [ ] New login: nothing is saved before "Keep". Again, same account: saved at once. Again, other account: refused, and the old access stays. Again, unknown account: asks first.
+- [ ] New login: nothing is saved before "Keep". Again, same account: saved at once. Again, other account: refused with a message that names it, and the old access stays. An account is shown by its email address if there is one. Again, unknown account: asks first.
 - [ ] Again after `client_id`: the form lets you correct the client ID. `from_login` copies the client ID and its secret, and the secret is never sent to the page.
-- [ ] The two pages from 3.4 get "In the browser", "With my own client ID" with the callback address to copy and the two optional settings, extra sign-in parameters and starting permissions. Also the account, and "Sign in again".
+- [ ] The two pages from 3.4 get "In the browser", "With my own client ID" with the callback address to copy, a link to the server's own instructions when it names any (`help`), and the two optional settings, extra sign-in parameters and starting permissions. Also the account, and "Sign in again".
 
 Task 4.3 makes the eleven examples of this group pass.
 
@@ -391,6 +394,8 @@ Task 4.3 makes the eleven examples of this group pass.
 ### Task 5.1: Hard tests
 
 - [ ] Both examples of this group pass. `no_call_ever_uses_another_account` uses a fixed order on pull requests, and `TEST_SEED` gives it another one. Run it with 100 of them. Add an ordinary test that also deletes logins while calls are running.
+- [ ] An ordinary test kills the backend and its database and starts them again, once with the right clock, once with one that is a day behind and once a day ahead. Both accounts still work without a new sign-in. `TEST_CLOCK` takes negative seconds already.
+- [ ] An ordinary test adds a server with a large tool list like a real one's, all names made up. Every tool can be seen and called.
 - [ ] New planted bugs, each caught by a named test: access kept per server and not per login; two renewals at once; the switch checked only when listing; the account check skipped; a late renewal saved over a new sign-in; `localhost` allowed for remote servers' sign-in; the session accepted from a cookie; the same account accepted twice.
 
 ### Task 5.2: Rehearsal
@@ -412,6 +417,6 @@ Task 4.3 makes the eleven examples of this group pass.
 | Profiles and switches | the record | a refused call must be missing there, after a call that shows the server works |
 | `localhost` and keys | the record | through a forwarder in every test run, and through the started app on Linux. Not on a Mac, because GitHub's Macs can't run containers |
 | Sign in, several accounts | the record's account per call | a real browser, picks the wrong account on purpose, official suite |
-| Stay signed in | the sign-in server's record | its clock moves an hour, renewals are held open, access is ended, containers are killed |
+| Stay signed in | the sign-in server's record | its clock moves an hour, renewals are held open, access is ended, the backend and its database are killed and start with a wrong clock |
 | Right account | the record | random calls at once, planted bugs |
 | Real accounts are safe | what the attackers got | 5.3 |
