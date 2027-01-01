@@ -27,6 +27,7 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
             Credential::Open if url.query().is_some() => "The server refuses this address. If its key is in there, check that it's complete and still valid.",
             Credential::Open => "This server needs a sign-in, so it can't be added without one.",
             Credential::Key { .. } => "The server refuses this key. Check that it's complete and still valid.",
+            Credential::SignIn(_) => "The server refuses this login's access. Sign in again.",
         },
         Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
         Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",

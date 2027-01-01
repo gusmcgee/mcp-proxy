@@ -815,3 +815,22 @@ async fn the_last_use_of_an_app_is_written_down_once_a_minute() {
     proxy.wait(31);
     assert_ne!(last_use_after_a_call().await, first);
 }
+
+#[tokio::test]
+async fn a_database_from_before_sign_ins_keeps_its_logins() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    add_login(&store, "work").await;
+    add_profile(&store, "a", &["work"]).await;
+    drop(store);
+    database.sql(
+        "alter table logins drop sign_in_encrypted, drop sign_in_version;
+         delete from _sqlx_migrations where description = 'sign ins'",
+    );
+
+    let store = open(&database).await;
+    let after = logins(&store, "a").await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].key, key_of("work"));
+    assert!(store.sign_in(after[0].id).await.unwrap().is_none());
+}

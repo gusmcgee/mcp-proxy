@@ -4,6 +4,7 @@ mod dashboard;
 mod app_sessions;
 mod logins;
 mod profiles;
+mod sign_ins;
 mod tools;
 mod vault;
 

@@ -150,6 +150,10 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
             Credential::Key { .. } => format!(
                 "The server of the login {name:?} refuses its key. Change the key in the dashboard, at {dashboard}."
             ),
+            Credential::SignIn(_) => format!(
+                "The server of the login {name:?} refuses its access. \
+                 Sign in again in the dashboard, at {dashboard}."
+            ),
             Credential::Open if login.url.query().is_some() => format!(
                 "The server of the login {name:?} refuses its address. \
                  If its key is in there, change the address in the dashboard, at {dashboard}."

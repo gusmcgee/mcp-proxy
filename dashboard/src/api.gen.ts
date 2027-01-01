@@ -40,7 +40,7 @@ export type ConnectedApp = {
 
 export type Effect = "read" | "change" | "delete";
 
-export type Kind = "open" | "key" | "address";
+export type Kind = "open" | "key" | "sign_in" | "address";
 
 export type Login = {
   id: number;
