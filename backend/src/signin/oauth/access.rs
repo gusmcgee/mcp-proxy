@@ -1,6 +1,6 @@
 use super::{
     Account, AuthServer, Client, LONGEST_WAIT_AFTER_USING_UP_A_TOKEN, Said, SecretIn, Wrong,
-    account::who_signed_in, allowed, ask_and_wait, text,
+    account::who_signed_in, allowed, ask_and_wait, discover, text,
 };
 use crate::{access::unguessable, clock, upstream::Clients};
 use axum::http::{
@@ -236,16 +236,27 @@ pub async fn renew(clients: &Clients, server: &Url, now: &SignIn) -> Result<Toke
         ("grant_type", "refresh_token"),
         ("refresh_token", old.expose_secret()),
     ];
-    let asked = ask_for_access(clients, server, &now.server, &now.client, &form).await;
-    let answer = asked.map_err(|wrong| match wrong {
-        Wrong::Unusable(_) => Wrong::Ended,
-        wrong => wrong,
-    })?;
+    let at = where_to_renew(clients, server, &now.server).await?;
+    let answer = ask_for_access(clients, server, &at, &now.client, &form).await?;
     let new = tokens(&answer).ok_or(Wrong::Ended)?;
     Ok(Tokens {
         refresh: new.refresh.or_else(|| Some(old.clone())),
         ..new
     })
+}
+
+async fn where_to_renew(
+    clients: &Clients,
+    server: &Url,
+    saved: &AuthServer,
+) -> Result<AuthServer, Wrong> {
+    let allowed = allowed(clients, server, saved.answered_at_home, &saved.token).await;
+    let Err(not_allowed) = allowed else {
+        return Ok(saved.clone());
+    };
+    let now = discover(clients, server).await?;
+    now.filter(|now| now.issuer == saved.issuer)
+        .ok_or(not_allowed)
 }
 
 async fn ask_for_access(

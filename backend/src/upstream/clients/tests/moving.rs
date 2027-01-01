@@ -169,6 +169,8 @@ async fn a_server_on_the_internet_leads_nowhere_at_home_when_its_name_moves() {
     let has_both = moves(move || vec![there, here]);
     let signed_in = sign_in(&has_both, port).await;
     assert!(shows_an_account(&signed_in), "{signed_in:?}");
+    let saved = signed_in.unwrap().unwrap();
+    let server = url(&format!("http://{NAME}:{port}/mcp"));
 
     let mut random = random();
     for _ in 0..100 {
@@ -182,7 +184,10 @@ async fn a_server_on_the_internet_leads_nowhere_at_home_when_its_name_moves() {
                 _ => vec![there],
             }
         });
-        let _ = sign_in(&clients, port).await;
+        if let Ok(Some(signed_in)) = sign_in(&clients, port).await {
+            let _ = renew(&clients, &server, &signed_in).await;
+        }
+        let _ = renew(&clients, &server, &saved).await;
     }
     let asked = asked_at_home.lock().unwrap();
     assert!(!asked.is_empty(), "the name never led home");
@@ -207,5 +212,9 @@ async fn a_server_at_home_can_move_there_while_you_sign_in() {
 
     signed_in.server.answered_at_home = false;
     let renewed = renew(&clients, &server, &signed_in).await;
-    assert_eq!(renewed.err(), Some(Wrong::Ended), "a new sign-in helps");
+    assert!(renewed.is_ok(), "saved before the app kept it: {renewed:?}");
+
+    signed_in.server.issuer = "http://other.example".into();
+    let renewed = renew(&clients, &server, &signed_in).await;
+    assert!(matches!(renewed, Err(Wrong::Unusable(_))), "{renewed:?}");
 }
