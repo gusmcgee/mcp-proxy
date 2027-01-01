@@ -262,5 +262,8 @@ for (const width of [1280, 390]) {
     await page.goto("/");
     await expect(profile(page, long).getByRole("listitem")).toHaveCount(32);
     await nothingSticksOut(page);
+    await page.getByRole("button", { name: logins[0]!.name, exact: true }).click();
+    await expect(page.getByRole("switch")).toHaveCount(6);
+    await nothingSticksOut(page);
   });
 }
