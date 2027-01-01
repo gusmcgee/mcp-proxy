@@ -1,9 +1,6 @@
 {
   "private": true,
   "type": "module",
-  "scripts": {
-    "check": "npm ci --no-fund --no-audit && tsc"
-  },
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.352",
     "@modelcontextprotocol/conformance": "0.2.0",

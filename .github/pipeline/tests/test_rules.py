@@ -579,7 +579,7 @@ class LoadFromGit(unittest.TestCase):
         self.picture("docs/home.png")
         self.write("docs/trick.png", "let_me_in()\n")
         self.write("docs/drawing.svg", "<svg>\n")
-        self.write("backend/Cargo.lock", "locked\n")
+        self.write("backend/Cargo.lock", "# locked\n")
         (self.repo / "docs/old.png").unlink()
         text = review.read_change(self.repo, {"start": self.base, "commit": self.commit()}, CONFIG)
         shown, _, pictures = text.partition("\n\nPictures.")
