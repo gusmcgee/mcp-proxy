@@ -160,7 +160,10 @@ async fn what_an_older_sign_in_asked_for_counts_as_given() {
     let mut saved = serde_json::to_value(sign_in(&at).await).unwrap();
     let asked = saved["asked"].as_object_mut().unwrap();
     asked.remove("untried").unwrap();
+    let server = saved["server"].as_object_mut().unwrap();
+    server.remove("answered_at_home").unwrap();
     let read: SignIn = serde_json::from_value(saved).unwrap();
     assert_eq!(read.asked.more, ["send"]);
     assert_eq!(read.asked.untried, [""; 0]);
+    assert!(!read.server.answered_at_home);
 }

@@ -1,4 +1,4 @@
-use super::{Once, Wrong, allowed, ask, text, texts};
+use super::{Once, Said, Wrong, allowed, ask, text, texts};
 use crate::{clock, upstream::Clients};
 use axum::http::header::AUTHORIZATION;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
@@ -36,15 +36,15 @@ pub(super) async fn who_signed_in(
         Some(address) if once.asks_who() && text(claims, "email").is_none() => address,
         _ => return Ok(known),
     };
-    let request = allowed(clients, server, address)
+    let request = allowed(clients, server, once.server.answered_at_home, address)
         .await?
         .get(address.clone())
         .header(AUTHORIZATION, format!("Bearer {access}"));
-    let said = ask(request).await.map(|(status, said)| {
-        let has_email = text(&said, "email").is_some();
+    let said = ask(request).await.map(|Said { status, page, .. }| {
+        let has_email = text(&page, "email").is_some();
         (
             has_email,
-            account(once, &said).filter(|_| status.is_success()),
+            account(once, &page).filter(|_| status.is_success()),
         )
     });
     match (known, said) {

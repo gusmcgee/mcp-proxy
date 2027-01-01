@@ -3,6 +3,7 @@ use anyhow::Context;
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
 use reqwest::{
+    Response,
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::{Action, Attempt, Policy},
 };
@@ -25,6 +26,7 @@ pub struct Clients {
     servers: reqwest::Client,
     sign_ins_on_the_internet: reqwest::Client,
     sign_ins_at_home_too: reqwest::Client,
+    sign_ins_on_its_own_host: reqwest::Client,
     localhost: Option<Localhost>,
 }
 
@@ -39,16 +41,12 @@ impl Clients {
     }
 
     fn with_names(forwarder: Option<PathBuf>, look_up: LookUp) -> anyhow::Result<Self> {
-        let client = |may_lead_to, redirects| {
-            let look_up = look_up.clone();
-            client_with(
-                NamesOfOtherMachines {
-                    look_up,
-                    may_lead_to,
-                },
-                redirects,
-            )
+        let names = |may_lead_to| NamesOfOtherMachines {
+            look_up: look_up.clone(),
+            may_lead_to,
+            elsewhere: Elsewhere::Refused,
         };
+        let only_on_the_internet = || names(|place| place == Place::Internet);
         let localhost = forwarder.map(|socket| {
             let client = |redirects| {
                 let builder = reqwest::Client::builder().unix_socket(&*socket);
@@ -63,9 +61,19 @@ impl Clients {
             })
         });
         Ok(Self {
-            servers: client(|_| true, Policy::custom(follow_on_same_server))?,
-            sign_ins_on_the_internet: client(|place| place == Place::Internet, Policy::none())?,
-            sign_ins_at_home_too: client(|place| place != Place::Nowhere, Policy::none())?,
+            servers: client_with(names(|_| true), Policy::custom(follow_on_same_server))?,
+            sign_ins_on_the_internet: client_with(only_on_the_internet(), Policy::none())?,
+            sign_ins_at_home_too: client_with(
+                names(|place| place != Place::Nowhere),
+                Policy::none(),
+            )?,
+            sign_ins_on_its_own_host: client_with(
+                NamesOfOtherMachines {
+                    elsewhere: Elsewhere::LeftOut,
+                    ..only_on_the_internet()
+                },
+                Policy::none(),
+            )?,
             localhost: localhost.transpose()?,
             look_up,
         })
@@ -101,6 +109,7 @@ impl Clients {
     pub async fn for_sign_in(
         &self,
         server: &Url,
+        answered_at_home: bool,
         address: &Url,
     ) -> Result<&reqwest::Client, NotAllowed> {
         let same_host = address.host().is_some() && address.host() == server.host();
@@ -114,15 +123,13 @@ impl Clients {
             "http" if server.scheme() == "http" && same_host => {}
             _ => return Err(NotAllowed),
         }
-        let in_same_network = same_host || is_localhost(server) || {
-            let places = self.places(server).await;
-            !places.is_empty() && places.iter().all(|place| *place == Place::HomeNetwork)
-        };
         let places = self.places(address).await;
         if places.contains(&Place::Nowhere) {
             Err(NotAllowed)
-        } else if in_same_network {
+        } else if answered_at_home || is_localhost(server) {
             Ok(&self.sign_ins_at_home_too)
+        } else if same_host && places.contains(&Place::Internet) {
+            Ok(&self.sign_ins_on_its_own_host)
         } else if places.contains(&Place::HomeNetwork) {
             Err(NotAllowed)
         } else {
@@ -147,6 +154,12 @@ impl Clients {
             .map(|address| Place::of(address.ip()))
             .collect()
     }
+}
+
+pub fn came_from_home(answer: &Response) -> bool {
+    answer
+        .remote_addr()
+        .is_some_and(|address| Place::of(address.ip()) == Place::HomeNetwork)
 }
 
 pub fn is_localhost(url: &Url) -> bool {
@@ -239,6 +252,13 @@ type LookUp = Arc<dyn Fn(String) -> BoxFuture<'static, io::Result<Vec<SocketAddr
 struct NamesOfOtherMachines {
     look_up: LookUp,
     may_lead_to: fn(Place) -> bool,
+    elsewhere: Elsewhere,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Elsewhere {
+    Refused,
+    LeftOut,
 }
 
 impl Resolve for NamesOfOtherMachines {
@@ -247,19 +267,19 @@ impl Resolve for NamesOfOtherMachines {
             return Box::pin(ready(Err(LeadsHere.into())));
         }
         let found = (self.look_up)(name.as_str().to_owned());
-        let may_lead_to = self.may_lead_to;
+        let (may_lead_to, elsewhere) = (self.may_lead_to, self.elsewhere);
         Box::pin(async move {
-            let found = found.await?;
+            let mut found = found.await?;
             if found
                 .iter()
                 .any(|address| always_means_this_machine(address.ip()))
             {
                 return Err(LeadsHere.into());
             }
-            if !found
-                .iter()
-                .all(|address| may_lead_to(Place::of(address.ip())))
-            {
+            let before = found.len();
+            found.retain(|address| may_lead_to(Place::of(address.ip())));
+            let some_lead_elsewhere = found.len() < before;
+            if some_lead_elsewhere && (found.is_empty() || elsewhere == Elsewhere::Refused) {
                 return Err(NotAllowed.into());
             }
             Ok(Box::new(found.into_iter()) as Addrs)
