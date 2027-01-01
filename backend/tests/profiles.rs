@@ -120,10 +120,11 @@ async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
         format!("{}?api_key={}", server.url(), key_of("query")),
         format!("{}/{}", server.url(), key_of("path")),
     ];
+    let mut answers = String::new();
     for (address, name) in addresses.iter().zip(["query", "path"]) {
         let added = add_server(&me, address, name, PROFILE).await;
         assert_eq!(added.status, 201, "{added:?}");
-        assert_eq!(added.text, "");
+        answers += &added.text;
         proxy.turn_on("send");
         let reply = proxy.call(&Call::new(name, "send", name)).await;
         assert!(reply.worked(), "{reply:?}");
@@ -140,7 +141,12 @@ async fn a_key_in_a_server_url_isnt_stored_or_shown_in_plain_text() {
     assert_eq!(servers, expected, "{shown:?}");
     let (stored, logs) = (proxy.stored(), proxy.logs());
     for marker in MARKERS {
-        for (place, text) in [("page", &shown.text), ("database", &stored), ("log", &logs)] {
+        for (place, text) in [
+            ("answer", &answers),
+            ("page", &shown.text),
+            ("database", &stored),
+            ("log", &logs),
+        ] {
             assert!(!text.contains(marker), "{marker} is in the {place}");
         }
     }
@@ -152,8 +158,8 @@ async fn start_with_profile() -> Proxy {
 }
 
 async fn add_server(me: &Session, url: &str, name: &str, profile: &str) -> Reply {
-    let body = json!({ "url": url, "name": name, "profile": profile });
-    me.api("POST", "/api/servers", &body).await
+    let body = json!({ "url": url, "name": name, "note": "", "profiles": [profile] });
+    me.api("POST", "/api/logins", &body).await
 }
 
 async fn login_names_by_profile(me: &Session) -> Vec<(String, Vec<String>)> {

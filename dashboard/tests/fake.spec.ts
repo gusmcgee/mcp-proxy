@@ -30,24 +30,18 @@ test("the stand-in behaves like the backend", async ({ page }) => {
 
   const [status, made] = await ask("POST", "/api/profiles", { name: "trip", logins: [] });
   expect(status).toBe(201);
-  const server = { name: "maps", url: "https://maps.example/mcp" };
-  expect(await ask("POST", "/api/servers", { ...server, profile: made.id })).toEqual([201, ""]);
+  const url = "https://maps.example/mcp";
+  const tools = [{ name: "find", description: "", effect: "read" as const }];
+  backend.found = { needs: "key", tools };
+  expect(await ask("POST", "/api/logins/check", { url })).toEqual([200, { url, needs: "key", tools }]);
+  const maps = { id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools };
+  const sent = { url, name: "maps", note: "", profiles: [made.id] };
+  expect(await ask("POST", "/api/logins", sent)).toEqual([201, maps]);
   backend.profiles[0]!.apps.push(app);
-  const logins = [{ login: 1, tools_on: [] }];
+  const logins = [{ login: 1, tools_on: ["find"] }];
   expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
-  expect(await ask("GET", "/api/logins")).toEqual([
-    200,
-    [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools: [] }],
-  ]);
-  const noted = {
-    id: 1,
-    name: "maps",
-    server: "https://maps.example",
-    kind: "open",
-    note: "Trips",
-    problem: null,
-    tools: [],
-  };
+  expect(await ask("GET", "/api/logins")).toEqual([200, [maps]]);
+  const noted = { ...maps, note: "Trips" };
   expect(await ask("PATCH", "/api/logins/1", { note: "Trips" })).toEqual([200, noted]);
   expect(await ask("PATCH", "/api/logins/1", { key: "made-up-key" })).toEqual([200, { ...noted, kind: "key" }]);
   expect(await ask("DELETE", "/api/logins/1")).toEqual([204, ""]);

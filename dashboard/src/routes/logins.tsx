@@ -1,4 +1,5 @@
-import { createRoute } from "@tanstack/react-router";
+import { createRoute, Link } from "@tanstack/react-router";
+import { LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { loginsQuery } from "../home/logins";
 import { Loaded, WithProfiles } from "../home/profiles";
 import { List } from "../logins/list";
@@ -13,7 +14,12 @@ function Logins() {
         <Loaded query={loginsQuery} what="The logins">
           {(logins) => (
             <>
-              <h2 className="pb-1 pl-[13px] text-lg leading-7">Logins</h2>
+              <div className="flex items-center justify-between pb-1 pl-[13px]">
+                <h2 className="text-lg leading-7">Logins</h2>
+                <Link to="/new-login" className={LOOKS_LIKE_A_BUTTON}>
+                  New login
+                </Link>
+              </div>
               {logins.length > 0 ? (
                 <List logins={logins} profiles={profiles} />
               ) : (

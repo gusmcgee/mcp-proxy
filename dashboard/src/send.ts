@@ -7,9 +7,9 @@ export function useSend<Input = void, Result = unknown>(
   whenStillOnThePage?: (result: Result) => unknown,
 ) {
   const mutationKey = [useId()];
-  const { mutate, isPending, error } = useMutation({ mutationKey, mutationFn: change });
+  const { mutate, isPending, error, reset } = useMutation({ mutationKey, mutationFn: change });
   function send(input: Input) {
     if (queryClient.isMutating({ mutationKey }) === 0) mutate(input, { onSuccess: whenStillOnThePage });
   }
-  return { send, isPending, error };
+  return { send, isPending, error, forget: reset };
 }

@@ -70,7 +70,7 @@ function Asked({ says, profile, logins, can_change, returns_to }: Approval) {
         <dd>
           <bdi>{profile}</bdi>
         </dd>
-        <dt>Servers</dt>
+        <dt>Logins</dt>
         <dd>
           {logins.length ? (
             <ul>

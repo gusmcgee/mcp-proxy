@@ -1,9 +1,5 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-examples::a_localhost_server_works
-examples::a_key_signs_me_in
-examples::a_deleted_login_is_gone
-examples::a_server_thats_down_isnt_a_lost_login
 examples::i_sign_in_on_the_servers_page
 examples::two_accounts_on_one_server
 examples::the_wrong_account_is_refused

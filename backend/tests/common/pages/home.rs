@@ -21,10 +21,11 @@ impl Browser {
 
     pub fn add_server(&mut self, url: &str, name: &str, profile: &str) {
         self.open_profile(profile);
-        self.tell(json!({ "do": "follow", "name": "Add server" }));
-        self.fill("Server URL", url);
-        self.fill("Name", name);
-        self.press("Add server");
+        self.tell(json!({ "do": "follow", "name": "New login" }));
+        if self.check(url, "Name").is_none() {
+            self.fill("Name", name);
+            self.press("Add login");
+        }
     }
 
     pub fn see_in(&mut self, profile: &str, text: &str) {

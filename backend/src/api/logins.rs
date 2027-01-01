@@ -136,14 +136,10 @@ async fn add_login(
     State(app): Shared,
     Body(new): Body<NewLogin>,
 ) -> Result<(StatusCode, Json<Login>), Problem> {
-    Ok((StatusCode::CREATED, Json(add(&app, new).await?)))
-}
-
-pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
-    let new = described(app, new)?;
+    let new = described(&app, new)?;
     let tools = check::tools(&app.clients, &new.url, &new.credential).await;
-    let id = save_new(app, &new, Some(&tools.map_err(refused)?)).await?;
-    shown_login(app, id).await
+    let id = save_new(&app, &new, Some(&tools.map_err(refused)?)).await?;
+    Ok((StatusCode::CREATED, Json(shown_login(&app, id).await?)))
 }
 
 pub(super) fn described(app: &App, new: NewLogin) -> Result<Saved, Problem> {
