@@ -121,7 +121,7 @@ async fn check_server(
     }))
 }
 
-fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
+pub(super) fn shown(tools: &[model::Tool]) -> anyhow::Result<Vec<Tool>> {
     let listed = Store::listed(tools)?.into_iter();
     let shown = listed.map(|(name, tool)| Tool {
         name: name.to_owned(),
@@ -140,28 +140,44 @@ async fn add_login(
 }
 
 pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
+    let new = described(app, new)?;
+    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
+    let id = save_new(app, &new, Some(&tools.map_err(refused)?)).await?;
+    shown_login(app, id).await
+}
+
+pub(super) fn described(app: &App, new: NewLogin) -> Result<Saved, Problem> {
     if !Store::is_label(&new.name) {
         return Err(refused(
             "A login's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
         ));
     }
-    let new = Saved {
+    Ok(Saved {
         credential: credential(new.key, new.key_header)?,
         note: note(&new.note)?,
         url: check::address(&app.addresses, &new.url).map_err(refused)?,
         label: new.name,
         profiles: new.profiles,
-    };
-    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
-    let tools = tools.map_err(refused)?;
-    let id = app.store.add_login(&new).await?.map_err(|why| {
-        refused(match why {
-            NotAdded::NameTaken => "There's already a login with this name.",
-            NotAdded::ProfileGone => "This profile is gone. Reload the page.",
-        })
+    })
+}
+
+pub(crate) async fn save_new(
+    app: &App,
+    new: &Saved,
+    tools: Option<&[model::Tool]>,
+) -> Result<i64, Problem> {
+    let id = app.store.add_login(new).await?.map_err(|why| match why {
+        NotAdded::NameTaken => name_taken(),
+        NotAdded::ProfileGone => refused("This profile is gone. Reload the page."),
     })?;
-    save_tools(app, id, 0, &tools).await;
-    shown_login(app, id).await
+    if let Some(tools) = tools {
+        save_tools(app, id, 0, tools).await;
+    }
+    Ok(id)
+}
+
+pub(super) fn name_taken() -> Problem {
+    refused("There's already a login with this name.")
 }
 
 #[utoipa::path(patch, path = "/api/logins/{id}", params(("id" = i64, Path)), request_body = ChangedLogin, responses((status = OK, body = Login), (status = "default", body = Refusal)))]
@@ -240,7 +256,7 @@ async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::
     }
 }
 
-async fn shown_login(app: &App, id: i64) -> Result<Login, Problem> {
+pub(super) async fn shown_login(app: &App, id: i64) -> Result<Login, Problem> {
     let mut found = app.store.shown_logins(Some(id)).await?;
     found.pop().ok_or_else(gone)
 }
