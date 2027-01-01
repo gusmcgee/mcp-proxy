@@ -24,7 +24,7 @@ export function Switch({
         aria-disabled={isPending}
         aria-label={label}
         onClick={() => send()}
-        className="flex h-6 w-6.5 cursor-pointer items-center rounded-control aria-disabled:cursor-default pointer-coarse:size-10"
+        className="flex h-6 w-6.5 cursor-pointer items-center justify-self-end rounded-control aria-disabled:cursor-default pointer-coarse:size-10"
       >
         <span
           className={`flex h-3.5 w-6.5 origin-left items-center rounded-full pointer-coarse:scale-140 before:size-2 before:rounded-full motion-safe:before:transition-transform ${thumb} ${
