@@ -148,6 +148,18 @@ test("the address is saved as the backend understood it, and another one has to 
   expect(sent(backend, "POST /api/logins")).toMatchObject([{ url: "https://elsewhere.example/mcp" }]);
 });
 
+test("a key typed for one address isn't kept for another", async ({ page }) => {
+  await fake(page, { ...PROFILES(), found: WANTS_A_KEY });
+  await page.goto("/new-login");
+  await check(page);
+  await field(page, "Key").fill(KEY);
+  await field(page, "Header").fill("X-API-Key");
+  await field(page, "Server URL").fill("https://elsewhere.example/mcp");
+  await button(page, "Check").click();
+  await expect(field(page, "Key")).toHaveValue("");
+  await expect(field(page, "Header")).toHaveValue("");
+});
+
 for (const { found, says } of [
   {
     found: { needs: "nothing", tools: login("mail_home").tools },

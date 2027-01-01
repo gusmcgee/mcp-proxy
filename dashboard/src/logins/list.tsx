@@ -6,21 +6,24 @@ import { Warning } from "../components/problem";
 import { columnsFor, inOrderByServer, type Login, PROBLEMS, shortAddress } from "../home/logins";
 import { Actions, type Question } from "./actions";
 
-const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-4";
+const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-6 xl:gap-x-10";
 
 export function List({ logins, profiles }: { logins: Login[]; profiles: Api.Profile[] }) {
   const columns = { ...columnsFor(logins), note: logins.some(({ note }) => note) };
   const heads = [
-    ["Name", "minmax(0,170px)"],
-    ["Server", "minmax(0,250px)"],
-    ...(columns.account ? [["Account", "minmax(0,250px)"]] : []),
-    ...(columns.note ? [["Note to apps", "minmax(0,300px)"]] : []),
-    ...(columns.problem ? [["Problem", "190px"]] : []),
-    ["Profiles", "minmax(140px,1fr)"],
+    ["Name", "fit-content(170px)"],
+    ["Server", "fit-content(250px)"],
+    ...(columns.account ? [["Account", "fit-content(250px)"]] : []),
+    ...(columns.note ? [["Note to apps", "fit-content(420px)"]] : []),
+    ...(columns.problem ? [["Problem", "max-content"]] : []),
+    ["Profiles", "minmax(120px,1fr)"],
     ["", "22px"],
   ];
   return (
-    <div className="lg:grid lg:gap-x-4" style={{ gridTemplateColumns: heads.map(([, width]) => width).join(" ") }}>
+    <div
+      className="lg:grid lg:gap-x-6 xl:gap-x-10"
+      style={{ gridTemplateColumns: heads.map(([, width]) => width).join(" ") }}
+    >
       <div className={`${ROW} leading-7 text-muted-foreground max-lg:hidden lg:grid`}>
         {heads.map(([head]) => (
           <span key={head}>{head}</span>
@@ -54,22 +57,22 @@ function Row({
   return (
     <section
       aria-label={name}
-      className={`grid grid-cols-[minmax(0,1fr)_fit-content(60%)_auto] items-baseline gap-x-3 py-1.5 wrap-anywhere ${ROW}`}
+      className={`grid grid-cols-[fit-content(50%)_minmax(0,1fr)_fit-content(50%)_auto] items-baseline gap-x-3 py-1.5 wrap-anywhere ${ROW}`}
     >
       <h3>{name}</h3>
-      <p
-        className={`font-mono text-xs leading-4.5 text-muted-foreground max-lg:row-start-2 ${account ? "max-lg:hidden" : ""}`}
-      >
-        {shortAddress(server)}
-      </p>
-      {columns.account && (
-        <p className={account ? "max-lg:row-start-2" : "text-muted-foreground max-lg:hidden"}>
-          {account ?? "Not known"}
-        </p>
+      <div className="flex flex-wrap items-baseline gap-x-3 max-lg:col-span-2 max-lg:row-start-2 lg:contents">
+        <p className="font-mono text-xs leading-4.5 text-muted-foreground">{shortAddress(server)}</p>
+        {columns.account && (
+          <p className={account ? "max-lg:order-first" : "text-muted-foreground max-lg:hidden"}>
+            {account ?? "Not known"}
+          </p>
+        )}
+      </div>
+      {columns.note && (
+        <p className="text-muted-foreground empty:max-lg:hidden max-lg:col-span-3 max-lg:row-start-3">{note}</p>
       )}
-      {columns.note && <p className="text-muted-foreground empty:max-lg:hidden max-lg:col-span-full">{note}</p>}
       {columns.problem && (
-        <p className="-my-px flex items-baseline gap-3 max-lg:col-start-2 max-lg:row-start-1">
+        <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
           {problem && <Warning>{PROBLEMS[problem]}</Warning>}
           {problem === "sign_in" && kind === "key" && (
             <Button small onClick={() => setAsking("key")}>
@@ -78,7 +81,7 @@ function Row({
           )}
         </p>
       )}
-      <p className="max-lg:col-start-2 max-lg:row-start-2 max-lg:text-right">
+      <p className="max-lg:col-start-3 max-lg:row-start-2 max-lg:text-right">
         {profiles.length === 0 && <span className="text-muted-foreground">None</span>}
         {profiles.map(({ id, name }, i) => (
           <Fragment key={id}>
@@ -89,7 +92,7 @@ function Row({
           </Fragment>
         ))}
       </p>
-      <div className="relative -my-px self-center justify-self-end max-lg:col-start-3 max-lg:row-span-2 max-lg:row-start-1">
+      <div className="relative -my-px self-center justify-self-end max-lg:col-start-4 max-lg:row-span-2 max-lg:row-start-1">
         <Actions {...{ login, profiles, asking }} onAsk={setAsking} />
       </div>
     </section>

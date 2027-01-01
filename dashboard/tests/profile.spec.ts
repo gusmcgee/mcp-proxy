@@ -138,6 +138,7 @@ test("logins of one server share a list, with a column of switches each, dimmed 
 
 test("logins at one address with other tools have a list of their own", async ({ page }) => {
   const at = (id: number, name: string, tools: Login["tools"], server = "https://tools.example") => ({
+    ...login("mail_home"),
     id,
     name,
     server,

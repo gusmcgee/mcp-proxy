@@ -38,7 +38,7 @@ test("every login shows its server, account, problem and profiles, each column i
   await fake(page, { ...SAMPLE, profiles: [...PROFILES, made("trip", [inProfile("calendar_work")])] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toHaveText(
-    /^\s*mail_home\s*mail\.example\s*sam@home\.example\s*Family and bills\s*general\s*$/,
+    /^\s*mail_home\s*mail\.example\s*sam@home\.example\s*Family and bills\s*general\s*Change note/,
   );
   await expect(row(page, "calendar_work")).toContainText("general, work, trip");
   await expect(row(page, "calendar_work")).toContainText("Not known");
@@ -133,7 +133,8 @@ test("a note is shown, and can be changed and taken away", async ({ page }) => {
   await pick(page, "mail_home", "Change note");
   await field(page, "Note to apps").fill("");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Note to apps")).toHaveCount(0);
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "mail_home")).not.toContainText("Never send from here");
   const request = `PATCH /api/logins/${login("mail_home").id}`;
   expect(sent(backend)).toEqual([
     [request, { note: "Never send from here" }],
@@ -162,10 +163,10 @@ test("a new key is sent once, and nothing of it stays on the page", async ({ pag
     "autocomplete",
     "new-password",
   );
-  await button(page, "Change key").click();
+  await dialog.getByRole("button", { name: "Change key" }).click();
   expect(sent(backend), "an empty key is no key").toEqual([]);
   await field(page, "New key").fill("made-up-key");
-  await button(page, "Change key").dblclick();
+  await dialog.getByRole("button", { name: "Change key" }).dblclick();
   await expect(dialog).toBeHidden();
   expect(sent(backend)).toEqual([[`PATCH /api/logins/${login("mail_home").id}`, { key: "made-up-key" }]]);
   await pick(page, "mail_home", "Change key");
@@ -214,8 +215,10 @@ test("deleting a login asks first, and names the profiles it leaves", async ({ p
   await expect(row(page, "calendar_work")).toHaveCount(0);
   await expect(row(page, "calendar_home")).toBeVisible();
   expect(sent(backend)).toEqual([[`DELETE /api/logins/${login("calendar_work").id}`, null]]);
-  await link(page, "trip").click();
-  await expect(page.getByRole("region", { name: "trip" })).toContainText("No logins yet");
+  expect(backend.profiles.flatMap(({ logins }) => logins.map((one) => one.login))).not.toContain(
+    login("calendar_work").id,
+  );
+  await expect(row(page, "calendar_home").getByRole("link")).toHaveText(["general"]);
 });
 
 for (const { name, profiles, says } of [
@@ -256,9 +259,7 @@ for (const [request, what] of [
   });
 }
 
-test("in a narrow window, a login takes two lines: its name and problem, then its account and profiles", async ({
-  page,
-}) => {
+test("in a narrow window, a login takes two lines, and a third one for a note", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fake(page, SAMPLE);
   await page.goto("/logins");
@@ -269,7 +270,9 @@ test("in a narrow window, a login takes two lines: its name and problem, then it
   expect(Math.abs((await top("mail_work", "Needs sign-in")) - first)).toBeLessThan(4);
   expect(Math.abs((await top("mail_work", "general")) - second)).toBeLessThan(4);
   expect(second - first).toBeGreaterThan(14);
-  await expect(row(page, "desktop").getByText("http://localhost:8931")).toBeVisible();
+  expect(Math.abs((await top("mail_work", "mail.example")) - second)).toBeLessThan(4);
+  expect(await top("mail_work", "Never send from here")).toBeGreaterThan(second + 14);
+  await expect(row(page, "calendar_work").getByText("Not known")).toBeHidden();
   await nothingSticksOut(page);
 });
 

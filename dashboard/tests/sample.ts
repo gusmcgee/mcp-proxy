@@ -35,7 +35,7 @@ const withIds = (logins: Omit<Login, "id">[]): Login[] => logins.map((login, i) 
 
 export const LOGINS = withIds([
   on("https://mail.example", MAIL, "mail_home", { note: "Family and bills" }),
-  on("https://mail.example", MAIL, "mail_work", { problem: "sign_in" }),
+  on("https://mail.example", MAIL, "mail_work", { note: "Never send from here", problem: "sign_in" }),
   on("https://mail.example", MAIL, "mail_club", { problem: "client_id" }),
   on("https://calendar.example", CALENDAR, "calendar_home"),
   on("https://calendar.example", CALENDAR, "calendar_work", { account: null }),

@@ -24,6 +24,7 @@ type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
   logins: Login[];
+  found: Omit<Api.Checked, "url">;
   approval?: Api.Approval;
   go: string;
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
@@ -34,6 +35,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
     state: "signed_in",
     profiles: [],
     logins: [],
+    found: { needs: "nothing", tools: [] },
     go: "http://localhost:4173/",
     refuse: {},
     ...structuredClone(given),
@@ -113,20 +115,22 @@ export async function fake(page: Page, given: Partial<Backend>) {
         backend.profiles.push(made);
         return [201, made];
       }
-      case "POST /api/servers": {
-        const { profile, name, url } = body as Api.NewServer;
-        const id = Math.max(0, ...backend.logins.map(({ id }) => id)) + 1;
-        backend.logins.push({
-          id,
+      case "POST /api/logins/check":
+        return [200, { ...backend.found, url: new URL((body as { url: string }).url).href } satisfies Api.Checked];
+      case "POST /api/logins": {
+        const { name, url, note, key, profiles } = body as Api.NewLogin;
+        const made: Login = {
+          id: Math.max(0, ...backend.logins.map(({ id }) => id)) + 1,
           name,
-          kind: "open",
-          note: "",
-          problem: null,
           server: new URL(url).origin,
-          tools: [],
-        });
-        backend.profiles.find(({ id }) => id === profile)!.logins.push(start(id));
-        return [201];
+          tools: backend.found.tools ?? [],
+          kind: key === undefined ? "open" : "key",
+          note,
+          problem: null,
+        };
+        backend.logins.push(made);
+        for (const profile of backend.profiles) if (profiles.includes(profile.id)) profile.logins.push(start(made.id));
+        return [201, made];
       }
       case "GET /api/approval":
         return backend.approval
