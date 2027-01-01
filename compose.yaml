@@ -97,7 +97,6 @@ services:
       - no-new-privileges
     # The first process of a container ignores the signal to stop unless it handles it itself.
     init: true
-    stop_grace_period: 30s
     environment:
       DATABASE_URL: postgres://backend@postgres/postgres
       PGPASSFILE: /passwords/backend-pgpass

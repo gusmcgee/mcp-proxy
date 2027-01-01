@@ -26,12 +26,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{
-    net::TcpListener,
-    select,
-    signal::unix::{SignalKind, signal},
-    time::interval,
-};
+use tokio::{net::TcpListener, time::interval};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{filter::Targets, prelude::*};
 
@@ -87,18 +82,10 @@ async fn serve() -> anyhow::Result<()> {
         apps.local_addr()?,
         dashboard.local_addr()?
     );
-    let mut stop = signal(SignalKind::terminate())?;
-    let served = async {
-        tokio::try_join!(
-            axum::serve(apps, http::router(app.clone())).into_future(),
-            axum::serve(dashboard, api::router(app.clone())).into_future(),
-        )
-    };
-    select! {
-        ended = served => { ended?; }
-        _ = stop.recv() => {}
-    }
-    app.access.finish_and_stop().await;
+    tokio::try_join!(
+        axum::serve(apps, http::router(app.clone())).into_future(),
+        axum::serve(dashboard, api::router(app)).into_future(),
+    )?;
     Ok(())
 }
 

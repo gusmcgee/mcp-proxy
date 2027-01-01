@@ -136,19 +136,9 @@ impl Proxy {
         self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
     }
 
-    pub fn ask_to_stop(&self) {
-        let pid = self.backend.id().to_string();
-        run(Command::new("kill").args(["-TERM", &pid]));
-    }
-
-    pub async fn stopped(&mut self) {
-        wait_for("The end of the backend", async || {
-            self.backend.try_wait().unwrap()
-        })
-        .await;
-    }
-
     pub async fn start_again(&mut self) {
+        self.backend.kill().unwrap();
+        self.backend.wait().unwrap();
         self.backend = start_backend(&self.database, &self.folder, &self.ports).await;
     }
 
