@@ -8,6 +8,8 @@ const WITH_A_PATH = [
   "PATCH /api/logins/{id}",
   "DELETE /api/logins/{id}",
   "DELETE /api/apps/{id}",
+  "POST /api/logins/{id}/sign-in",
+  "POST /api/sign-ins/{id}/keep",
   "PUT /api/profiles/{id}/logins",
   "PUT /api/profiles/{id}/logins/{login}/tools",
 ] as const;
@@ -26,6 +28,7 @@ type Backend = {
   logins: Login[];
   found: Partial<Api.Checked>;
   approval?: Api.Approval;
+  finished?: Api.Finished;
   go: string;
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
 };
@@ -143,6 +146,29 @@ export async function fake(page: Page, given: Partial<Backend>) {
         backend.logins.push(made);
         for (const profile of backend.profiles) if (profiles.includes(profile.id)) profile.logins.push(start(made.id));
         return [201, made];
+      }
+      case "POST /api/sign-ins":
+      case "POST /api/logins/{id}/sign-in":
+        return [200, { go: backend.go } satisfies Api.SignInPage];
+      case "POST /api/sign-ins/finish":
+        return backend.finished
+          ? [200, backend.finished]
+          : [422, { error: "This sign-in isn't known anymore. Start it again." }];
+      case "POST /api/sign-ins/{id}/keep": {
+        const { name, account, tools } = backend.finished!;
+        const kept: Api.Login = {
+          id: Math.max(0, ...backend.logins.map(({ id }) => id)) + 1,
+          name,
+          server: "https://mail.example",
+          kind: "sign_in",
+          account,
+          own_client: false,
+          note: "",
+          problem: null,
+          tools: tools ?? [],
+        };
+        backend.logins.push(kept);
+        return [201, kept];
       }
       case "GET /api/approval":
         return backend.approval

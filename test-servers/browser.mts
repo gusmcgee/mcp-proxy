@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { chromium, type Locator, type Page } from "playwright-core";
 
-type Instruction = { do: string; name?: string; value?: string; section?: string; item?: string };
+type Instruction = { do: string; name?: string; value?: string; or?: string; section?: string; item?: string };
 
 const browser = await chromium.launch({ channel: "chromium" });
 const page = await browser.newPage();
@@ -45,7 +45,11 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
     const found = await switches.all();
     return Promise.all(found.map(async (one) => [await one.getAttribute("aria-label"), await one.isChecked()]));
   },
-  see: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor(),
+  see: (instruction) => {
+    const place = within(page, instruction);
+    const { value, or = value } = instruction;
+    return place.getByText(value!).or(place.getByText(or!)).first().waitFor();
+  },
   gone: (instruction) => within(page, instruction).getByText(instruction.value!).first().waitFor({ state: "detached" }),
   error: async () => {
     await alert().waitFor();

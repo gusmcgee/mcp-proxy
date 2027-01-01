@@ -95,8 +95,9 @@ impl Browser {
     }
 
     pub fn sign_in_again(&mut self, login: &str) {
-        self.go("/logins");
-        self.tell(json!({ "do": "press", "section": login, "name": "Sign in again" }));
+        let ended = self.login(login).contains("Needs sign-in");
+        let way = if ended { "press" } else { "pick" };
+        self.tell(json!({ "do": way, "section": login, "name": "Sign in again" }));
         self.see("Test server");
     }
 
