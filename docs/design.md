@@ -281,7 +281,7 @@ Two more containers do one job at every start and then end:
   - It needs no setting. For each request it tries `127.0.0.1`, then `[::1]`, then `host.docker.internal`, and uses the first that takes the connection. Nothing is sent before that, so no call runs twice. Where Docker runs in a virtual machine, as on a Mac, the first two are that machine, and the third is the computer around it.
   - So on a Mac, a port that the virtual machine uses itself hides the same port of the Mac, such as 22.
   - If nothing answers, the message says at which port. It also says to check that the server is running, and that it listens on `127.0.0.1` and not only on `[::1]`. On a Mac, one that listens only on `[::1]` can't be reached.
-  - Prototypes worked on Linux with Docker, rootless Docker and rootless Podman. **Nothing was tried on a Mac or with `[::1]`.**
+  - It's tested on Linux with Docker, also with a server that listens only on `[::1]`. Prototypes worked with rootless Docker and rootless Podman too. **Nothing was tried on a Mac.**
 - `127.0.0.1` and `[::1]` count as `localhost`. Any other number or name that only means "this computer", such as `0.0.0.0`, `127.8.9.1` or `notes.localhost`, is refused, and the message says to use `localhost`. `https://localhost` and the proxy's own two addresses are refused too. The address that this computer has in your network works like any other server's.
 - The proxy refuses addresses that no MCP server should have, such as link-local ones like `169.254.1.1`, and the message says so. This doesn't apply to `host.docker.internal` and `host.containers.internal`, the names that Docker and Podman give the computer itself.
 
