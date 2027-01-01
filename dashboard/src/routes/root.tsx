@@ -22,7 +22,7 @@ function Layout() {
               <path d="M2 5h6l5 8M2 21h6l5-8M13 13h11" className="fill-none stroke-foreground stroke-2" />
               <circle cx="13" cy="13" r="4.5" className="fill-live" />
             </svg>
-            MCP Trunk
+            mcp-proxy
           </Link>
         </h1>
         {signedIn && <Pages />}

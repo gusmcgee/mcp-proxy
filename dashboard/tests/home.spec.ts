@@ -51,7 +51,7 @@ test("with nothing added yet, it shows the three first steps, and the first one 
   await field(page, "Profile name").fill("trip");
   await button(page, "Make profile").click();
   await expect(profile(page, "trip")).toContainText("https://machine.example/p/trip/mcp");
-  await expect(page.getByText("Set up MCP Trunk")).toHaveCount(0);
+  await expect(page.getByText("Set up mcp-proxy")).toHaveCount(0);
 });
 
 test("one profile shows at a time, and its tab has an address of its own", async ({ page }) => {

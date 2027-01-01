@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")/.."
-docker build --quiet --tag mcp-trunk-dashboard-test \
+docker build --quiet --tag mcp-proxy-dashboard-test \
   ${NODE_EXTRA_CA_CERTS:+"--secret=id=ca,src=$NODE_EXTRA_CA_CERTS"} .
-exec docker run --rm --name mcp-trunk-dashboard-test --read-only --cap-drop ALL --security-opt no-new-privileges \
+exec docker run --rm --name mcp-proxy-dashboard-test --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host host.docker.internal:host-gateway --publish 127.0.0.1:4173:4173 \
-  --env LISTEN=:4173 --env BACKEND=host.docker.internal:4174 mcp-trunk-dashboard-test
+  --env LISTEN=:4173 --env BACKEND=host.docker.internal:4174 mcp-proxy-dashboard-test

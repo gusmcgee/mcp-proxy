@@ -71,7 +71,7 @@ export function FirstSteps() {
 
   return (
     <div className="mx-auto mt-[12vh] max-w-160">
-      <h2 className="mb-3 pl-4 text-lg leading-6">Set up MCP Trunk</h2>
+      <h2 className="mb-3 pl-4 text-lg leading-6">Set up mcp-proxy</h2>
       <ol className="panel divide-y divide-border">
         <Step number={1} title="Make profile" now>
           <p className="text-muted-foreground">A profile decides which servers an app gets.</p>

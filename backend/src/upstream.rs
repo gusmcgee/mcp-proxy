@@ -173,8 +173,6 @@ async fn open(
     }
 }
 
-pub const NAME: &str = "MCP Trunk";
-
 pub fn own_name() -> Implementation {
-    Implementation::new("mcp-trunk", env!("CARGO_PKG_VERSION")).with_title(NAME)
+    Implementation::new("mcp-proxy", env!("CARGO_PKG_VERSION"))
 }

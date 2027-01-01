@@ -1,5 +1,5 @@
 x-image: &image
-  image: mcp-trunk-try-test-server
+  image: mcp-proxy-try-test-server
   build: test-servers
   pull_policy: build
   init: true

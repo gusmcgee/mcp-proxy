@@ -18,7 +18,7 @@ use tokio::net::UnixListener;
 
 pub const NO_CONNECTION: (&str, &str) = (
     "proxy-status",
-    "mcp-trunk-forwarder; error=connection_refused",
+    "mcp-proxy-forwarder; error=connection_refused",
 );
 
 const LOCALHOST: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
@@ -125,7 +125,7 @@ mod tests {
     #[tokio::test]
     async fn the_first_that_takes_the_connection_answers() {
         let around = own_address_in_the_network();
-        let socket = env::temp_dir().join(format!("mcp-trunk-order-{:x}", fastrand::u64(..)));
+        let socket = env::temp_dir().join(format!("mcp-proxy-order-{:x}", fastrand::u64(..)));
         let client = client().resolve("host.docker.internal", (around, 0).into());
         let client = client.build().unwrap();
         let listens_at = socket.clone();

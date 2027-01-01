@@ -17,7 +17,7 @@ COPY = int(os.environ.get("COPY", "0"))
 DASHBOARD_PORT = 8820 + 2 * COPY
 APP_PORT = DASHBOARD_PORT + 1
 APP = Copy(
-    f"mcp-trunk-test-{COPY}",
+    f"mcp-proxy-test-{COPY}",
     "compose.yaml",
     DASHBOARD_PORT,
     ["backend", "dashboard", "localhost"],
@@ -118,7 +118,7 @@ class TheApp(unittest.TestCase):
         APP.works(
             "up",
             "--wait",
-            folder=self.version("dashboard/index.html", "<title>MCP Trunk</title>", "<title>newer</title>"),
+            folder=self.version("dashboard/index.html", "<title>mcp-proxy</title>", "<title>newer</title>"),
         )
         self.assertIn("<title>newer</title>", APP.page())
         self.password_works()
@@ -285,16 +285,16 @@ class Settings(unittest.TestCase):
 
     def test_it_starts_without_any_and_a_file_changes_them(self):
         for env, expected in {
-            "": ("mcp-trunk", [("127.0.0.1", "8800")], [("127.0.0.1", "8801")], "http://localhost:8801", "8800"),
+            "": ("mcp-proxy", [("127.0.0.1", "8800")], [("127.0.0.1", "8801")], "http://localhost:8801", "8800"),
             "DASHBOARD_PORT=9000\nAPP_PORT=9001": (
-                "mcp-trunk",
+                "mcp-proxy",
                 [("127.0.0.1", "9000")],
                 [("127.0.0.1", "9001")],
                 "http://localhost:9001",
                 "9000",
             ),
             "DASHBOARD_PORT=880\nAPP_PORT=881\nPUBLIC_ADDRESS=https://machine.example\nPUBLIC_DASHBOARD_PORT=8443": (
-                "mcp-trunk",
+                "mcp-proxy",
                 [("127.0.0.1", "880")],
                 [("127.0.0.1", "881")],
                 "https://machine.example",

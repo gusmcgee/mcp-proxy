@@ -78,7 +78,7 @@ test("every address is a page that nothing foreign can use", async ({ request })
   for (const address of ["/", "/approve?client_id=x"]) {
     const page = await request.get(address, { headers: { host: "machine.example" } });
     expect(page.status()).toBe(200);
-    expect(await page.text()).toContain("<title>MCP Trunk</title>");
+    expect(await page.text()).toContain("<title>mcp-proxy</title>");
     const headers = page.headers();
     expect(headers).toMatchObject({
       "referrer-policy": "no-referrer",
@@ -120,10 +120,10 @@ test("the secrets in an approval link and of the session stay out of the log", a
   answer.resume();
   expect(answer.statusCode).toBe(502);
   const log =
-    execFileSync("docker", ["logs", "mcp-trunk-dashboard-test"], {
+    execFileSync("docker", ["logs", "mcp-proxy-dashboard-test"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-    }) + execFileSync("sh", ["-c", "docker logs mcp-trunk-dashboard-test 2>&1 >/dev/null"], { encoding: "utf8" });
+    }) + execFileSync("sh", ["-c", "docker logs mcp-proxy-dashboard-test 2>&1 >/dev/null"], { encoding: "utf8" });
   expect(log).toContain('"status":502');
   expect(log).not.toContain(secret);
 });

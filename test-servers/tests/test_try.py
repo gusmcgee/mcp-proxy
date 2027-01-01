@@ -16,7 +16,7 @@ PARTS = [
     "seed",
 ]
 TRY = Copy(
-    "mcp-trunk-try",
+    "mcp-proxy-try",
     "test-servers/try.yaml",
     8810,
     PARTS,
@@ -89,7 +89,7 @@ class TryItOut(unittest.TestCase):
         call(PROFILE, "Bearer made-up-key-app", "home__send", "to a friend")
         self.assertEqual(calls_at("http://127.0.0.1:8812"), [("work", "to a colleague"), ("home", "to a friend")])
 
-        self.assertIn("<title>MCP Trunk</title>", TRY.page())
+        self.assertIn("<title>mcp-proxy</title>", TRY.page())
         self.assertEqual(TRY.api("state"), {"state": "first_visit"})
         secret = TRY.set_password(TRY.works("logs", "backend"))
         self.assertEqual(TRY.api("state", secret=secret), {"state": "signed_in"})
@@ -116,12 +116,12 @@ class TryItOut(unittest.TestCase):
         ask = "fetch('http://open-server:8000/deleted').then((answer) => answer.text()).then(console.log)"
         self.assertEqual(docker("exec", TRY.container("test-server"), "node", "-e", ask), "[]\n")
 
-        self.assertIn("<title>MCP Trunk</title>", TRY.asks_localhost("localhost:8080"))
+        self.assertIn("<title>mcp-proxy</title>", TRY.asks_localhost("localhost:8080"))
         on_this_computer = TRY.asks_localhost("localhost:8812")
         self.assertIn(" 502 ", on_this_computer, "the copy for trying things out reaches the real computer")
 
         TRY.works("down")
-        docker("volume", "rm", *(f"mcp-trunk-try_{name}" for name in ("postgres", "key", "passwords", "localhost")))
+        docker("volume", "rm", *(f"mcp-proxy-try_{name}" for name in ("postgres", "key", "passwords", "localhost")))
         self.assertEqual((TRY.containers(), TRY.volumes()), ([], []))
 
 

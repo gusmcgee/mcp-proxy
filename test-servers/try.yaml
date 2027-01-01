@@ -1,4 +1,4 @@
-name: mcp-trunk-try
+name: mcp-proxy-try
 
 include:
   - path:

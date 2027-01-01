@@ -100,7 +100,7 @@ impl Proxy {
     }
 
     async fn start_new(database: Database, fill: impl FnOnce(&Database, &Path)) -> Self {
-        let folder = env::temp_dir().join(format!("mcp-trunk-{}", database.id()));
+        let folder = env::temp_dir().join(format!("mcp-proxy-{}", database.id()));
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("key"), [7; 32]).unwrap();
         fill(&database, &folder);
