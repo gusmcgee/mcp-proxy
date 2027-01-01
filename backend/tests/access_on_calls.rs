@@ -676,24 +676,6 @@ async fn a_renewal_doesnt_add_to_the_wait_for_a_first_list() {
 }
 
 #[tokio::test]
-async fn a_refusal_in_any_language_renews_the_access() {
-    for anyone_lists_tools in [false, true] {
-        let it = Setup::start(Habits {
-            anyone_lists_tools,
-            ..Habits::default()
-        })
-        .await;
-        it.add("work", "work").await;
-        assert!(it.search("work", "before").await.worked());
-        it.server.lie(json!({ "header": "ungültig" })).await;
-        it.server.wait(3601).await;
-        let after = it.search("work", "after").await;
-        assert!(after.worked(), "{after:?}");
-        assert_eq!(it.server.renewals().await, 1);
-    }
-}
-
-#[tokio::test]
 async fn a_first_list_comes_with_new_access() {
     let it = Setup::start(Habits::default()).await;
     it.add("work", "work").await;

@@ -72,12 +72,6 @@ impl From<DynamicTransportError> for Failure {
             StreamableHttpError::InsufficientScope(error) => Self::NeedsMoreAccess {
                 scope: error.required_scope.clone(),
             },
-            // rmcp gives only this text for a 401 or 403 whose header has other letters than ASCII.
-            StreamableHttpError::UnexpectedServerResponse(text)
-                if text == "invalid www-authenticate header value" =>
-            {
-                Self::SignIn
-            }
             // rmcp passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
             StreamableHttpError::UnexpectedServerResponse(text) => {
                 match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
