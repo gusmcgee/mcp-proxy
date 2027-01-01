@@ -36,7 +36,7 @@ impl Proxy {
         let store = &self.app.store;
         let find = async || {
             store
-                .find(profile, name)
+                .find_on_or_off(profile, name)
                 .await
                 .map_err(failed_before_any_call)
         };
@@ -72,8 +72,7 @@ impl Proxy {
         let lists = join_all(logins.iter().map(ask)).await;
         for (login, list) in logins.iter().zip(&lists) {
             if let Ok(tools) = list {
-                let tools: Vec<_> = tools.iter().map(upstream::to_save).collect();
-                let saved = self.app.store.replace_tools(login.id, &tools).await;
+                let saved = self.app.store.save_tools(login.id, tools).await;
                 saved.map_err(failed_before_any_call)?;
             }
         }

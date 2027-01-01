@@ -15,7 +15,7 @@ pub struct Login {
 #[derive(FromRow)]
 pub(super) struct LoginRow {
     id: i64,
-    label: String,
+    pub(super) label: String,
     url: String,
     url_encrypted: Option<Vec<u8>>,
     key_encrypted: Vec<u8>,

@@ -81,7 +81,7 @@ async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<St
     let Some(login) = added.await? else {
         return Err(refused("There's already a server with this name."));
     };
-    if let Err(error) = app.store.replace_tools(login, &tools).await {
+    if let Err(error) = app.store.save_tools(login, &tools).await {
         tracing::warn!(
             "Added {:?}, but its tools can't be saved, so the first call reads them: {error:#}",
             new.name

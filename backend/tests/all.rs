@@ -13,3 +13,4 @@ mod prompts;
 mod proxy;
 mod sign_in_server;
 mod store;
+mod tools;
