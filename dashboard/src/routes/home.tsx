@@ -2,8 +2,10 @@ import { createRoute, Link } from "@tanstack/react-router";
 import type * as Api from "../api.gen";
 import { LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { FirstSteps, NewProfile } from "../home/new-profile";
+import { type Login, loginsQuery } from "../home/logins";
+import { AddLogins } from "../home/pick-logins";
 import { Profile } from "../home/profile";
-import { WithProfiles } from "../home/profiles";
+import { Loaded, WithProfiles } from "../home/profiles";
 import { NotFound, rootRoute } from "./root";
 
 export const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
@@ -33,7 +35,15 @@ function OneProfile() {
   );
 }
 
-function Tabs({ profiles, shown }: { profiles: Api.Profile[]; shown: Api.Profile }) {
+function Tabs(props: { profiles: Api.Profile[]; shown: Api.Profile }) {
+  return (
+    <Loaded query={loginsQuery} what="The logins">
+      {(logins) => <TabsWithLogins logins={logins} {...props} />}
+    </Loaded>
+  );
+}
+
+function TabsWithLogins({ profiles, shown, logins }: { profiles: Api.Profile[]; shown: Api.Profile; logins: Login[] }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-1 max-sm:gap-y-2">
@@ -50,16 +60,15 @@ function Tabs({ profiles, shown }: { profiles: Api.Profile[]; shown: Api.Profile
             </Link>
           ))}
         </nav>
-        <NewProfile />
-        <Link
-          to="/profiles/$profile/add-server"
-          params={{ profile: shown.id }}
-          className={`${LOOKS_LIKE_A_BUTTON} ml-auto`}
-        >
-          Add server
-        </Link>
+        <NewProfile logins={logins} />
+        <div className="ml-auto flex gap-2">
+          <AddLogins key={shown.id} profile={shown} logins={logins} />
+          <Link to="/profiles/$profile/add-server" params={{ profile: shown.id }} className={LOOKS_LIKE_A_BUTTON}>
+            Add server
+          </Link>
+        </div>
       </div>
-      <Profile key={shown.id} {...shown} />
+      <Profile key={shown.id} profile={shown} logins={logins} />
     </>
   );
 }

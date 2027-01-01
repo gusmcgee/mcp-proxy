@@ -30,7 +30,7 @@ export async function api<Request extends keyof Requests>(
     path = {},
     rawQuery,
     body,
-  }: { path?: Record<string, string>; rawQuery?: string; body?: unknown } = sent ?? {};
+  }: { path?: Record<string, string | number>; rawQuery?: string; body?: unknown } = sent ?? {};
   const [method, address] = request.split(" ") as [string, string];
   const url = address.replace(/{(\w+)}/g, (_, name: string) => encodeURIComponent(path[name]!));
   const headers: Record<string, string> = {};

@@ -45,7 +45,7 @@ export type NewPassword = {
 };
 
 export type NewProfile = {
-  logins?: Array<number>;
+  logins: Array<number>;
   name: string;
 };
 
@@ -64,7 +64,6 @@ export type Profile = {
   id: string;
   logins: Array<LoginInProfile>;
   name: string;
-  servers: Array<Server>;
   url: string;
 };
 
@@ -74,11 +73,6 @@ export type ProfileLogin = {
 
 export type Refusal = {
   error: string;
-};
-
-export type Server = {
-  name: string;
-  url: string;
 };
 
 export type Session = {

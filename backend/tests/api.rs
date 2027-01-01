@@ -19,7 +19,11 @@ fn requests() -> [(&'static str, &'static str, Value); 13] {
         ("POST", "/api/session", json!({ "password": password })),
         ("DELETE", "/api/session", Value::Null),
         ("GET", "/api/profiles", Value::Null),
-        ("POST", "/api/profiles", json!({ "name": "a" })),
+        (
+            "POST",
+            "/api/profiles",
+            json!({ "name": "a", "logins": [] }),
+        ),
         (
             "POST",
             "/api/servers",

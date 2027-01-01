@@ -1,29 +1,32 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { api, queryClient } from "../api";
+import { api } from "../api";
 import { Button } from "../components/button";
 import { Dialog } from "../components/dialog";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { useSend } from "../send";
-import { profilesQuery } from "./profiles";
+import { type Login, reload } from "./logins";
+import { PickLogins } from "./pick-logins";
 
 function useMakeProfile() {
   const navigate = useNavigate();
-  return async (name: string) => {
-    const { id } = await api("POST /api/profiles", { body: { name } });
-    await queryClient.invalidateQueries(profilesQuery);
+  return async ({ name, logins = [] }: { name: string; logins?: number[] }) => {
+    const { id } = await api("POST /api/profiles", { body: { name, logins } });
+    await reload();
     await navigate({ to: "/profiles/$profile", params: { profile: id } });
   };
 }
 
-export function NewProfile() {
+export function NewProfile({ logins }: { logins: Login[] }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [picked, setPicked] = useState<number[]>([]);
   const makeProfile = useMakeProfile();
 
   function start() {
     setName("");
+    setPicked([]);
     setOpen(true);
   }
 
@@ -38,11 +41,18 @@ export function NewProfile() {
       <Dialog
         open={open}
         title="New profile"
+        wide={logins.length > 0}
         action="Make profile"
-        change={() => makeProfile(name)}
+        change={() => makeProfile({ name, logins: picked })}
         onClose={() => setOpen(false)}
       >
         <Field label="Profile name" value={name} onValue={setName} autoComplete="off" required />
+        {logins.length > 0 && (
+          <fieldset>
+            <legend className="mb-1 text-muted-foreground">Logins</legend>
+            <PickLogins logins={logins} picked={picked} onPicked={setPicked} />
+          </fieldset>
+        )}
       </Dialog>
     </>
   );
@@ -56,7 +66,7 @@ export function FirstSteps() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    send(name);
+    send({ name });
   }
 
   return (

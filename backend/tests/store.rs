@@ -249,6 +249,15 @@ async fn a_tool_is_only_found_in_its_own_profile() {
     }
 }
 
+async fn names_and_servers(store: &Store) -> Vec<(String, String)> {
+    let logins = store.all_logins().await.unwrap().into_iter();
+    logins.map(|login| (login.name, login.server)).collect()
+}
+
+fn shown(name: &str, server: &str) -> (String, String) {
+    (name.to_owned(), server.to_owned())
+}
+
 #[tokio::test]
 async fn only_the_start_of_a_server_url_is_readable() {
     let database = empty_database().await;
@@ -262,8 +271,7 @@ async fn only_the_start_of_a_server_url_is_readable() {
     assert!(added.is_some());
 
     assert_eq!(store.logins("a").await.unwrap()[0].url, url);
-    let shown = store.profile("a").await.unwrap().unwrap().servers;
-    assert_eq!(shown, [("notes".to_owned(), start.to_owned())]);
+    assert_eq!(names_and_servers(&store).await, [shown("notes", start)]);
     let stored = database.stored();
     assert!(stored.contains(start), "{stored}");
     for marker in MARKERS {
@@ -432,9 +440,8 @@ async fn the_version_before_can_still_use_its_logins() {
     assert_eq!(logins[1].0, "work");
     assert_eq!(logins[1].1, "http://example.com/mcp");
 
-    let shown = store.profile("a").await.unwrap().unwrap().servers;
-    let origin = |name: &str| (name.to_owned(), "http://example.com".to_owned());
-    assert_eq!(shown, [origin("notes"), origin("work")]);
+    let both = ["notes", "work"].map(|name| shown(name, "http://example.com"));
+    assert_eq!(names_and_servers(&store).await, both);
 }
 
 #[tokio::test]

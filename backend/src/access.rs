@@ -90,13 +90,15 @@ pub enum Decision<'a> {
 pub async fn asked(app: &App, query: &str) -> Result<Approval, Problem> {
     let request = checked(app, query).await?;
     let apps = app.store.connected(&request.profile.id).await?;
-    let logins = request.profile.servers.into_iter();
+    let logins = app.store.logins(&request.profile.id).await?.into_iter();
     Ok(Approval {
         name: free_name(&request.claimed_name, &apps),
         says: request.claimed_name,
         profile: request.profile.name,
         returns_to: request.browser_returns_to.into(),
-        logins: logins.map(|(name, _)| ProfileLogin { name }).collect(),
+        logins: logins
+            .map(|login| ProfileLogin { name: login.label })
+            .collect(),
     })
 }
 

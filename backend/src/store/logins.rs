@@ -59,7 +59,7 @@ impl Store {
         rows.into_iter().map(|row| self.login(row)).collect()
     }
 
-    pub(crate) async fn all_logins(&self) -> anyhow::Result<Vec<logins::Login>> {
+    pub async fn all_logins(&self) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<(i64, String, String, Vec<Json<logins::Tool>>)> = sqlx::query_as(
             "select id, label, url,
                array(select jsonb_build_object(

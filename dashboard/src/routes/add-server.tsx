@@ -1,11 +1,12 @@
 import { createRoute, Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, queryClient } from "../api";
+import { api } from "../api";
 import type * as Api from "../api.gen";
 import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
-import { profilesQuery, WithProfiles } from "../home/profiles";
+import { reload } from "../home/logins";
+import { WithProfiles } from "../home/profiles";
 import { useSend } from "../send";
 import { NotFound, rootRoute } from "./root";
 
@@ -35,7 +36,7 @@ function Form({ profile }: { profile: Api.Profile }) {
   const { send, isPending, error } = useSend(
     async () => {
       await api("POST /api/servers", { body: { url, name, profile: profile.id } });
-      await queryClient.invalidateQueries(profilesQuery);
+      await reload();
     },
     () => navigate(back),
   );

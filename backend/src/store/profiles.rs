@@ -4,13 +4,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgTransaction, types::Json};
 use utoipa::ToSchema;
 
-type ServerName = String;
-type Origin = String;
-
 pub struct Profile {
     pub id: String,
     pub name: String,
-    pub servers: Vec<(ServerName, Origin)>,
     pub logins: Vec<LoginInProfile>,
 }
 
@@ -24,8 +20,6 @@ pub struct LoginInProfile {
 struct ProfileRow {
     id: String,
     shown: String,
-    labels: Vec<String>,
-    urls: Vec<String>,
     logins: Vec<Json<LoginInProfile>>,
 }
 
@@ -132,10 +126,6 @@ impl Store {
     async fn read_profiles(&self, only: Option<&str>) -> anyhow::Result<Vec<Profile>> {
         let rows: Vec<ProfileRow> = sqlx::query_as(
             "select id, coalesce(name, id) as shown,
-               array(select label from profile_logins join logins on logins.id = login_id
-                     where profile_id = profiles.id order by label) as labels,
-               array(select url from profile_logins join logins on logins.id = login_id
-                     where profile_id = profiles.id order by label) as urls,
                array(select jsonb_build_object(
                        'login', login_id,
                        'tools_on', array(
@@ -153,11 +143,6 @@ impl Store {
         let profiles = rows.into_iter().map(|row| Profile {
             id: row.id,
             name: row.shown,
-            servers: row
-                .labels
-                .into_iter()
-                .zip(row.urls.iter().map(|url| origin(url)))
-                .collect(),
             logins: row.logins.into_iter().map(|Json(login)| login).collect(),
         });
         Ok(profiles.collect())

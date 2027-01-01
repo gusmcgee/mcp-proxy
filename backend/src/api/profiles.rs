@@ -18,21 +18,13 @@ pub struct Profile {
     id: String,
     name: String,
     url: String,
-    servers: Vec<Server>,
     logins: Vec<LoginInProfile>,
     apps: Vec<ConnectedApp>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Server {
-    name: String,
-    url: String,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewProfile {
     name: String,
-    #[serde(default)]
     logins: Vec<i64>,
 }
 
@@ -122,10 +114,8 @@ async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<St
 }
 
 async fn show(app: &App, profile: store::Profile) -> anyhow::Result<Profile> {
-    let servers = profile.servers.into_iter();
     Ok(Profile {
         url: app.addresses.profile(&profile.id),
-        servers: servers.map(|(name, url)| Server { name, url }).collect(),
         logins: profile.logins,
         apps: app.store.connected(&profile.id).await?,
         id: profile.id,
