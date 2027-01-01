@@ -3,9 +3,9 @@ diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
 index e8ba26b..d1c0910 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -92,6 +92,14 @@ async fn open(
-     url: &Url,
+@@ -112,6 +112,14 @@ async fn open(
      credential: &Credential,
+     longest_answer: usize,
  ) -> Result<Connection, Failure> {
 +    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<Url, Credential>> =
 +        tokio::sync::Mutex::const_new(std::collections::BTreeMap::new());
@@ -16,5 +16,5 @@ index e8ba26b..d1c0910 100644
 +        .clone();
 +    drop(keys);
      let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-         .max_json_response_size(MAX_MESSAGE)
-         .max_sse_event_size(MAX_MESSAGE)
+         .max_json_response_size(longest_answer)
+         .max_sse_event_size(longest_answer)

@@ -25,6 +25,7 @@ pub enum Failure {
     Deleted,
     OwnProblem,
     LeadsToAnotherServer,
+    ListTooLong,
     Unusable,
 }
 
@@ -133,6 +134,7 @@ impl Failure {
             | Self::Deleted
             | Self::OwnProblem
             | Self::LeadsToAnotherServer
+            | Self::ListTooLong
             | Self::Unusable => None,
         }
     }
@@ -197,6 +199,10 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         Failure::LeadsToAnotherServer => format!(
             "The login {name:?} didn't work, because its address only leads to another one. \
              Add the other address in the dashboard, at {logins}."
+        ),
+        Failure::ListTooLong => format!(
+            "The login {name:?} didn't work, because its server's list of tools is too long. \
+             It can have up to 2 MB on 64 pages. {state}"
         ),
         Failure::Unusable => return unusable(app, login),
     })
