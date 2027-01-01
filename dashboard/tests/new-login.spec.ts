@@ -6,6 +6,7 @@ import { login, LOGINS, profile as made } from "./sample";
 
 const URL_TYPED = "https://maps.example/mcp";
 const KEY = "made-up-key";
+const IN_NO_PROFILE = "No app can use this login until it's in a profile.";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
@@ -203,7 +204,7 @@ for (const { found, says } of [
     await page.goto("/new-login");
     await check(page);
     const profiles = page.getByRole("group", { name: "Profiles" });
-    await expect(profiles).toHaveAccessibleDescription("");
+    await expect(profiles).toHaveAccessibleDescription(IN_NO_PROFILE);
     await box(page, "home").check();
     await expect(profiles).toHaveAccessibleDescription(says);
   });
@@ -343,7 +344,7 @@ test("before there is a profile, a login can be added without one", async ({ pag
   await fake(page, {});
   await page.goto("/new-login");
   await check(page);
-  await expect(page.getByText("Profiles", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(IN_NO_PROFILE)).toBeVisible();
   await field(page, "Name").fill("maps");
   await button(page, "Add login").click();
   await expect(profile(page, "maps")).toContainText("No profiles");

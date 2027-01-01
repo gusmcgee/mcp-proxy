@@ -180,6 +180,7 @@ async fn a_new_login_is_saved_only_after_keep() {
     assert_eq!(finished.message["name"], "mail");
     assert_eq!(finished.message["account"], "work@example.com");
     assert_eq!(finished.message["others"], json!([]));
+    assert_eq!(finished.message["profiles"], json!([PROFILE]));
     let tools = finished.message["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2, "{tools:?}");
     assert_eq!(it.names().await, [""; 0]);
@@ -482,6 +483,7 @@ async fn signing_in_again_replaces_only_the_same_account() {
     let again = it.sign_in_again(&work, "work").await;
     assert_eq!(again.status, 200, "{again:?}");
     assert_eq!(again.message["keep"], Value::Null);
+    assert_eq!(again.message["profiles"], json!([]));
     assert_eq!(again.message["account"], "work@example.com");
     let signed_in = &it.logins().await["office"];
     assert_eq!(*signed_in, with_newer_tools(&work, signed_in));

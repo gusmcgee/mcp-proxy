@@ -4,7 +4,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Finished } from "../api.gen";
 import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
-import { Problem, Warning } from "../components/problem";
+import { InNoProfile, Problem, Warning } from "../components/problem";
+import { profilesQuery } from "../home/profiles";
 import { useSend } from "../send";
 import { rootRoute } from "./root";
 
@@ -45,8 +46,10 @@ function SignedIn() {
   );
 }
 
-function Keep({ name, is_new, account, others, tools, keep }: Finished & { keep: string }) {
+function Keep({ name, is_new, account, others, tools, profiles, keep }: Finished & { keep: string }) {
   const navigate = useNavigate();
+  const { data: all = [] } = useQuery(profilesQuery);
+  const chosen = all.filter(({ id }) => profiles.includes(id));
   const { send, isPending, error } = useSend(
     () => api("POST /api/sign-ins/{id}/keep", { path: { id: keep } }),
     () => navigate({ to: "/logins", replace: true }),
@@ -63,6 +66,12 @@ function Keep({ name, is_new, account, others, tools, keep }: Finished & { keep:
         </dd>
         <dt>Tools</dt>
         <dd>{tools ? (is_new ? `${tools.length}, switched on from the start` : tools.length) : "Not known yet"}</dd>
+        {is_new && (
+          <>
+            <dt>Profiles</dt>
+            <dd>{profiles.length === 0 ? <InNoProfile /> : chosen.map(({ name }) => name).join(", ")}</dd>
+          </>
+        )}
       </dl>
       <Problem error={error} />
       <div className="flex justify-end gap-2">
