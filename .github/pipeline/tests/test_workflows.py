@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[3]
 sys.path.insert(0, str(ROOT / ".github/pipeline"))
 import decide
+import github
 
 
 class Workflows(unittest.TestCase):
@@ -46,6 +47,17 @@ class Workflows(unittest.TestCase):
             f'gh api "repos/$REPOSITORY/statuses/$PUSHED" -f state=pending -f context="{decide.STATUS_NAME}"',
             first_step,
         )
+
+    def test_the_reviews_jobs_hand_on_text_only_as_files_because_github_drops_an_output_that_looks_like_a_login(self):
+        review = (ROOT / ".github/workflows/review.yml").read_text()
+        outputs = re.findall(r"(?m)^    outputs:\n((?:^      .+\n)+)", review)
+        names = {name for block in outputs for name in re.findall(r"(?m)^      (\w+):", block)}
+        self.assertEqual(names, {"pull", "commit", "reviewers", "said", "decision"})
+        handed_on = re.findall(r"path: (\S+)/(.+)\.json\n", review)
+        self.assertEqual(
+            handed_on, [(str(github.HANDED_ON), "gate"), (str(github.HANDED_ON), "${{ matrix.reviewer }}")]
+        )
+        self.assertEqual(review.count(f"path: {github.HANDED_ON}\n"), 2, "the reviewers and the decision read them")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,9 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+HANDED_ON = Path("handed-on")
 
 
 def call(method, path, data=None, safe_to_repeat=False):
@@ -48,6 +51,11 @@ def pages(path):
 
 def comment(repository, number, text):
     call("POST", f"repos/{repository}/issues/{number}/comments", {"body": text})
+
+
+def hand_on(name, value):
+    HANDED_ON.mkdir(exist_ok=True)
+    (HANDED_ON / f"{name}.json").write_text(json.dumps(value))
 
 
 def output(name, value):
