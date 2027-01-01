@@ -19,6 +19,10 @@ export type Approval = {
   says: string;
 };
 
+export type CameBack = {
+  query: string;
+};
+
 export type ChangedLogin = {
   key?: string | null;
   key_header?: string | null;
@@ -40,6 +44,14 @@ export type ConnectedApp = {
 };
 
 export type Effect = "read" | "change" | "delete";
+
+export type Finished = {
+  account: string | null;
+  keep: string;
+  name: string;
+  others: Array<string>;
+  tools: Array<Tool> | null;
+};
 
 export type Kind = "open" | "key" | "sign_in" | "address";
 
@@ -85,8 +97,23 @@ export type NewProfile = {
   name: string;
 };
 
+export type NewSignIn = {
+  extra?: string;
+  name: string;
+  note: string;
+  own_client?: OwnClient | null;
+  profiles: Array<string>;
+  scopes?: string;
+  url: string;
+};
+
 export type Next = {
   go: string;
+};
+
+export type OwnClient = {
+  id: string;
+  secret?: string | null;
 };
 
 export type Profile = {
@@ -112,6 +139,10 @@ export type Session = {
 
 export type SignIn = {
   password: string;
+};
+
+export type SignInPage = {
+  go: string;
 };
 
 export type State = {
@@ -145,5 +176,8 @@ export type Requests = {
   "PUT /api/profiles/{id}/logins/{login}/tools": { path: { id: string; login: number }; body: Switches; answer: undefined };
   "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };
+  "POST /api/sign-ins": { body: NewSignIn; answer: SignInPage };
+  "POST /api/sign-ins/finish": { body: CameBack; answer: Finished };
+  "POST /api/sign-ins/{id}/keep": { path: { id: string }; answer: Login };
   "GET /api/state": { answer: State };
 };

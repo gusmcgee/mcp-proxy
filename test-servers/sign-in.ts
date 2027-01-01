@@ -52,7 +52,7 @@ export function signInPages(setting: Setting) {
   const visits: { path: string; grant: string | null }[] = [];
   let later = 0;
   let refusesAnyAccess = false;
-  let lie: { challenge?: false; header?: string; moved?: string; resource?: Json; server?: Json } = {};
+  let lie: { status?: number; challenge?: false; header?: string; moved?: string; resource?: Json; server?: Json } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
   const now = () => Math.floor(Date.now() / 1000) + later;
@@ -302,6 +302,7 @@ export function signInPages(setting: Setting) {
         ? setting.scopeForSend
         : undefined,
     visits: () => visits,
+    status: () => lie.status,
     changes: {
       "/enter-app": ({ id, secret, callback }: { id: string; secret: string; callback: string }) =>
         void apps.set(id, { secret, callbacks: [callback] }),

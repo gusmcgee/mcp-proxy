@@ -22,6 +22,15 @@ pub struct Login {
     pub access_version: i32,
 }
 
+impl Login {
+    pub fn sign_in(&self) -> Option<&SignIn> {
+        match &self.credential {
+            Credential::SignIn(sign_in) => Some(sign_in),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Credential {
     Open,
@@ -41,6 +50,7 @@ pub enum LoginProblem {
     NoAnswer,
 }
 
+#[derive(Clone)]
 pub struct NewLogin {
     pub label: String,
     pub url: Url,
@@ -188,6 +198,17 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         row.map(|row| self.login(row)).transpose()
+    }
+
+    pub async fn every_login(&self) -> anyhow::Result<Vec<Login>> {
+        let rows: Vec<LoginRow> = sqlx::query_as(
+            "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
+                    tools_read_at is not null as tools_read, access_version
+             from logins order by label",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(|row| self.login(row)).collect()
     }
 
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {

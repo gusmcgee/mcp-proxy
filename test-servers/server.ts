@@ -147,6 +147,8 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     const tool = message.params?.name;
     record.push({ account, method: message.method, tool, text: message.params?.arguments?.text });
     if (silent) return;
+    const status = signIn?.status();
+    if (status) return response.writeHead(status, signIn!.challenge("more")).end();
     const openToAnyone = signIn?.anyoneListsTools && message.method !== "tools/call";
     if (!account && !openToAnyone) return response.writeHead(401, signIn?.challenge()).end();
     const missing = found && signIn!.missing(found, tool);

@@ -150,6 +150,13 @@ impl Once {
         page
     }
 
+    pub fn can_be_from_there(&self, answer: &Answer) -> bool {
+        match &answer.issuer {
+            Some(issuer) => *issuer == self.server.issuer,
+            None => !self.server.sends_issuer,
+        }
+    }
+
     pub(super) fn asks_who(&self) -> bool {
         self.scopes().contains(&"openid")
     }
@@ -181,11 +188,7 @@ pub async fn exchange(
     answer: &Answer,
 ) -> Result<SignIn, Wrong> {
     let at = &once.server;
-    let is_from_there = match &answer.issuer {
-        Some(issuer) => *issuer == at.issuer,
-        None => !at.sends_issuer,
-    };
-    if !is_from_there {
+    if !once.can_be_from_there(answer) {
         return Err(Wrong::Forged);
     }
     let code = match (&answer.error, &answer.code) {

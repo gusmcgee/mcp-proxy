@@ -153,6 +153,10 @@ fn signed_out() -> Problem {
     Problem(StatusCode::UNAUTHORIZED, "Sign in first.".to_owned())
 }
 
+pub(super) fn secret_of_the_session(headers: &HeaderMap) -> Result<&str, Problem> {
+    unchecked_secret(headers).ok_or_else(signed_out)
+}
+
 fn unchecked_secret(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?;
     value.to_str().ok()?.strip_prefix("Bearer ")
