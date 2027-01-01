@@ -9,7 +9,7 @@ index 533114c..5aba68f 100644
  ) -> Result<Connection, Failure> {
 +    static CURRENT: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
 +    *CURRENT.lock().await = key.map(|key| key.expose_secret().into());
-+    tokio::time::sleep(Duration::from_millis(1)).await;
++    tokio::time::sleep(Duration::from_millis(50)).await;
 +    let key = CURRENT.lock().await.clone();
      let mut config = StreamableHttpClientTransportConfig::with_uri(url)
          .max_json_response_size(MAX_MESSAGE)
