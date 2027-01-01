@@ -186,6 +186,10 @@ impl TestServer {
         self.read("deleted").await
     }
 
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
     pub fn url(&self) -> String {
         format!("http://{}/mcp", self.address)
     }

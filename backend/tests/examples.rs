@@ -944,7 +944,7 @@ async fn a_localhost_server_works() {
     me.see_in("Garden", "notes");
     let error = me.add_key(&locked.url(), &key_of("work"), "mail", "Garden");
     assert_eq!(error, None);
-    assert!(me.login("mail").contains(&locked.url()));
+    assert!(me.login("mail").contains(locked.address()));
 
     let app = App::signed_in(Kind::ClaudeCode, &url, &mut me).await;
     for time in ["before", "after a restart"] {
@@ -988,7 +988,7 @@ async fn a_key_signs_me_in() {
     let mut later = Browser::signed_in(&proxy);
     later.go("/");
     later.see_in("Garden", "mail");
-    assert!(later.login("mail").contains(&server.url()));
+    assert!(later.login("mail").contains(server.address()));
     let received = later.received();
     assert!(received.contains("mail"), "{received}");
     assert_eq!(secrets_in(&received), [""; 0]);
@@ -1641,13 +1641,13 @@ async fn nothing_secret_is_left_lying_around() {
     let its_own = proxy.sealed().difference(&before).count();
     assert!(its_own >= 3, "the database holds no logins");
     let access = app.token();
-    for (place, text) in [
-        ("logs", proxy.logs()),
-        ("pages", me.received()),
-        ("answers", answers),
-        ("database", proxy.stored()),
+    for (place, text, always_there) in [
+        ("logs", proxy.logs(), "listening on"),
+        ("pages", me.received(), "home"),
+        ("answers", answers, "home"),
+        ("database", proxy.stored(), "home"),
     ] {
-        assert!(text.contains("home"), "nothing was searched: {text}");
+        assert!(text.contains(always_there), "the {place}: {text}");
         assert_eq!(secrets_in(&text), [""; 0], "in the {place}");
         assert!(!text.contains(&access), "an app's access is in the {place}");
     }
