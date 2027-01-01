@@ -666,7 +666,10 @@ async fn else_the_server_is_asked_who_signed_in() {
     assert_eq!(who.account(&claims).await.unwrap(), who.known("Work"));
     claims["name"] = Value::Null;
     at.answers("/who", 503, "");
-    assert_eq!(who.account(&claims).await.unwrap(), who.known(&at.own("me")));
+    assert_eq!(
+        who.account(&claims).await.unwrap(),
+        who.known(&at.own("me"))
+    );
     at.says("/token", &tokens(at));
     assert_eq!(signed_in(at, &who.once).await.unwrap_err(), Wrong::NoAnswer);
 
