@@ -85,8 +85,20 @@ test.describe("an open page", () => {
 
   test("asks for each thing once in ten seconds", async ({ page }) => {
     const backend = await fake(page, { logins: [login("mail_home")], profiles: [profile("general")] });
-    await openWithAllAnswers(page, "/");
-    await expect(tabs(page)).toBeVisible();
+    const answerWith = (round: number) => {
+      backend.logins = [{ ...login("mail_home"), name: `login_${round}` }];
+      backend.profiles = [profile(`profile_${round}`, [inProfile("mail_home")])];
+    };
+    const answersShown = async (round: number) => {
+      await expect(page.getByText(`login_${round}`)).toBeVisible();
+      await expect(tabs(page).getByRole("link", { name: `profile_${round}` })).toBeVisible();
+    };
+    await openWithAllAnswers(page, "/logins");
+    await expect(row(page, "mail_home")).toBeVisible();
+    await page.clock.runFor(5_000);
+    answerWith(0);
+    await pages(page).getByRole("link", { name: "Profiles" }).click();
+    await answersShown(0);
     const pauses = await page.evaluateHandle(() => {
       const pauses: { [url: string]: number[] } = {};
       const answered: { [url: string]: number } = {};
@@ -101,11 +113,9 @@ test.describe("an open page", () => {
       return pauses;
     });
     for (const round of [1, 2, 3]) {
-      backend.logins = [{ ...login("mail_home"), name: `login_${round}` }];
-      backend.profiles = [profile(`profile_${round}`, [inProfile("mail_home")])];
+      answerWith(round);
       await page.clock.runFor(10_000);
-      await expect(page.getByText(`login_${round}`)).toBeVisible();
-      await expect(tabs(page).getByRole("link", { name: `profile_${round}` })).toBeVisible();
+      await answersShown(round);
     }
     const pausesOf = await pauses.jsonValue();
     expect(Object.keys(pausesOf).sort()).toEqual([
