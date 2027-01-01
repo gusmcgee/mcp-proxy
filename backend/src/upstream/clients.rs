@@ -305,10 +305,12 @@ fn follow_on_same_server(attempt: Attempt) -> Action {
 #[cfg(test)]
 mod tests {
     use super::{super::failure::leads_here, *};
+    use futures_util::future::join_all;
     use std::{
         env,
         net::UdpSocket,
         sync::atomic::{AtomicUsize, Ordering::SeqCst},
+        time::Duration,
     };
 
     fn own_address_in_the_network() -> IpAddr {
@@ -394,6 +396,10 @@ mod tests {
             ("inside.example", &["10.0.0.1"]),
             ("partly-inside.example", &["203.0.113.3", "10.0.0.1"]),
             ("metadata.example", &["169.254.169.254"]),
+            (
+                "partly-metadata.example",
+                &["203.0.113.3", "169.254.169.254"],
+            ),
             ("this-machine.example", &["127.0.0.1"]),
             ("mcp.home.example", &["192.168.1.5"]),
             ("sign-in.home.example", &["192.168.1.6", "fd00::6"]),
@@ -425,6 +431,7 @@ mod tests {
             for address in [
                 "http://sign-in.example/",
                 "https://metadata.example/",
+                "https://partly-metadata.example/",
                 "https://this-machine.example/",
                 "https://notes.localhost/",
                 "https://localhost./",
@@ -479,6 +486,7 @@ mod tests {
             ("http://localhost:8000/mcp", "http://127.0.0.1:9000/", true),
             ("http://127.0.0.1:8000/mcp", "http://[::1]:9000/", true),
             ("http://[::1]:8000/mcp", "http://localhost/", true),
+            ("https://localhost:8000/mcp", "http://localhost/", false),
             ("http://mcp.example/mcp", "http://localhost:9000/", false),
             ("http://mcp.home.example/mcp", "http://127.0.0.1/", false),
             (
@@ -586,22 +594,47 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_name_cant_move_into_the_home_network_after_the_check() {
+    async fn is_refused_when_connecting(server: &str, leads_to_by_then: &[&str]) -> bool {
+        let numbers = |numbers: &[&str]| -> Vec<SocketAddr> {
+            let number = |number: &&str| (number.parse::<IpAddr>().unwrap(), 0).into();
+            numbers.iter().map(number).collect()
+        };
+        let at_the_check = numbers(&["203.0.113.2"]);
+        let by_then = numbers(leads_to_by_then);
         let looked_up = AtomicUsize::new(0);
         let look_up: LookUp = Arc::new(move |name| {
             assert_eq!(name, "sign-in.example");
-            let number = match looked_up.fetch_add(1, SeqCst) {
-                0 => [203, 0, 113, 2],
-                _ => [10, 0, 0, 1],
+            let found = match looked_up.fetch_add(1, SeqCst) {
+                0 => &at_the_check,
+                _ => &by_then,
             };
-            Box::pin(ready(Ok(vec![(number, 0).into()])))
+            Box::pin(ready(Ok(found.clone())))
         });
         let clients = Clients::with_names(None, look_up).unwrap();
-        let (server, address) = (url("https://203.0.113.1/"), url("https://sign-in.example/"));
-        let client = clients.for_sign_in(&server, &address).await.unwrap();
-        let error = client.get(address).send().await.unwrap_err();
-        let error = format!("{error:?}");
-        assert!(error.contains("NotAllowed"), "{error}");
+        let address = url("https://sign-in.example/");
+        let client = clients.for_sign_in(&url(server), &address).await.unwrap();
+        let request = client.get(address).timeout(Duration::from_secs(2));
+        format!("{:?}", request.send().await).contains("NotAllowed")
+    }
+
+    #[tokio::test]
+    async fn where_a_name_leads_is_checked_again_when_connecting() {
+        let on_the_internet = "https://203.0.113.1/mcp";
+        let at_home = "http://192.168.1.5/mcp";
+        let cases: [(_, &[&str], _); 8] = [
+            (on_the_internet, &["203.0.113.2"], false),
+            (on_the_internet, &["10.0.0.1"], true),
+            (on_the_internet, &["203.0.113.2", "10.0.0.1"], true),
+            (on_the_internet, &["169.254.169.254"], true),
+            (at_home, &["203.0.113.2"], false),
+            (at_home, &["10.0.0.1"], false),
+            (at_home, &["169.254.169.254"], true),
+            (at_home, &["10.0.0.1", "169.254.169.254"], true),
+        ];
+        join_all(cases.map(async |(server, leads_to, refused)| {
+            let found = is_refused_when_connecting(server, leads_to).await;
+            assert_eq!(found, refused, "{server} to {leads_to:?}");
+        }))
+        .await;
     }
 }
