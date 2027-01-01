@@ -914,8 +914,8 @@ async fn an_invalid_certificate_gets_nothing() {
     let me = proxy.signed_in().await;
     let call = Call::new("work", "send", "work");
     let add = async |name: &str| {
-        let server = json!({ "url": url, "name": name, "profile": PROFILE });
-        me.api("POST", "/api/servers", &server).await
+        let server = json!({ "url": url, "name": name, "note": "", "profiles": [PROFILE] });
+        me.api("POST", "/api/logins", &server).await
     };
     let works = async |name: &str| {
         *shown.lock().unwrap() = valid.clone();

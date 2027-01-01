@@ -31,8 +31,8 @@ async fn a_server_on_localhost_works_like_any_other() {
     let proxy = Proxy::start_with(&setup).await;
     let me = proxy.signed_in().await;
     let by_number = open.url().replace("localhost", "127.0.0.1");
-    let notes = json!({ "url": by_number, "name": "notes", "profile": PROFILE });
-    let added = me.api("POST", "/api/servers", &notes).await;
+    let notes = json!({ "url": by_number, "name": "notes", "note": "", "profiles": [PROFILE] });
+    let added = me.api("POST", "/api/logins", &notes).await;
     assert_eq!(added.status, 201, "{added:?}");
     let logins = me.api("GET", "/api/logins", &json!(null)).await;
     let mut logins = logins.message.as_array().unwrap().iter();
@@ -60,8 +60,9 @@ async fn a_server_on_localhost_works_like_any_other() {
         );
         assert_eq!(reply.message["error"]["message"], message, "{reply:?}");
         assert!(proxy.holds("exists (select from logins where problem = 'no_answer')"));
-        let again = json!({ "url": server.url(), "name": "again", "profile": PROFILE });
-        let refused = me.api("POST", "/api/servers", &again).await;
+        let again =
+            json!({ "url": server.url(), "name": "again", "note": "", "profiles": [PROFILE] });
+        let refused = me.api("POST", "/api/logins", &again).await;
         assert_eq!(refused.message["error"], nothing_answers, "{refused:?}");
 
         server.come_back();
@@ -113,9 +114,9 @@ async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
     assert!(said.starts_with(message), "{reply:?}");
     assert!(!said.contains("Nothing answers"), "{reply:?}");
 
-    let again = json!({ "url": url, "name": "again", "profile": PROFILE });
+    let again = json!({ "url": url, "name": "again", "note": "", "profiles": [PROFILE] });
     let me = proxy.signed_in().await;
-    let refused = me.api("POST", "/api/servers", &again).await;
+    let refused = me.api("POST", "/api/logins", &again).await;
     let message =
         "This server can't be reached. Check the address, and that the server is running.";
     assert_eq!(refused.message["error"], message, "{refused:?}");

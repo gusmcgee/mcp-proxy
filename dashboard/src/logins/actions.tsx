@@ -5,7 +5,7 @@ import { Dialog } from "../components/dialog";
 import { Field } from "../components/field";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
-import { KeyField, UrlField } from "./fields";
+import { HeaderField, KeyField, UrlField } from "./fields";
 
 export type Question = "note" | "access" | "delete";
 
@@ -31,9 +31,15 @@ export function Actions({
 }) {
   const [newNote, setNewNote] = useState("");
   const [newAccess, setNewAccess] = useState("");
+  const [header, setHeader] = useState("");
   const access = ACCESS[kind];
   const path = { id };
   const change = (body: Api.ChangedLogin) => api("PATCH /api/logins/{id}", { path, body }).finally(reload);
+
+  function changeAccess() {
+    if (kind === "address") return change({ url: newAccess });
+    return change({ key: newAccess, ...(header && { key_header: header }) });
+  }
 
   function askForNote() {
     setNewNote(note);
@@ -42,6 +48,7 @@ export function Actions({
 
   function forgetAccess() {
     setNewAccess("");
+    setHeader("");
     onAsk();
   }
 
@@ -66,7 +73,7 @@ export function Actions({
           open={asking === "access"}
           title={`${access.title} ${name}`}
           action={access.action}
-          change={() => change(kind === "address" ? { url: newAccess } : { key: newAccess })}
+          change={changeAccess}
           onClose={forgetAccess}
         >
           {kind === "address" ? (
@@ -74,6 +81,7 @@ export function Actions({
           ) : (
             <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
           )}
+          {kind === "open" && <HeaderField value={header} onValue={setHeader} />}
         </Dialog>
       )}
       <Dialog

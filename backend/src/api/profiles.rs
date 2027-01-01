@@ -1,9 +1,4 @@
-use super::{
-    App, Body, Problem, Refusal, Shared,
-    apps::ConnectedApp,
-    logins::{self, NewLogin},
-    refused,
-};
+use super::{App, Body, Problem, Refusal, Shared, apps::ConnectedApp, refused};
 use crate::store::{self, LoginInProfile, NotMade};
 use axum::{
     Json,
@@ -35,18 +30,10 @@ pub struct LoginsOfProfile {
     logins: Vec<i64>,
 }
 
-#[derive(Deserialize, ToSchema)]
-pub struct NewServer {
-    url: String,
-    name: String,
-    profile: String,
-}
-
 pub fn routes() -> OpenApiRouter<Arc<App>> {
     OpenApiRouter::new()
         .routes(routes!(profiles, make_profile))
         .routes(routes!(set_logins))
-        .routes(routes!(add_server))
 }
 
 #[utoipa::path(get, path = "/api/profiles", responses((status = OK, body = Vec<Profile>), (status = "default", body = Refusal)))]
@@ -89,20 +76,6 @@ async fn set_logins(
     }
     let profile = app.store.profile(&id).await?.ok_or_else(gone)?;
     Ok(Json(show(&app, profile).await?))
-}
-
-#[utoipa::path(post, path = "/api/servers", request_body = NewServer, responses((status = CREATED), (status = "default", body = Refusal)))]
-async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<StatusCode, Problem> {
-    let login = NewLogin {
-        url: new.url,
-        name: new.name,
-        note: String::new(),
-        profiles: vec![new.profile],
-        key: None,
-        key_header: None,
-    };
-    logins::add(&app, login).await?;
-    Ok(StatusCode::CREATED)
 }
 
 async fn show(app: &App, profile: store::Profile) -> anyhow::Result<Profile> {

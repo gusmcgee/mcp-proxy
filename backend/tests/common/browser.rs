@@ -47,7 +47,7 @@ impl Browser {
         let mut browser = Self::open(proxy);
         browser.fill("Password", PASSWORD);
         browser.press("Sign in");
-        browser.see("Add server");
+        browser.see("Sign out");
         browser
     }
 

@@ -6,12 +6,19 @@ import { queryClient } from "./api";
 import "./index.css";
 import { approveRoute } from "./routes/approve";
 import { homeRoute, profileRoute } from "./routes/home";
-import { addServerRoute } from "./routes/add-server";
 import { loginsRoute } from "./routes/logins";
+import { newLoginForProfileRoute, newLoginRoute } from "./routes/new-login";
 import { rootRoute } from "./routes/root";
 
 const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, profileRoute, addServerRoute, loginsRoute, approveRoute]),
+  routeTree: rootRoute.addChildren([
+    homeRoute,
+    profileRoute,
+    newLoginForProfileRoute,
+    loginsRoute,
+    newLoginRoute,
+    approveRoute,
+  ]),
   // TanStack Router would write `1e3` in an address back as `1000`.
   parseSearch: (text) => ({ text }),
   stringifySearch: ({ text }) => text ?? "",
