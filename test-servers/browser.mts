@@ -28,7 +28,11 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
   fill: ({ name, value }) => page.getByLabel(name!, { exact: true }).fill(value!),
   press: (instruction) =>
     within(page, instruction).getByRole("button", { name: instruction.name, exact: true }).click(),
-  follow: ({ name }) => page.getByRole("link", { name, exact: true }).click(),
+  follow: ({ name }) =>
+    page
+      .getByRole("link", { name, exact: true })
+      .or(page.getByRole("link", { name: `${name} has a problem`, exact: true }))
+      .click(),
   pick: async (instruction) => {
     await within(page, instruction)
       .getByRole("button", { name: /^More for / })
