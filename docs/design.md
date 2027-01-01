@@ -114,7 +114,9 @@ sequenceDiagram
 - Approving an app needs the dashboard login. The dashboard and the approval page share one login check, in one place.
 - An app's token works on one profile only and lasts an hour. It renews itself until the app goes unused for 90 days.
 - Removing an app in the dashboard cuts it off on its next call.
-- An app never sees a server's credentials, and a server never sees an app's token.
+- The proxy never gives an app a server's credentials, or a server an app's token.
+- **If a server repeats a credential,** the proxy puts `[hidden]` in place of a login's access, its client secret or a key from the key field. It leaves one under 8 characters, which could be an ordinary word, and can't recognize one that the server has changed.
+- **A key in a server's address is less safe.** If the server repeats it, the proxy hides it only in errors, and only from 16 characters. Anywhere else it could also be an id that the next call needs, and hiding that would break tools. So use the key field if the server takes the key in a header.
 - An app that can't open a browser gets its own named key for one profile, shown once.
 - If an app loses the reply to a refresh and asks again, it gets the same reply, until a minute after it first used what was in it. An older refresh token, or a one-time code used twice, counts as stolen and ends the access, and you approve the app again.
 
@@ -306,7 +308,7 @@ It's the same app and the same four containers. What it adds is an address that 
 - Stored credentials are encrypted before they reach Postgres. The key is a file outside it. If the key doesn't fit the database, the backend doesn't start and its log says so.
 - App tokens and keys are stored only as hashes.
 - Unknown web origins and host names are rejected.
-- Keys in URLs are kept out of logs and errors. Of a saved server's address, the dashboard shows only the part up to the port, because a key can be in the rest.
+- Keys in URLs are kept out of logs and the proxy's own errors. What happens when a server repeats one is under [Connecting apps](#connecting-apps). Of a saved server's address, the dashboard shows only the part up to the port, because a key can be in the rest.
 - The app has no demo mode and no built-in password.
 - The dashboard's session is a secret that its own page keeps and sends, not a cookie. A browser sends a cookie to every port of `localhost`, so any other program there could collect it.
 - What a server says about its sign-in can't lead the proxy or your browser to `localhost` or into your home network, unless the server is there itself. Sign-in pages open only over `https`, or on the server's own host.
