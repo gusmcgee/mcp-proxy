@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="560" height="220" viewBox="0 0 476 187" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="16">
   <g fill="#9db0ba" font-size="14">
     <text x="108" y="16" text-anchor="end">Your apps</text>
-    <text x="238" y="16" text-anchor="middle">Profiles in mcp-proxy</text>
+    <text x="238" y="16" text-anchor="middle">Profiles in MCP Trunk</text>
     <text x="368" y="16">MCP servers</text>
   </g>
   <g fill="none" stroke="#5f717b" stroke-width="2" stroke-linejoin="round">

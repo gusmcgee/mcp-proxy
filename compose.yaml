@@ -1,4 +1,4 @@
-name: mcp-proxy
+name: mcp-trunk
 
 services:
   secrets:

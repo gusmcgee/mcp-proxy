@@ -13,7 +13,7 @@ pub struct Forwarder {
 
 impl Forwarder {
     pub async fn start() -> Self {
-        let name = format!("mcp-proxy-localhost-{:x}", fastrand::u64(..));
+        let name = format!("mcp-trunk-localhost-{:x}", fastrand::u64(..));
         Self::start_at(env::temp_dir().join(name)).await
     }
 

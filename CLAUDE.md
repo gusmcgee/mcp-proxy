@@ -1,4 +1,4 @@
-# mcp-proxy
+# MCP Trunk
 
 Read `docs/design.md` before you plan or build. It says what the app does, why, and how it's tested.
 
