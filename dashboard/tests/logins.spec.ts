@@ -233,6 +233,24 @@ for (const { kind, can, title, asks, hidden, typed, sends } of [
   });
 }
 
+test("a key for a login that had none can go in another header, and a changed key keeps its header", async ({
+  page,
+}) => {
+  const open = { ...login("mail_work"), kind: "open" as const, problem: "sign_in" as const };
+  const backend = await fake(page, { logins: [open] });
+  await page.goto("/logins");
+  await button(page, "Add key").click();
+  await field(page, "Key").fill("made-up-key");
+  await expect(field(page, "Header")).toHaveAccessibleDescription(/Authorization/);
+  await field(page, "Header").fill("X-API-Key");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(sent(backend)).toEqual([[`PATCH /api/logins/${open.id}`, { key: "made-up-key", key_header: "X-API-Key" }]]);
+  await pick(page, "mail_work", "Change key");
+  await expect(field(page, "New key")).toHaveValue("");
+  await expect(field(page, "Header")).toHaveCount(0);
+});
+
 for (const { kind, offers } of [
   { kind: "key", offers: ["Change note", "Change key", "Delete"] },
   { kind: "address", offers: ["Change note", "Change address", "Delete"] },

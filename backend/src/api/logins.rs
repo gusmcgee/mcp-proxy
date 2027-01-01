@@ -67,13 +67,13 @@ pub enum Needs {
 
 #[derive(Deserialize, ToSchema)]
 pub struct NewLogin {
-    pub(super) url: String,
-    pub(super) name: String,
-    pub(super) note: String,
-    pub(super) profiles: Vec<String>,
+    url: String,
+    name: String,
+    note: String,
+    profiles: Vec<String>,
     #[schema(value_type = Option<String>)]
-    pub(super) key: Option<SecretString>,
-    pub(super) key_header: Option<String>,
+    key: Option<SecretString>,
+    key_header: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -134,10 +134,6 @@ async fn add_login(
     State(app): Shared,
     Body(new): Body<NewLogin>,
 ) -> Result<(StatusCode, Json<Login>), Problem> {
-    Ok((StatusCode::CREATED, Json(add(&app, new).await?)))
-}
-
-pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
     if !Store::is_label(&new.name) {
         return Err(refused(
             "A login's name can have up to 16 lowercase letters, digits, - and _, but not two _ in a row.",
@@ -158,8 +154,8 @@ pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
             NotAdded::ProfileGone => "This profile is gone. Reload the page.",
         })
     })?;
-    save_tools(app, id, 0, &tools).await;
-    shown_login(app, id).await
+    save_tools(&app, id, 0, &tools).await;
+    Ok((StatusCode::CREATED, Json(shown_login(&app, id).await?)))
 }
 
 #[utoipa::path(patch, path = "/api/logins/{id}", params(("id" = i64, Path)), request_body = ChangedLogin, responses((status = OK, body = Login), (status = "default", body = Refusal)))]

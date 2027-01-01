@@ -2,8 +2,7 @@ use super::super::{Browser, PageError, SERVER_PASSWORD, SignInServer};
 use serde_json::json;
 
 impl Browser {
-    fn check(&mut self, url: &str, next: &str) -> Option<PageError> {
-        self.go("/new-login");
+    pub(super) fn check(&mut self, url: &str, next: &str) -> Option<PageError> {
         self.fill("Server URL", url);
         self.press("Check");
         let error = self.tell(json!({ "do": "offers", "name": next }));
@@ -22,6 +21,7 @@ impl Browser {
         name: &str,
         profile: &str,
     ) -> Option<PageError> {
+        self.go("/new-login");
         if let Some(error) = self.check(url, "Key") {
             return Some(error);
         }
@@ -31,6 +31,7 @@ impl Browser {
     }
 
     pub fn try_to_sign_in(&mut self, url: &str, name: &str, profile: &str) -> Option<PageError> {
+        self.go("/new-login");
         if let Some(error) = self.check(url, "Name") {
             return Some(error);
         }
@@ -55,6 +56,7 @@ impl Browser {
     }
 
     pub fn callback_to_enter(&mut self, url: &str) -> String {
+        self.go("/new-login");
         assert_eq!(self.check(url, "Client ID"), None);
         let text = self.text();
         let own = self.dashboard();
@@ -104,7 +106,7 @@ impl Browser {
 
     pub fn delete_login(&mut self, login: &str) {
         self.go("/logins");
-        self.tell(json!({ "do": "press", "section": login, "name": "Delete" }));
+        self.tell(json!({ "do": "pick", "section": login, "name": "Delete" }));
         self.press("Delete login");
         self.tell(json!({ "do": "gone", "value": login }));
     }

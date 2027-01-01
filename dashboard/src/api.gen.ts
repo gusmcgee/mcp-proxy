@@ -85,12 +85,6 @@ export type NewProfile = {
   name: string;
 };
 
-export type NewServer = {
-  name: string;
-  profile: string;
-  url: string;
-};
-
 export type Next = {
   go: string;
 };
@@ -149,7 +143,6 @@ export type Requests = {
   "POST /api/profiles": { body: NewProfile; answer: Profile };
   "PUT /api/profiles/{id}/logins": { path: { id: string }; body: LoginsOfProfile; answer: Profile };
   "PUT /api/profiles/{id}/logins/{login}/tools": { path: { id: string; login: number }; body: Switches; answer: undefined };
-  "POST /api/servers": { body: NewServer; answer: undefined };
   "POST /api/session": { body: SignIn; answer: Session };
   "DELETE /api/session": { answer: undefined };
   "GET /api/state": { answer: State };

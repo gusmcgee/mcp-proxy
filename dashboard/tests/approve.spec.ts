@@ -138,10 +138,10 @@ for (const [returns_to, shown] of [
 test("tools that can change something are only mentioned if there are any", async ({ page }) => {
   const { backend } = await openAsAnApp(page);
   const terms = page.getByRole("term");
-  await expect(terms).toHaveText(["Profile", "Servers", "Can change or delete", "Returns to"]);
+  await expect(terms).toHaveText(["Profile", "Logins", "Can change or delete", "Returns to"]);
   backend.approval = { ...approval, can_change: [] };
   await page.reload();
-  await expect(terms).toHaveText(["Profile", "Servers", "Returns to"]);
+  await expect(terms).toHaveText(["Profile", "Logins", "Returns to"]);
 });
 
 test("many tools with long names fit on a phone", async ({ page }) => {
