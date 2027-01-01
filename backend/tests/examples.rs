@@ -207,33 +207,37 @@ async fn a_login_outside_the_profile_is_refused() {
 #[tokio::test]
 async fn login_keys_stay_secret() {
     let server = TestServer::start(&["work", "home"]).await;
-    let keys = [
-        Login {
-            label: "work",
-            account: "work",
-        },
-        Login {
-            label: "home",
-            account: "home",
-        },
-        Login {
-            label: "broken",
-            account: "nobody",
-        },
+    let url = server.url();
+    let login = |label, url: &str, key: &str| json!({ "label": label, "url": url, "key": key });
+    let in_address = |key: &str| format!("{url}?key={key}");
+    let logins = [
+        login("work", &url, &key_of("work")),
+        login("home", &in_address(&key_of("home")), ""),
+        login("broken", &url, &key_of("nobody")),
+        login("lost", &in_address(&key_of("nobody")), ""),
     ];
-    let proxy = Proxy::start(&server, &keys, &["work", "home", "broken"]).await;
-    let calls = [
-        Call::new("work", "send", "hello"),
-        Call::new("home", "send", "hello too"),
-    ];
-    for call in &calls {
-        let reply = proxy.call(call).await;
+    let labels = ["work", "home", "broken", "lost"];
+    let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
+    for login in ["work", "home"] {
+        let reply = proxy.call(&Call::new(login, "search", "hello")).await;
         assert!(reply.worked(), "{reply:?}");
     }
-    let failure = proxy
-        .call(&Call::new("broken", "send", "never arrives"))
-        .await;
-    assert!(!failure.worked(), "{failure:?}");
+    let accounts: Vec<_> = server
+        .calls()
+        .await
+        .into_iter()
+        .map(|call| call.account)
+        .collect();
+    assert_eq!(accounts, [Some("work".into()), Some("home".into())]);
+    let mut failures = String::new();
+    for login in ["broken", "lost"] {
+        let failure = proxy
+            .call(&Call::new(login, "search", "never arrives"))
+            .await;
+        assert!(!failure.worked(), "{failure:?}");
+        failures += &failure.text;
+    }
     let refused = proxy
         .send(Some("Bearer made-up-key-wrong"), "tools/list", json!({}))
         .await;
@@ -251,7 +255,7 @@ async fn login_keys_stay_secret() {
     for (place, text) in [
         ("database", stored),
         ("logs", logs),
-        ("failure messages", failure.text + &refused.text),
+        ("failure messages", failures + &refused.text),
     ] {
         let found: Vec<_> = text
             .lines()
@@ -320,11 +324,11 @@ async fn the_dashboard_needs_the_password() {
     }
 
     let query = approval.split_once('?').unwrap().1;
-    let new_server = json!({ "url": server.url(), "name": "theirs", "profile": "x" });
+    let new_login = json!({ "url": server.url(), "name": "theirs", "note": "", "profiles": ["x"] });
     for (method, path, body) in [
         ("GET", "/api/profiles", json!(null)),
         ("POST", "/api/profiles", json!({ "name": "Theirs" })),
-        ("POST", "/api/servers", new_server),
+        ("POST", "/api/logins", new_login),
         ("DELETE", "/api/apps/1", json!(null)),
         ("GET", &*format!("/api/approval?{query}"), json!(null)),
         (
