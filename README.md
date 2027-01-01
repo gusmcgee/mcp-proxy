@@ -33,7 +33,7 @@ docker compose up -d
 The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/releases), whose notes say what works and what to know first. The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
 1. Open `http://localhost:8800` and set a password with that code.
-2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-test-servers).
+2. Make a profile and add a server by its URL. If you don't have one without a login, [try it with test servers](docs/running.md#trying-it-with-test-servers). Tools that the server calls read-only start on. Switch on any others that your apps may use.
 3. Copy the profile's URL and add it to your app.
 
    Claude Code, where you then run `/mcp` to sign in:
@@ -48,7 +48,7 @@ The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/
    codex mcp add my-servers --url PROFILE_URL
    ```
 
-4. Approve the app in the browser window that opens. It can now use the servers in that profile.
+4. Approve the app in the browser window that opens. It can now use the tools that are switched on in that profile.
 
 <p>
   <picture>
