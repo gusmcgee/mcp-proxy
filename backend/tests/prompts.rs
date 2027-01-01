@@ -16,6 +16,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -540,10 +541,14 @@ async fn a_server_that_needs_more_than_forms_isnt_said_to_ask() {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ScriptedServer {
     pub url: String,
     pub calls: Calls,
+    held: Arc<Mutex<HashMap<[String; 2], HasArrived>>>,
 }
+
+type HasArrived = bool;
 
 pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
@@ -555,12 +560,29 @@ impl ScriptedServer {
     pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-        let calls = Calls::default();
+        let server = Self {
+            url,
+            calls: Calls::default(),
+            held: Arc::default(),
+        };
         let router = Router::new()
             .route("/mcp", post(Self::answer))
-            .with_state(Arc::clone(&calls));
+            .with_state(server.clone());
         tokio::spawn(async { axum::serve(listener, router).await });
-        Self { url, calls }
+        server
+    }
+
+    fn hold(&self, query: &str, method: &str) {
+        let request = [query, method].map(str::to_owned);
+        self.held.lock().unwrap().insert(request, false);
+    }
+
+    async fn change_while_held(&self, query: &str, method: &str, change: impl FnOnce()) {
+        let request = [query, method].map(str::to_owned);
+        let has_arrived = || self.held.lock().unwrap()[&request];
+        wait_for("The held request", async || has_arrived().then_some(())).await;
+        change();
+        self.held.lock().unwrap().remove(&request);
     }
 
     async fn proxy(&self) -> Proxy {
@@ -570,7 +592,7 @@ impl ScriptedServer {
     }
 
     async fn answer(
-        State(calls): State<Calls>,
+        State(server): State<Self>,
         RawQuery(query): RawQuery,
         headers: HeaderMap,
         Json(message): Json<Value>,
@@ -578,7 +600,16 @@ impl ScriptedServer {
         if message["method"] == "server/discover" && query.as_deref() == Some("slow") {
             sleep(Duration::from_secs(1)).await;
         }
-        let result = match message["method"].as_str().unwrap() {
+        let method = message["method"].as_str().unwrap();
+        let request = [query.unwrap_or_default(), method.to_owned()];
+        let is_held = || {
+            let mut held = server.held.lock().unwrap();
+            held.get_mut(&request).map(|it| *it = true).is_some()
+        };
+        while is_held() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        let result = match method {
             "server/discover" => json!({
                 "resultType": "complete",
                 "supportedVersions": ["2026-07-28"],
@@ -592,7 +623,7 @@ impl ScriptedServer {
                 json!({ "resultType": "complete", "tools": [tool] })
             }
             _ => {
-                let mut calls = calls.lock().unwrap();
+                let mut calls = server.calls.lock().unwrap();
                 let text = message["params"]["arguments"]["text"].as_str().unwrap();
                 let earlier = calls
                     .iter()
@@ -660,16 +691,16 @@ async fn a_server_that_isnt_ready_is_called_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_more_is_sent_once_the_call_isnt_allowed_anymore() {
     let server = ScriptedServer::start().await;
-    let slow = format!("{}?slow", server.url);
     let mut cases = Vec::new();
-    for (way, url) in [("waits", &server.url), ("slow", &slow)] {
-        cases.push((format!("{way}-ok"), url, None));
+    for (way, held) in [("first", "server/discover"), ("again", "tools/call")] {
+        cases.push((format!("{way}-ok"), held, None));
         for (number, change) in WAYS_TO_FORBID_A_CALL.into_iter().enumerate() {
-            cases.push((format!("{way}-{number}"), url, Some(change)));
+            cases.push((format!("{way}-{number}"), held, Some(change)));
         }
     }
-    let labels = cases.iter().flat_map(|(label, url, _)| {
-        [label.clone(), format!("spare-{label}")].map(|label| (label, *url))
+    let labels = cases.iter().flat_map(|(label, ..)| {
+        let url = format!("{}?{label}", server.url);
+        [label.clone(), format!("spare-{label}")].map(|label| (label, url.clone()))
     });
     let logins: Vec<_> = labels
         .map(|(label, url)| json!({ "label": label, "url": url, "key": key_of("work") }))
@@ -689,34 +720,29 @@ async fn nothing_more_is_sent_once_the_call_isnt_allowed_anymore() {
             .filter(|call| call["arguments"]["text"] == text)
             .count()
     };
-    join_all(cases.iter().map(async |(label, url, change)| {
+    join_all(cases.iter().map(async |(label, held, change)| {
         let later = json!({ "resultType": "input_required", "requestState": label });
         let done =
             json!({ "resultType": "complete", "content": [{ "type": "text", "text": label }] });
-        let is_slow = **url == slow;
-        let mut answers = vec![later; if is_slow { 0 } else { 8 }];
-        answers.push(done);
-        let text = json!(answers).to_string();
+        let text = json!([later, done]).to_string();
+        server.hold(label, held);
         let mut call = app.begin(&Call::new(label, "send", &text)).await;
-        if is_slow {
-            sleep(Duration::from_millis(300)).await;
-        } else {
-            while sent(&text) == 0 {
-                sleep(Duration::from_millis(10)).await;
+        let forbid = || {
+            if let Some((change, _)) = change {
+                proxy.sql(&change.replace("LOGIN", label));
             }
-        }
-        if let Some((change, _)) = change {
-            proxy.sql(&change.replace("LOGIN", label));
-        }
+        };
+        server.change_while_held(label, held, forbid).await;
         let end = call.next().await.unwrap();
         let Some((change, why)) = change else {
             assert!(end["result"].is_object(), "{label}: {end}");
-            assert_eq!(sent(&text), answers.len());
+            assert_eq!(sent(&text), 2);
             return;
         };
         let refusal = end["error"]["message"].as_str().unwrap_or_default();
         assert!(refusal.contains(why), "{label}, {change}: {end}");
-        assert!(sent(&text) < answers.len(), "{label}, {change}");
+        let before_the_change = usize::from(*held == "tools/call");
+        assert_eq!(sent(&text), before_the_change, "{label}, {change}");
     }))
     .await;
 }
@@ -745,24 +771,22 @@ async fn nothing_more_is_sent_for_an_app_that_was_removed() {
         proxy.sql("update app_tokens set ends_at = now() + interval '1 hour'");
         let app = OldApp::open(&proxy, app_key).await;
         let later = json!({ "resultType": "input_required", "requestState": change });
-        let mut answers = vec![later; 8];
-        answers.push(json!({ "resultType": "complete", "content": [] }));
+        let answers = json!([later, { "resultType": "complete", "content": [] }]);
+        server.hold("", "tools/call");
         let mut call = app
-            .begin(&Call::new("work", "send", &json!(answers).to_string()))
+            .begin(&Call::new("work", "send", &answers.to_string()))
             .await;
-        while server.calls.lock().unwrap().is_empty() {
-            sleep(Duration::from_millis(10)).await;
-        }
-        proxy.sql(change);
+        let change_it = || proxy.sql(change);
+        server.change_while_held("", "tools/call", change_it).await;
         let end = call.next().await.unwrap();
         let sent = take_states_and_answers(&server).len();
         if goes_on {
             assert!(end["result"].is_object(), "{change}: {end}");
-            assert_eq!(sent, answers.len(), "{change}");
+            assert_eq!(sent, 2, "{change}");
         } else {
             let refusal = "This app was disconnected, so nothing was done.";
             assert_eq!(end["error"]["message"], refusal, "{change}: {end}");
-            assert!(sent < answers.len(), "{change}");
+            assert_eq!(sent, 1, "{change}");
         }
     }
 }

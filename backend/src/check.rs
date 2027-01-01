@@ -30,6 +30,7 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
             Credential::SignIn(_) => "The server refuses this login's access. Sign in again.",
         },
         Failure::LeadsToAnotherServer => "This address only leads to another one, so it isn't an MCP server itself. Use the address that it leads to.",
+        Failure::ListTooLong => "This server's list of tools is too long to be used here. It can have up to 2 MB on 64 pages. Check if the server can offer fewer tools.",
         Failure::ClientId | Failure::Deleted | Failure::OwnProblem | Failure::Unusable => "Something answers at this address, but it isn't an MCP server that can be used here. Check the end of the address, which is often /mcp.",
     }
     .to_owned()
