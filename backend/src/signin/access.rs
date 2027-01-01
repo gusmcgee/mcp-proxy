@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::watch,
+    sync::{RwLock, watch},
     time::{sleep, timeout},
 };
 
@@ -24,6 +24,7 @@ type Renewed = Result<(), Failure>;
 pub struct ServerAccess {
     renewals: Mutex<HashMap<i64, Renewal>>,
     unsaved: Mutex<HashMap<i64, Unsaved>>,
+    has_stopped: RwLock<bool>,
 }
 
 #[derive(Clone)]
@@ -51,6 +52,10 @@ fn mark(tokens: &Tokens) -> anyhow::Result<Mark> {
 }
 
 impl ServerAccess {
+    pub async fn finish_and_stop(&self) {
+        *self.has_stopped.write().await = true;
+    }
+
     fn unsaved(&self) -> MutexGuard<'_, HashMap<i64, Unsaved>> {
         self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -217,6 +222,10 @@ async fn renew_and_save(
     old: Mark,
     tell: watch::Sender<Option<Renewed>>,
 ) {
+    let has_stopped = app.access.has_stopped.read().await;
+    if *has_stopped {
+        return;
+    }
     let renewed = renew_if_still_old(&app, login, &old).await;
     let mut saved = save(&app, login).await;
     tell.send_replace(Some(renewed));
