@@ -1,5 +1,8 @@
 use super::{App, Body, Problem, Refusal, Shared};
-use crate::access::{self, Decision};
+use crate::{
+    access::{self, Decision},
+    store::LoginProblem,
+};
 use axum::{
     Json,
     extract::{Path, RawQuery, State},
@@ -32,9 +35,11 @@ pub struct Approval {
     pub can_change: Vec<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct ProfileLogin {
-    pub name: String,
+    name: String,
+    #[schema(required)]
+    problem: Option<LoginProblem>,
 }
 
 #[derive(Deserialize, ToSchema)]

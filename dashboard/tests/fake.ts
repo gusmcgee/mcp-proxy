@@ -103,7 +103,15 @@ export async function fake(page: Page, given: Partial<Backend>) {
       case "POST /api/servers": {
         const { profile, name, url } = body as Api.NewServer;
         const id = Math.max(0, ...backend.logins.map(({ id }) => id)) + 1;
-        backend.logins.push({ id, name, server: new URL(url).origin, kind: "open", note: "", tools: [] });
+        backend.logins.push({
+          id,
+          name,
+          server: new URL(url).origin,
+          kind: "open",
+          note: "",
+          problem: null,
+          tools: [],
+        });
         backend.profiles.find(({ id }) => id === profile)!.logins.push(start(id));
         return [201];
       }

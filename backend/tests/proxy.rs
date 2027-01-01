@@ -702,13 +702,13 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     let proxy = Proxy::start_with(&setup(&logins)).await;
     let unknown =
         "The login \"work\" didn't answer, so it isn't known whether the call went through.";
-    let failed = "The login \"work\" didn't work.";
+    let refused = "The server of the login \"work\" refuses its key.";
     let cases = [
         ("end without an answer", unknown),
         ("cut the connection", unknown),
         ("answer 502", unknown),
         ("answer 504", unknown),
-        ("ask for a sign-in", failed),
+        ("ask for a sign-in", refused),
         ("repeat the key", unknown),
         ("refuse without an ID", "Not today."),
     ];
@@ -716,11 +716,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     for (text, expected) in cases {
         for (login, _) in logins {
             let reply = proxy.call(&Call::new(login, "send", text)).await;
-            assert_eq!(
-                error(&reply),
-                expected.replace("\"work\"", &format!("{login:?}")),
-                "{text}"
-            );
+            let expected = expected.replace("\"work\"", &format!("{login:?}"));
+            assert!(error(&reply).starts_with(&expected), "{text}: {reply:?}");
             assert!(!reply.text.contains(MARKERS[0]), "{text}: {reply:?}");
         }
     }
@@ -753,7 +750,7 @@ async fn a_call_isnt_repeated_when_the_server_has_ended_the_session() {
 
     let expected =
         "The login \"work\" didn't answer, so it isn't known whether the call went through.";
-    assert_eq!(error(&ended), expected);
+    assert!(error(&ended).starts_with(expected), "{ended:?}");
     assert_eq!(*server.texts.lock().unwrap(), ["work", "end the session"]);
 }
 
@@ -944,7 +941,7 @@ async fn an_invalid_certificate_gets_nothing() {
     ] {
         *shown.lock().unwrap() = certificate;
         let reply = proxy.call(&call).await;
-        assert_eq!(error(&reply), expected, "{what}");
+        assert!(error(&reply).starts_with(expected), "{what}: {reply:?}");
         let refused = add("refused").await;
         assert_eq!(refused.status, 422, "{what}: {refused:?}");
         let reason = refused.message["error"].as_str().unwrap();
@@ -956,7 +953,7 @@ async fn an_invalid_certificate_gets_nothing() {
     seen_methods.lock().unwrap().clear();
     *shown_after_a_request.lock().unwrap() = Some(authority.sign(&host, 2020));
     let reply = proxy.call(&call).await;
-    assert_eq!(error(&reply), expected);
+    assert!(error(&reply).starts_with(expected), "{reply:?}");
     assert_eq!(*seen_methods.lock().unwrap(), ["server/discover"]);
 }
 
@@ -1010,7 +1007,7 @@ async fn a_call_isnt_sent_without_its_headers() {
     for login in ["work", "home"] {
         let refused = proxy.call(&Call::new(login, "route", "work")).await;
         let expected = format!("The server of the login {login:?} can't be reached.");
-        assert_eq!(error(&refused), expected);
+        assert!(error(&refused).starts_with(&expected), "{refused:?}");
     }
 
     assert_eq!(*server.texts.lock().unwrap(), ["work"]);

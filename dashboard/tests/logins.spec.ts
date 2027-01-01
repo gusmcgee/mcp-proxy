@@ -89,7 +89,7 @@ test("a profile's name leads to that profile, and a login that no profile has sa
 });
 
 test("accounts and problems that no login has take no column", async ({ page }) => {
-  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: undefined }] });
+  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: null }] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toContainText("mail.example");
   const main = page.getByRole("main");

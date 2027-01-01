@@ -1,11 +1,16 @@
 use super::Store;
-use crate::{api::logins, signin::oauth::SignIn};
+use crate::{
+    api::{apps::ProfileLogin, logins},
+    signin::oauth::SignIn,
+};
 use anyhow::Context;
 use reqwest::header::HeaderName;
 use secrecy::{ExposeSecret, SecretString};
+use serde::Serialize;
 use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use url::Url;
+use utoipa::ToSchema;
 
 #[derive(Clone)]
 pub struct Login {
@@ -14,6 +19,7 @@ pub struct Login {
     pub url: Url,
     pub credential: Credential,
     pub tools_read: bool,
+    pub access_version: i32,
 }
 
 #[derive(Clone)]
@@ -24,6 +30,15 @@ pub enum Credential {
         key: SecretString,
     },
     SignIn(Box<SignIn>),
+}
+
+#[derive(Clone, Copy, Serialize, sqlx::Type, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum LoginProblem {
+    SignIn,
+    ClientId,
+    NoAnswer,
 }
 
 pub struct NewLogin {
@@ -50,6 +65,7 @@ pub(super) struct LoginRow {
     key_header: Option<String>,
     sign_in_encrypted: Option<Vec<u8>>,
     tools_read: bool,
+    access_version: i32,
 }
 
 #[derive(FromRow)]
@@ -57,6 +73,7 @@ struct ShownRow {
     #[sqlx(flatten)]
     login: LoginRow,
     note: String,
+    problem: Option<LoginProblem>,
     tools: Vec<Json<logins::Tool>>,
 }
 
@@ -109,26 +126,46 @@ impl Store {
 
     pub async fn change_login(
         &self,
-        id: i64,
+        login: &Login,
         note: Option<&str>,
         url: Option<&Url>,
         key: Option<&SecretString>,
-    ) -> anyhow::Result<bool> {
-        let url = url.map(|url| self.encrypt_for(id, url.as_str()));
-        let key = key.map(|key| self.encrypt_for(id, key.expose_secret()));
-        let changed = sqlx::query(
+    ) -> anyhow::Result<Option<i32>> {
+        let has_new_access = url.is_some() || key.is_some();
+        let url = url.map(|url| self.encrypt_for(login.id, url.as_str()));
+        let key = key.map(|key| self.encrypt_for(login.id, key.expose_secret()));
+        let access_version = sqlx::query_scalar(
             "update logins
              set note = coalesce($2, note), url_encrypted = coalesce($3, url_encrypted),
-                 key_encrypted = coalesce($4, key_encrypted)
-             where id = $1",
+                 key_encrypted = coalesce($4, key_encrypted),
+                 problem = case when $6 then null else problem end,
+                 access_version = access_version + $6::integer
+             where id = $1 and (access_version = $5 or not $6)
+             returning access_version",
         )
-        .bind(id)
+        .bind(login.id)
         .bind(note)
         .bind(url.transpose()?)
         .bind(key.transpose()?)
+        .bind(login.access_version)
+        .bind(has_new_access)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(access_version)
+    }
+
+    pub async fn report(&self, login: &Login, problem: Option<LoginProblem>) -> anyhow::Result<()> {
+        sqlx::query(
+            "update logins set problem = $3
+             where id = $1 and access_version = $2 and problem is distinct from $3
+               and (problem is null or $3 is distinct from 'no_answer')",
+        )
+        .bind(login.id)
+        .bind(login.access_version)
+        .bind(problem)
         .execute(&self.pool)
         .await?;
-        Ok(changed.rows_affected() == 1)
+        Ok(())
     }
 
     pub async fn delete_login(&self, id: i64) -> anyhow::Result<bool> {
@@ -142,7 +179,7 @@ impl Store {
     pub async fn saved_login(&self, id: i64) -> anyhow::Result<Option<Login>> {
         let row: Option<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read
+                    tools_read_at is not null as tools_read, access_version
              from logins where id = $1",
         )
         .bind(id)
@@ -154,7 +191,7 @@ impl Store {
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read
+                    tools_read_at is not null as tools_read, access_version
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
@@ -162,6 +199,14 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(|row| self.login(row)).collect()
+    }
+
+    pub async fn logins_to_approve(&self, profile: &str) -> anyhow::Result<Vec<ProfileLogin>> {
+        let logins = sqlx::query_as(
+            "select label as name, problem from logins join profile_logins on login_id = id
+             where profile_id = $1 order by problem is null, label",
+        );
+        Ok(logins.bind(profile).fetch_all(&self.pool).await?)
     }
 
     pub async fn logins_not_listed_between(
@@ -172,7 +217,7 @@ impl Store {
     ) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read
+                    tools_read_at is not null as tools_read, access_version
              from logins
              where (tools_read_at between $2 and $3) is not true
                and ($1 is null or id in (select login_id from profile_logins where profile_id = $1))",
@@ -188,7 +233,7 @@ impl Store {
     pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<ShownRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, note,
+                    tools_read_at is not null as tools_read, access_version, note, problem,
                array(select jsonb_build_object(
                        'name', name,
                        'description', coalesce(definition ->> 'description', ''),
@@ -212,6 +257,7 @@ impl Store {
                 },
                 name: login.label,
                 note: row.note,
+                problem: row.problem,
                 tools: row.tools.into_iter().map(|Json(tool)| tool).collect(),
             })
         };
@@ -248,6 +294,7 @@ impl Store {
             credential,
             label: row.label,
             tools_read: row.tools_read,
+            access_version: row.access_version,
         })
     }
 }

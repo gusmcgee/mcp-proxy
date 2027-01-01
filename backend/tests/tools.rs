@@ -93,7 +93,7 @@ async fn only_what_the_server_calls_read_only_starts_on() {
         tools.push(tool(&name, says));
         expected.insert(name, effect.to_owned());
     }
-    store.save_tools(work, &tools).await.unwrap();
+    store.save_tools(work, 0, &tools).await.unwrap();
 
     let pool = PgPool::connect(&database.url()).await.unwrap();
     let saved: Vec<(String, String)> = sqlx::query_as("select name, effect from tools")
@@ -118,7 +118,7 @@ async fn a_tool_that_is_listed_twice_counts_as_the_worse_one() {
         .enumerate()
     {
         let name = ["work__x", "work__y"][number];
-        store.save_tools(work, &[first, second]).await.unwrap();
+        store.save_tools(work, 0, &[first, second]).await.unwrap();
         assert!(!is_on(&store, "a", name).await, "{name}");
     }
 }
@@ -132,7 +132,7 @@ async fn a_profile_starts_with_the_list_that_is_there_or_the_first_one() {
 
     add_profile(&store, "before", &["work"]).await;
     assert!(!is_known(&store, "before", "work__search").await);
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     add_profile(&store, "after", &["work"]).await;
     for profile in ["before", "after"] {
         assert!(is_on(&store, profile, "work__search").await, "{profile}");
@@ -143,7 +143,7 @@ async fn a_profile_starts_with_the_list_that_is_there_or_the_first_one() {
         "insert into profiles (id) values ('by the version before');
          insert into profile_logins (profile_id, login_id) select 'by the version before', id from logins";
     database.sql(added_without_a_start);
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     let on = is_on(&store, "by the version before", "work__search").await;
     assert!(on, "an unchanged list starts a profile too");
 }
@@ -157,14 +157,14 @@ async fn a_tool_that_comes_later_stays_off() {
         add_login(&store, "home").await,
     ];
     add_profile(&store, "a", &["work", "home"]).await;
-    store.save_tools(work, &[reads("search")]).await.unwrap();
-    store.save_tools(home, &[]).await.unwrap();
+    store.save_tools(work, 0, &[reads("search")]).await.unwrap();
+    store.save_tools(home, 0, &[]).await.unwrap();
 
     store
-        .save_tools(work, &[reads("search"), reads("count")])
+        .save_tools(work, 0, &[reads("search"), reads("count")])
         .await
         .unwrap();
-    store.save_tools(home, &[reads("search")]).await.unwrap();
+    store.save_tools(home, 0, &[reads("search")]).await.unwrap();
 
     assert!(is_on(&store, "a", "work__search").await);
     assert!(!is_on(&store, "a", "work__count").await);
@@ -182,7 +182,7 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
     ];
     for login in [work, home] {
         store
-            .save_tools(login, &[reads("search"), reads("list")])
+            .save_tools(login, 0, &[reads("search"), reads("list")])
             .await
             .unwrap();
     }
@@ -191,7 +191,7 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
     }
 
     store
-        .save_tools(work, &[changes("search"), reads("list")])
+        .save_tools(work, 0, &[changes("search"), reads("list")])
         .await
         .unwrap();
     for profile in ["a", "b"] {
@@ -202,7 +202,7 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
 
     assert!(switch(&store, "a", work, &["search"], &[]).await);
     store
-        .save_tools(work, &[tool("search", json!({})), reads("list")])
+        .save_tools(work, 0, &[tool("search", json!({})), reads("list")])
         .await
         .unwrap();
     assert!(
@@ -210,7 +210,7 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
         "it wasn't read-only before"
     );
     store
-        .save_tools(work, &[reads("search"), reads("list")])
+        .save_tools(work, 0, &[reads("search"), reads("list")])
         .await
         .unwrap();
     assert!(
@@ -218,7 +218,7 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
         "it only turns on by hand"
     );
     store
-        .save_tools(work, &[changes("search"), reads("list")])
+        .save_tools(work, 0, &[changes("search"), reads("list")])
         .await
         .unwrap();
     let on = is_on(&store, "a", "work__search").await;
@@ -236,11 +236,11 @@ async fn a_tool_that_comes_back_is_compared_with_what_it_was() {
         changes("chosen"),
         changes("other"),
     ];
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     add_profile(&store, "a", &["work"]).await;
     assert!(switch(&store, "a", work, &["chosen"], &[]).await);
 
-    store.save_tools(work, &[reads("new")]).await.unwrap();
+    store.save_tools(work, 0, &[reads("new")]).await.unwrap();
     add_profile(&store, "made meanwhile", &["work"]).await;
     for name in ["same", "worse", "chosen", "other"] {
         assert!(
@@ -258,7 +258,7 @@ async fn a_tool_that_comes_back_is_compared_with_what_it_was() {
         changes("chosen"),
         changes("other"),
     ];
-    store.save_tools(work, &back).await.unwrap();
+    store.save_tools(work, 0, &back).await.unwrap();
     for (name, expected) in [
         ("same", true),
         ("worse", false),
@@ -285,7 +285,7 @@ async fn a_switch_changes_one_login_in_one_profile() {
     ];
     for login in [work, home] {
         store
-            .save_tools(login, &[reads("search"), changes("send")])
+            .save_tools(login, 0, &[reads("search"), changes("send")])
             .await
             .unwrap();
     }
@@ -353,8 +353,8 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
         reads("about"),
         changes("send"),
     ];
-    store.save_tools(work, &tools).await.unwrap();
-    store.save_tools(home, &[reads("search")]).await.unwrap();
+    store.save_tools(work, 0, &tools).await.unwrap();
+    store.save_tools(home, 0, &[reads("search")]).await.unwrap();
     add_profile(&store, "a", &["work", "home"]).await;
     add_profile(&store, "b", &["home"]).await;
 
@@ -370,7 +370,7 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
     assert_eq!(serde_json::to_value(last.unwrap()).unwrap(), expected);
 
     let renamed = tool("search", json!({ "readOnlyHint": true, "title": "New" }));
-    store.save_tools(home, &[renamed]).await.unwrap();
+    store.save_tools(home, 0, &[renamed]).await.unwrap();
     let changed = store.offered("b").await.unwrap().pop().unwrap();
     assert_eq!(changed.annotations.unwrap().title.unwrap(), "New");
 }
@@ -383,14 +383,14 @@ async fn a_name_that_two_logins_share_is_not_offered() {
     for (label, name) in [("a_", "x"), ("a", "_x")] {
         last = add_login(&store, label).await;
         let tools = [reads(name), reads("own")];
-        store.save_tools(last, &tools).await.unwrap();
+        store.save_tools(last, 0, &tools).await.unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "one", &["a"]).await;
     assert_eq!(offered(&store, "both").await, ["a__own", "a___own"]);
     assert_eq!(offered(&store, "one").await, ["a___x", "a__own"]);
 
-    store.save_tools(last, &[reads("own")]).await.unwrap();
+    store.save_tools(last, 0, &[reads("own")]).await.unwrap();
     assert_eq!(
         offered(&store, "both").await,
         ["a__own", "a___own", "a___x"]
@@ -415,7 +415,7 @@ async fn a_tool_with_a_zero_in_its_text_is_left_out() {
         .map(|tool| serde_json::from_value(tool).unwrap())
         .collect();
     tools.push(reads("fine"));
-    store.save_tools(work, &tools).await.unwrap();
+    store.save_tools(work, 0, &tools).await.unwrap();
     assert_eq!(offered(&store, "a").await, ["work__fine"]);
 }
 
@@ -443,7 +443,7 @@ async fn profiles_from_before_the_switches_start_with_only_read_only_tools() {
         assert!(offered(&store, profile).await.is_empty(), "{profile}");
     }
     store
-        .save_tools(work, &[reads("search"), changes("send")])
+        .save_tools(work, 0, &[reads("search"), changes("send")])
         .await
         .unwrap();
     for profile in ["old", "new"] {
@@ -467,7 +467,7 @@ async fn switches_survive_the_version_before() {
         changes("send"),
         changes("remove"),
     ];
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     let switched = switch(&store, "a", work, &["send"], &["list"]).await;
     assert!(switched);
 
@@ -479,12 +479,12 @@ async fn switches_survive_the_version_before() {
         );
     };
     save_as_the_version_before();
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     assert_eq!(offered(&store, "a").await, ["work__search", "work__send"]);
 
     save_as_the_version_before();
     let worse = [changes("search"), changes("send")];
-    store.save_tools(work, &worse).await.unwrap();
+    store.save_tools(work, 0, &worse).await.unwrap();
     assert_eq!(offered(&store, "a").await, ["work__send"]);
 }
 
@@ -501,7 +501,7 @@ async fn a_first_list_and_a_new_profile_at_once_dont_miss_each_other() {
         let all = async {
             tokio::join!(
                 add_profile(&store, &one, &labels),
-                store.save_tools(login, &list),
+                store.save_tools(login, 0, &list),
                 add_profile(&store, &other, &labels),
             )
         };
@@ -603,7 +603,7 @@ async fn no_tool_is_ever_on_that_shouldnt_be() {
                         }
                     })
                     .collect();
-                store.save_tools(ids[login], &tools).await.unwrap();
+                store.save_tools(ids[login], 0, &tools).await.unwrap();
                 expected.save(login, &list);
             }
             _ if profiles > 0 => {

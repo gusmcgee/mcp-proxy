@@ -47,6 +47,7 @@ export type Login = {
   kind: Kind;
   name: string;
   note: string;
+  problem: LoginProblem | null;
   server: string;
   tools: Array<Tool>;
 };
@@ -55,6 +56,8 @@ export type LoginInProfile = {
   login: number;
   tools_on: Array<string>;
 };
+
+export type LoginProblem = "sign_in" | "client_id" | "no_answer";
 
 export type LoginsOfProfile = {
   logins: Array<number>;
@@ -101,6 +104,7 @@ export type Profile = {
 
 export type ProfileLogin = {
   name: string;
+  problem: LoginProblem | null;
 };
 
 export type Refusal = {

@@ -94,6 +94,13 @@ impl TestServer {
         Self::start_outside(accounts, json!({ "keyHeader": header })).await
     }
 
+    pub async fn old(accounts: &[&str]) -> Self {
+        let accounts = accounts.iter();
+        let accounts = accounts.map(|account| (key_of(account), json!(account)));
+        let settings = json!({ "asks": true, "old": true });
+        Self::start_outside(accounts.collect(), settings).await
+    }
+
     pub async fn routing() -> Self {
         let accounts = json!({ NO_KEY: "open", key_of("work"): "work" });
         Self::start_outside(accounts, json!({ "routes": true })).await

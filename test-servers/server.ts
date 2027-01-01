@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { pipeline } from "node:stream/promises";
 import {
@@ -5,14 +6,33 @@ import {
   createMcpHandler,
   inputRequired,
   McpServer,
+  type McpServerFactory,
   type ToolAnnotations,
+  WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
 
-export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean; keyHeader?: string };
+export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean; keyHeader?: string; old?: boolean };
+
+function onlyTheOldVersion(newServer: McpServerFactory): Pick<ReturnType<typeof createMcpHandler>, "fetch"> {
+  const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
+  return {
+    async fetch(request, options) {
+      const known = sessions.get(request.headers.get("mcp-session-id") ?? "");
+      if (known) return known.handleRequest(request, options);
+      const session = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: randomUUID,
+        onsessioninitialized: (id) => void sessions.set(id, session),
+      });
+      const server = await newServer({ era: "legacy", authInfo: options?.authInfo });
+      await server.connect(session);
+      return session.handleRequest(request, options);
+    },
+  };
+}
 
 export function testServer(accountsByKey: Record<string, string>, settings: Settings, signIn?: SignInPages): Server {
   const record: { account: string | null; method?: string; tool?: string; text?: string }[] = [];
@@ -24,7 +44,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 
   let silent = false;
 
-  const mcp = createMcpHandler(({ authInfo }) => {
+  const newServer: McpServerFactory = ({ authInfo }) => {
     const account = authInfo!.clientId;
     const server = new McpServer({ name: "test-server", version: "1.0.0" });
     const text = z.string();
@@ -89,7 +109,8 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       );
     }
     return server;
-  });
+  };
+  const mcp = settings.old ? onlyTheOldVersion(newServer) : createMcpHandler(newServer);
 
   return createServer(async (request, response) => {
     if (request.url === "/record") return response.end(JSON.stringify(record));

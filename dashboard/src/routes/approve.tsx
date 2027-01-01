@@ -4,8 +4,9 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api, Refused } from "../api";
 import type { Approval } from "../api.gen";
 import { Field } from "../components/field";
-import { Problem } from "../components/problem";
+import { Problem, Warning } from "../components/problem";
 import { Button } from "../components/button";
+import { PROBLEMS } from "../home/logins";
 import { useSend } from "../send";
 import { rootRoute } from "./root";
 
@@ -73,8 +74,11 @@ function Asked({ says, profile, logins, can_change, returns_to }: Approval) {
         <dd>
           {logins.length ? (
             <ul>
-              {logins.map(({ name }) => (
-                <li key={name}>{name}</li>
+              {logins.map(({ name, problem }) => (
+                <li key={name} className="flex gap-4">
+                  {name}
+                  {problem && <Warning>{PROBLEMS[problem]}</Warning>}
+                </li>
               ))}
             </ul>
           ) : (

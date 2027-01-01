@@ -438,7 +438,7 @@ async fn every_login_shows_its_tools() {
     let work = add_login(&store, "work").await;
     add_login(&store, "home").await;
     let gone = tool("gone", json!({ "annotations": { "readOnlyHint": true } }));
-    store.save_tools(work, &[gone]).await.unwrap();
+    store.save_tools(work, 0, &[gone]).await.unwrap();
     let made = store.make_profile("Garden", &[work]).await.unwrap();
     let garden = made.unwrap();
     assert_eq!(garden.logins[0].tools_on, ["gone"]);
@@ -451,7 +451,7 @@ async fn every_login_shows_its_tools() {
         tool("about", json!({ "annotations": { "readOnlyHint": true } })),
         tool("remove", json!({ "title": "Remove" })),
     ];
-    store.save_tools(work, &list).await.unwrap();
+    store.save_tools(work, 0, &list).await.unwrap();
     let garden = store.profile(&garden.id).await.unwrap().unwrap();
     assert!(garden.logins[0].tools_on.is_empty());
 
@@ -468,11 +468,11 @@ async fn every_login_shows_its_tools() {
     };
     assert_eq!(
         *home,
-        json!({ "id": home["id"], "name": "home", "server": server, "kind": "key", "note": "", "tools": [] })
+        json!({ "id": home["id"], "name": "home", "server": server, "kind": "key", "note": "", "problem": null, "tools": [] })
     );
     assert_eq!(
         *work_again,
-        json!({ "id": work, "name": "work", "server": server, "kind": "key", "note": "", "tools": tools })
+        json!({ "id": work, "name": "work", "server": server, "kind": "key", "note": "", "problem": null, "tools": tools })
     );
 }
 
@@ -580,7 +580,7 @@ async fn many_changes_at_once_dont_block_each_other() {
         });
         let saves = ids
             .iter()
-            .map(|id| store.save_tools(*id, std::slice::from_ref(&tool)));
+            .map(|id| store.save_tools(*id, 0, std::slice::from_ref(&tool)));
         let (changed, saved) = tokio::join!(join_all(changes), join_all(saves));
         for changed in changed {
             assert!(changed.unwrap());
@@ -634,7 +634,7 @@ async fn logins_that_come_and_go_block_nothing() {
         let (deleted, added, saved, first, second) = tokio::join!(
             store.delete_login(goes),
             store.add_login(&comes),
-            store.save_tools(goes, &list),
+            store.save_tools(goes, 0, &list),
             store.set_logins(&one, &both),
             store.set_logins(&other, &both),
         );
