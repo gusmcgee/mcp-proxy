@@ -1,5 +1,6 @@
 mod clients;
 mod failure;
+mod secrets;
 
 use crate::{
     prompts,
@@ -15,6 +16,7 @@ use rmcp::{
     },
 };
 use secrecy::ExposeSecret;
+use secrets::HidesSecrets;
 use std::{collections::HashMap, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
@@ -104,6 +106,7 @@ async fn open(
         .for_server(url)
         .map_err(|LeadsHere| Failure::LeadsToThisMachine)?;
     let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
+    let transport = HidesSecrets::new(transport, url, credential);
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         legacy_version: Some(ProtocolVersion::V_2025_11_25),

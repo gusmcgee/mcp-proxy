@@ -1,5 +1,6 @@
 use crate::{
     common,
+    prompts::ScriptedServer,
     store::{add_profile, open},
 };
 
@@ -701,4 +702,34 @@ async fn a_refused_client_id_says_so() {
     let refused = it.search("work", "refused").await;
     assert!(why(&refused).contains("client ID"), "{refused:?}");
     assert_eq!(it.problem_of("work").await, "client_id");
+}
+
+#[tokio::test]
+async fn an_app_never_gets_the_secrets_of_a_sign_in() {
+    let it = Setup::start(Habits::default()).await;
+    let server = ScriptedServer::start().await;
+    let mut sign_in = it.server.signed_in("work").await;
+    sign_in.client.secret = Some(key_of("client").into());
+    let secrets = [
+        Some(&sign_in.tokens.access),
+        sign_in.tokens.refresh.as_ref(),
+        sign_in.client.secret.as_ref(),
+    ]
+    .map(|secret| secret.unwrap().expose_secret().to_owned());
+    let mut new = it.server.login("work", "work").await;
+    new.url = server.url.parse().unwrap();
+    new.credential = Credential::SignIn(Box::new(sign_in));
+    it.store.add_login(&new).await.unwrap().unwrap();
+    it.proxy.tools().await;
+    it.proxy.turn_on("send");
+
+    let text = secrets.join(", ");
+    let script = json!({
+        "resultType": "complete",
+        "content": [{ "type": "text", "text": text }],
+    });
+    let call = Call::new("work", "send", &script.to_string());
+    let reply = it.proxy.call(&call).await;
+    let shown = &reply.message["result"]["content"][0]["text"];
+    assert_eq!(shown, "[hidden], [hidden], [hidden]", "{reply:?}");
 }

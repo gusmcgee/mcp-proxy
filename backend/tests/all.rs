@@ -16,6 +16,7 @@ mod problems;
 mod profiles;
 mod prompts;
 mod proxy;
+mod repeated_keys;
 mod sign_in_server;
 mod store;
 mod tools;

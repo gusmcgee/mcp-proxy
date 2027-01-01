@@ -10,7 +10,10 @@ use common::{
     *,
 };
 use futures_util::future::join_all;
-use reqwest::{Method, StatusCode, header::HeaderValue};
+use reqwest::{
+    Method, StatusCode,
+    header::{HeaderMap, HeaderValue},
+};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -476,19 +479,19 @@ async fn a_server_that_needs_more_than_forms_isnt_said_to_ask() {
     }
 }
 
-struct ScriptedServer {
-    url: String,
-    calls: Calls,
+pub(crate) struct ScriptedServer {
+    pub url: String,
+    pub calls: Calls,
 }
 
-type Calls = Arc<Mutex<Vec<Value>>>;
+pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
 fn asking_for(requests: Value) -> Value {
     json!({ "resultType": "input_required", "inputRequests": requests })
 }
 
 impl ScriptedServer {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let calls = Calls::default();
@@ -508,6 +511,7 @@ impl ScriptedServer {
     async fn answer(
         State(calls): State<Calls>,
         RawQuery(query): RawQuery,
+        headers: HeaderMap,
         Json(message): Json<Value>,
     ) -> Json<Value> {
         if message["method"] == "server/discover" && query.as_deref() == Some("slow") {
@@ -522,7 +526,8 @@ impl ScriptedServer {
                 "cacheScope": "private",
             }),
             "tools/list" => {
-                let tool = json!({ "name": "send", "inputSchema": { "type": "object" } });
+                let about = headers["authorization"].to_str().unwrap();
+                let tool = json!({ "name": "send", "description": about, "inputSchema": { "type": "object" } });
                 json!({ "resultType": "complete", "tools": [tool] })
             }
             _ => {
