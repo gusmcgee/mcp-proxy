@@ -3,7 +3,6 @@ use anyhow::Context;
 use axum::http::StatusCode;
 use futures_util::future::BoxFuture;
 use reqwest::{
-    Response,
     dns::{Addrs, Name, Resolve, Resolving},
     redirect::{Action, Attempt, Policy},
 };
@@ -23,6 +22,7 @@ use url::{Host, Url};
 
 pub struct Clients {
     look_up: LookUp,
+    place_of: PlaceOf,
     servers: reqwest::Client,
     sign_ins_on_the_internet: reqwest::Client,
     sign_ins_at_home_too: reqwest::Client,
@@ -37,12 +37,18 @@ struct Localhost {
 
 impl Clients {
     pub fn new(forwarder: Option<PathBuf>) -> anyhow::Result<Self> {
-        Self::with_names(forwarder, look_up_here())
+        let place_of: PlaceOf = Arc::new(|address| Place::of(address.ip()));
+        Self::with_names(forwarder, look_up_here(), place_of)
     }
 
-    fn with_names(forwarder: Option<PathBuf>, look_up: LookUp) -> anyhow::Result<Self> {
+    fn with_names(
+        forwarder: Option<PathBuf>,
+        look_up: LookUp,
+        place_of: PlaceOf,
+    ) -> anyhow::Result<Self> {
         let names = |may_lead_to| NamesOfOtherMachines {
             look_up: look_up.clone(),
+            place_of: place_of.clone(),
             may_lead_to,
             elsewhere: Elsewhere::Refused,
         };
@@ -76,6 +82,7 @@ impl Clients {
             )?,
             localhost: localhost.transpose()?,
             look_up,
+            place_of,
         })
     }
 
@@ -141,25 +148,20 @@ impl Clients {
         !self.places(address).await.is_empty()
     }
 
+    pub fn is_at_home(&self, address: Option<SocketAddr>) -> bool {
+        address.is_some_and(|address| (self.place_of)(address) == Place::HomeNetwork)
+    }
+
     async fn places(&self, url: &Url) -> Vec<Place> {
         let name = match url.host() {
-            Some(Host::Ipv4(number)) => return vec![Place::of(number.into())],
-            Some(Host::Ipv6(number)) => return vec![Place::of(number.into())],
+            Some(Host::Ipv4(number)) => return vec![(self.place_of)((number, 0).into())],
+            Some(Host::Ipv6(number)) => return vec![(self.place_of)((number, 0).into())],
             Some(Host::Domain(name)) if !is_name_of_this_machine(name) => name,
             _ => return vec![Place::Nowhere],
         };
         let found = (self.look_up)(name.to_owned()).await.unwrap_or_default();
-        found
-            .iter()
-            .map(|address| Place::of(address.ip()))
-            .collect()
+        found.into_iter().map(|it| (self.place_of)(it)).collect()
     }
-}
-
-pub fn came_from_home(answer: &Response) -> bool {
-    answer
-        .remote_addr()
-        .is_some_and(|address| Place::of(address.ip()) == Place::HomeNetwork)
 }
 
 pub fn is_localhost(url: &Url) -> bool {
@@ -248,9 +250,12 @@ fn client_with(names: NamesOfOtherMachines, redirects: Policy) -> anyhow::Result
 
 type LookUp = Arc<dyn Fn(String) -> BoxFuture<'static, io::Result<Vec<SocketAddr>>> + Send + Sync>;
 
+type PlaceOf = Arc<dyn Fn(SocketAddr) -> Place + Send + Sync>;
+
 // reqwest never asks a resolver about an address made of numbers.
 struct NamesOfOtherMachines {
     look_up: LookUp,
+    place_of: PlaceOf,
     may_lead_to: fn(Place) -> bool,
     elsewhere: Elsewhere,
 }
@@ -268,6 +273,7 @@ impl Resolve for NamesOfOtherMachines {
         }
         let found = (self.look_up)(name.as_str().to_owned());
         let (may_lead_to, elsewhere) = (self.may_lead_to, self.elsewhere);
+        let place_of = self.place_of.clone();
         Box::pin(async move {
             let mut found = found.await?;
             if found
@@ -277,7 +283,7 @@ impl Resolve for NamesOfOtherMachines {
                 return Err(LeadsHere.into());
             }
             let before = found.len();
-            found.retain(|address| may_lead_to(Place::of(address.ip())));
+            found.retain(|address| may_lead_to(place_of(*address)));
             let some_lead_elsewhere = found.len() < before;
             if some_lead_elsewhere && (found.is_empty() || elsewhere == Elsewhere::Refused) {
                 return Err(NotAllowed.into());

@@ -2,7 +2,7 @@ use super::{
     AuthServer, LONGEST_WAIT, Said, SecretIn, Wrong, allowed, ask, challenge::parameter,
     is_only_for_now, texts,
 };
-use crate::upstream::{Clients, LeadsHere, came_from_home};
+use crate::upstream::{Clients, LeadsHere};
 use axum::http::{
     HeaderMap, StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
@@ -81,7 +81,7 @@ async fn refusal(clients: &Clients, server: &Url) -> Result<(Option<HeaderMap>, 
         StatusCode::UNAUTHORIZED => Some(answer.headers().clone()),
         _ => None,
     };
-    Ok((refusal, came_from_home(&answer)))
+    Ok((refusal, clients.is_at_home(answer.remote_addr())))
 }
 
 async fn about_server(
@@ -299,11 +299,11 @@ async fn look_at(
     let Said {
         status,
         page,
-        came_from_home,
+        came_from,
     } = ask(client.get(address.clone())).await?;
     let is_elsewhere = address.host() != server.host();
     Ok((status == StatusCode::OK).then_some(Page {
         said: page,
-        answered_at_home: answered_at_home && (is_elsewhere || came_from_home),
+        answered_at_home: answered_at_home && (is_elsewhere || clients.is_at_home(came_from)),
     }))
 }

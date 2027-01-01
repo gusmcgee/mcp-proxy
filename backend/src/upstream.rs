@@ -21,7 +21,7 @@ use std::{collections::HashMap, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
-pub use clients::{Clients, LeadsHere, NotAllowed, came_from_home, is_localhost};
+pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
 pub use failure::{
     Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
 };

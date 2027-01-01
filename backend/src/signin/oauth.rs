@@ -7,7 +7,7 @@ pub use access::{Answer, Asked, Once, SignIn, Tokens, exchange, renew};
 pub use account::Account;
 pub use finding::discover;
 
-use crate::upstream::{Clients, came_from_home, own_name};
+use crate::upstream::{Clients, own_name};
 use axum::http::{
     StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
@@ -16,7 +16,7 @@ use reqwest::{RequestBuilder, Response};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 use tokio::time::timeout;
 use url::Url;
 
@@ -133,7 +133,7 @@ async fn allowed<'a>(
 struct Said {
     status: StatusCode,
     page: Value,
-    came_from_home: bool,
+    came_from: Option<SocketAddr>,
 }
 
 async fn ask(request: RequestBuilder) -> Result<Said, Wrong> {
@@ -143,12 +143,12 @@ async fn ask(request: RequestBuilder) -> Result<Said, Wrong> {
 async fn ask_and_wait(request: RequestBuilder, longest: Duration) -> Result<Said, Wrong> {
     let asked = async {
         let answer = request.header(ACCEPT, JSON).send().await.ok()?;
-        let (status, came_from_home) = (answer.status(), came_from_home(&answer));
+        let (status, came_from) = (answer.status(), answer.remote_addr());
         let body = read(answer).await?;
         Some(Said {
             status,
             page: serde_json::from_slice(&body).unwrap_or_default(),
-            came_from_home,
+            came_from,
         })
     };
     let answered = timeout(longest, asked).await.ok().flatten();

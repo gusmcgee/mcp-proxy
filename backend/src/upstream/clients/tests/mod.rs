@@ -15,6 +15,10 @@ fn own_address_in_the_network() -> IpAddr {
     socket.local_addr().unwrap().ip()
 }
 
+fn by_number() -> PlaceOf {
+    Arc::new(|address| Place::of(address.ip()))
+}
+
 #[tokio::test]
 async fn a_name_cant_lead_to_localhost_later() {
     let outside = own_address_in_the_network();
@@ -54,6 +58,7 @@ async fn a_name_cant_lead_to_localhost_later() {
     });
     let names = NamesOfOtherMachines {
         look_up,
+        place_of: by_number(),
         may_lead_to: |_| true,
         elsewhere: Elsewhere::Refused,
     };
@@ -102,7 +107,7 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
         ("sign-in.home.example", &["192.168.1.6", "fd00::6"]),
     ]);
     let socket = PathBuf::from("/never-used");
-    let clients = Clients::with_names(Some(socket), names.clone()).unwrap();
+    let clients = Clients::with_names(Some(socket), names.clone(), by_number()).unwrap();
     let allows = async |server: &str, address: &str| {
         let (server, address) = (url(server), url(address));
         let answered_at_home =
@@ -211,7 +216,7 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
         );
     }
 
-    let without_localhost = Clients::with_names(None, names).unwrap();
+    let without_localhost = Clients::with_names(None, names, by_number()).unwrap();
     let localhost = url("http://localhost:9000/");
     let found = without_localhost.for_sign_in(&localhost, false, &localhost);
     assert!(found.await.is_err());
@@ -313,7 +318,7 @@ async fn is_refused_when_connecting(server: &str, leads_to_by_then: &[&str]) -> 
         };
         Box::pin(ready(Ok(found.clone())))
     });
-    let clients = Clients::with_names(None, look_up).unwrap();
+    let clients = Clients::with_names(None, look_up, by_number()).unwrap();
     let address = url("https://sign-in.example/");
     let answered_at_home = server.contains("192.168.1.5");
     let server = url(server);
