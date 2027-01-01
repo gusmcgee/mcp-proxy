@@ -322,9 +322,6 @@ test("logins are added from those that aren't in the profile yet, and the others
   const [request, body] = sent(backend, "PUT")[0]!;
   expect(request).toBe("PUT /api/profiles/id-of-work/logins");
   expect(new Set((body as { logins: number[] }).logins)).toEqual(new Set(ids));
-
-  await button(page, "Add logins").click();
-  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
 });
 
 test("a login is taken out of this profile only, after a question", async ({ page }) => {
@@ -345,6 +342,19 @@ test("a login is taken out of this profile only, after a question", async ({ pag
   release();
 });
 
+test("logins picked before Cancel aren't picked any more", async ({ page }) => {
+  await fake(page, SAMPLE);
+  await page.goto("/profiles/id-of-work");
+  for (const opens of ["Add logins", "New profile"]) {
+    await button(page, opens).click();
+    await box(page, "mail_home").check();
+    await button(page, "Cancel").click();
+    await button(page, opens).click();
+    await expect(box(page, "mail_home")).not.toBeChecked();
+    await button(page, "Cancel").click();
+  }
+});
+
 test("a new profile starts with the logins picked for it", async ({ page }) => {
   const backend = await fake(page, SAMPLE);
   await page.goto("/");
@@ -359,9 +369,6 @@ test("a new profile starts with the logins picked for it", async ({ page }) => {
   expect(sent(backend, "POST")).toEqual([
     ["POST /api/profiles", { name: "trip", logins: [login("calendar_home").id] }],
   ]);
-
-  await button(page, "New profile").click();
-  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
 });
 
 test("a list of logins longer than the window scrolls, and the buttons stay in sight", async ({ page }) => {
