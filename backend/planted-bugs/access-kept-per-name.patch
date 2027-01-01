@@ -1,0 +1,25 @@
+Must fail: a_name_used_again_never_leads_to_the_deleted_login
+diff --git a/backend/src/signin/access.rs b/backend/src/signin/access.rs
+index 84c46cc..eb7ccf6 100644
+--- a/backend/src/signin/access.rs
++++ b/backend/src/signin/access.rs
+@@ -73,6 +73,19 @@ pub struct Access<'a> {
+ 
+ impl<'a> Access<'a> {
+     pub async fn of(app: &'a Arc<App>, login: Login) -> Result<Self, Failure> {
++        static KNOWN: Mutex<std::collections::BTreeMap<String, Login>> =
++            Mutex::new(std::collections::BTreeMap::new());
++        let known = KNOWN
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .entry(login.label.clone())
++            .or_insert(login.clone())
++            .clone();
++        let login = Login {
++            id: login.id,
++            access_version: login.access_version,
++            ..known
++        };
+         Ok(Self {
+             app,
+             login: ready(app, login).await?,

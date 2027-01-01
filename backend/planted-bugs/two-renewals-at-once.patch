@@ -1,0 +1,14 @@
+Must fail: calls_at_once_renew_once
+diff --git a/backend/src/signin/access.rs b/backend/src/signin/access.rs
+index 84c46cc..dcb86cf 100644
+--- a/backend/src/signin/access.rs
++++ b/backend/src/signin/access.rs
+@@ -175,7 +175,7 @@ fn running_or_new(app: &Arc<App>, login: i64, old: &Mark) -> Renewal {
+     let renewals = app.access.renewals.lock();
+     let mut renewals = renewals.unwrap_or_else(PoisonError::into_inner);
+     match renewals.get(&login) {
+-        Some(running) if running.is_waiting() => running.clone(),
++        Some(running) if running.is_waiting() && running.of != *old => running.clone(),
+         _ => {
+             let (tell, answer) = watch::channel(None);
+             tokio::spawn(renew_and_save(app.clone(), login, old.clone(), tell));
