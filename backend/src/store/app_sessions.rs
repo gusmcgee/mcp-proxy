@@ -36,6 +36,17 @@ impl Store {
         Ok(used.rows_affected() == 1)
     }
 
+    pub async fn still_lets_in(&self, caller: &Caller) -> anyhow::Result<bool> {
+        let lets_in = sqlx::query_scalar(
+            "select exists (select from app_access where id::text = $1)
+               or exists (select from app_keys where 'key-' || encode(hash, 'hex') = $1)",
+        )
+        .bind(&caller.0)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(lets_in)
+    }
+
     pub async fn delete_expired_app_sessions(&self) -> anyhow::Result<()> {
         sqlx::query("delete from app_sessions where last_used_at <= $1")
             .bind(a_week_ago())

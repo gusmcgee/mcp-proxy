@@ -200,35 +200,37 @@ async fn an_answer_that_is_no_yes_does_nothing() {
     assert_eq!(server.deleted().await, [""; 0]);
 }
 
+const WAYS_TO_FORBID_A_CALL: [(&str, &str); 4] = [
+    (
+        "delete from tool_switches using logins where id = login_id and label = 'LOGIN'",
+        "is switched off in this profile",
+    ),
+    (
+        "delete from profile_logins using logins where id = login_id and label = 'LOGIN'",
+        "No single login has a tool called",
+    ),
+    (
+        "delete from logins where label = 'LOGIN'",
+        "No single login has a tool called",
+    ),
+    (
+        "delete from logins where label = 'LOGIN';
+         update logins set label = 'LOGIN' where label = 'spare-LOGIN'",
+        "was deleted, so nothing was done",
+    ),
+];
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_does_nothing_once_the_call_isnt_allowed_anymore() {
     let mut random = random();
-    for (change, why) in [
-        (
-            "delete from tool_switches using logins where id = login_id and label = 'LOGIN'",
-            "is switched off in this profile",
-        ),
-        (
-            "delete from profile_logins using logins where id = login_id and label = 'LOGIN'",
-            "No single login has a tool called",
-        ),
-        (
-            "delete from logins where label = 'LOGIN'",
-            "No single login has a tool called",
-        ),
-        (
-            "delete from logins where label = 'LOGIN';
-             update logins set label = 'LOGIN' where label = 'spare'",
-            "was deleted, so nothing was done",
-        ),
-    ] {
+    for (change, why) in WAYS_TO_FORBID_A_CALL {
         let server = TestServer::asking(&["work", "home"]).await;
-        let names = ["work", "home", "spare"];
+        let names = ["work", "home", "spare-work", "spare-home"];
         let mut logins = logins(&names[..2]);
-        logins.push(Login {
-            label: "spare",
+        logins.extend(names[2..].iter().map(|label| Login {
+            label,
             account: "work",
-        });
+        }));
         let proxy = Proxy::start(&server, &logins, &names).await;
         let mut calls = [0, 1].map(|one| Call::new(names[one], "delete", names[one]));
         random.shuffle(&mut calls);
@@ -653,6 +655,116 @@ async fn a_server_that_isnt_ready_is_called_again() {
         take_states_and_answers(&server),
         [(json!("from before"), json!(null))]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_more_is_sent_once_the_call_isnt_allowed_anymore() {
+    let server = ScriptedServer::start().await;
+    let slow = format!("{}?slow", server.url);
+    let mut cases = Vec::new();
+    for (way, url) in [("waits", &server.url), ("slow", &slow)] {
+        cases.push((format!("{way}-ok"), url, None));
+        for (number, change) in WAYS_TO_FORBID_A_CALL.into_iter().enumerate() {
+            cases.push((format!("{way}-{number}"), url, Some(change)));
+        }
+    }
+    let labels = cases.iter().flat_map(|(label, url, _)| {
+        [label.clone(), format!("spare-{label}")].map(|label| (label, *url))
+    });
+    let logins: Vec<_> = labels
+        .map(|(label, url)| json!({ "label": label, "url": url, "key": key_of("work") }))
+        .collect();
+    let names: Vec<_> = logins.iter().map(|login| &login["label"]).collect();
+    let profile = json!({ "id": PROFILE, "logins": names, "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
+    proxy.turn_on("send");
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    assert_eq!(app.tools().await.len(), logins.len());
+
+    let (proxy, app, server) = (&proxy, &app, &server);
+    let sent = |text: &str| {
+        let calls = server.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|call| call["arguments"]["text"] == text)
+            .count()
+    };
+    join_all(cases.iter().map(async |(label, url, change)| {
+        let later = json!({ "resultType": "input_required", "requestState": label });
+        let done =
+            json!({ "resultType": "complete", "content": [{ "type": "text", "text": label }] });
+        let is_slow = **url == slow;
+        let mut answers = vec![later; if is_slow { 0 } else { 8 }];
+        answers.push(done);
+        let text = json!(answers).to_string();
+        let mut call = app.begin(&Call::new(label, "send", &text)).await;
+        if is_slow {
+            sleep(Duration::from_millis(300)).await;
+        } else {
+            while sent(&text) == 0 {
+                sleep(Duration::from_millis(10)).await;
+            }
+        }
+        if let Some((change, _)) = change {
+            proxy.sql(&change.replace("LOGIN", label));
+        }
+        let end = call.next().await.unwrap();
+        let Some((change, why)) = change else {
+            assert!(end["result"].is_object(), "{label}: {end}");
+            assert_eq!(sent(&text), answers.len());
+            return;
+        };
+        let refusal = end["error"]["message"].as_str().unwrap_or_default();
+        assert!(refusal.contains(why), "{label}, {change}: {end}");
+        assert!(sent(&text) < answers.len(), "{label}, {change}");
+    }))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_more_is_sent_for_an_app_that_was_removed() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let token = key_of("token");
+    proxy.sql(&format!(
+        "with access as (
+           insert into app_access (app_id, name, profile_id, connected_at, ends_at, code_hash, returns_to, challenge)
+           values ('app', 'signed in', '{PROFILE}', now(), now() + interval '1 day', '', '', '') returning id
+         )
+         insert into app_tokens (hash, access_id, ends_at)
+         select sha256('{token}'), id, now() + interval '1 hour' from access"
+    ));
+    let key = proxy.key_for(&proxy.url());
+    let renewed = "update app_tokens set ends_at = now()";
+    let without_key = format!("delete from app_keys where hash = sha256('{key}')");
+    for (app_key, change, goes_on) in [
+        (&token, renewed, true),
+        (&token, "delete from app_access", false),
+        (&key, &without_key, false),
+    ] {
+        proxy.sql("update app_tokens set ends_at = now() + interval '1 hour'");
+        let app = OldApp::open(&proxy, app_key).await;
+        let later = json!({ "resultType": "input_required", "requestState": change });
+        let mut answers = vec![later; 8];
+        answers.push(json!({ "resultType": "complete", "content": [] }));
+        let mut call = app
+            .begin(&Call::new("work", "send", &json!(answers).to_string()))
+            .await;
+        while server.calls.lock().unwrap().is_empty() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        proxy.sql(change);
+        let end = call.next().await.unwrap();
+        let sent = take_states_and_answers(&server).len();
+        if goes_on {
+            assert!(end["result"].is_object(), "{change}: {end}");
+            assert_eq!(sent, answers.len(), "{change}");
+        } else {
+            let refusal = "This app was disconnected, so nothing was done.";
+            assert_eq!(end["error"]["message"], refusal, "{change}: {end}");
+            assert!(sent < answers.len(), "{change}");
+        }
+    }
 }
 
 #[tokio::test]
