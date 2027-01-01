@@ -223,7 +223,8 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
              It can have up to 2 MB on 64 pages. {state}"
         ),
         Failure::ListBrokeOff => format!(
-            "The login {name:?} didn't work, because its server's list of tools broke off or is longer than 2 MB. {state}"
+            "{unreachable} The login works again when its server does, \
+             unless the server's list of tools is longer than 2 MB. {state}"
         ),
         Failure::Unusable => return unusable(app, login),
     })

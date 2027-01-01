@@ -19,6 +19,7 @@ const MOST_PAGES: usize = 64;
 enum Sent {
     AsJson,
     AsEvent,
+    WithoutAnEnd,
 }
 
 #[derive(Clone, Debug)]
@@ -100,11 +101,14 @@ impl Server {
             _ => return StatusCode::ACCEPTED.into_response(),
         };
         let answer = json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
-        if method == "tools/list" && list.sent == Sent::AsEvent {
-            let events = [("content-type", "text/event-stream")];
-            return (events, format!("data: {answer}\n\n")).into_response();
+        let events = [("content-type", "text/event-stream")];
+        match list.sent {
+            Sent::AsEvent if method == "tools/list" => {
+                (events, format!("data: {answer}\n\n")).into_response()
+            }
+            Sent::WithoutAnEnd if method == "tools/list" => (events, "data: ").into_response(),
+            _ => Json(answer).into_response(),
         }
-        Json(answer).into_response()
     }
 }
 
@@ -151,6 +155,17 @@ fn just_too_long(sent: Sent, pages: usize) -> List {
         page,
         ..SHORT
     }
+}
+
+const NOT_REACHED: &str = "This server can't be reached. Check the address, that the server is running, \
+                           and that its list of tools isn't longer than 2 MB.";
+
+fn login_not_reached(proxy: &Proxy) -> String {
+    format!(
+        "The server of the login \"work\" can't be reached. The login works again when its server does, \
+         unless the server's list of tools is longer than 2 MB. Its state is in the dashboard, at {}/logins.",
+        proxy.dashboard()
+    )
 }
 
 const IN_BOTH_WAYS: [Sent; 2] = [Sent::AsJson, Sent::AsEvent];
@@ -204,8 +219,7 @@ async fn a_list_is_read_up_to_its_limit_and_refused_above() {
         let checked = check().await;
         assert_eq!(checked.status, 422, "{list:?}: {checked:?}");
         let why = if list.may_have_broken_off() {
-            "This server's list of tools can't be reached in full. \
-             It broke off, or it's longer than the 2 MB that can be used here."
+            NOT_REACHED
         } else {
             "This server's list of tools is too long to be used here. \
              It can have up to 2 MB on 64 pages. Check if the server can offer fewer tools."
@@ -226,15 +240,12 @@ async fn the_saved_list_stays_when_the_new_one_is_too_long() {
     assert_eq!(proxy.tools().await, ["work__send"]);
     let saved = Proxy::list_tools(&proxy.url(), APP_KEY).await.message;
 
-    let refused = |why: &str| {
-        let dashboard = proxy.dashboard();
-        format!(
-            "The login \"work\" didn't work, because its server's list of tools {why} \
-             Its state is in the dashboard, at {dashboard}/logins."
-        )
-    };
-    let too_long = refused("is too long. It can have up to 2 MB on 64 pages.");
-    let too_long_or_broken_off = refused("broke off or is longer than 2 MB.");
+    let too_long = format!(
+        "The login \"work\" didn't work, because its server's list of tools is too long. \
+         It can have up to 2 MB on 64 pages. Its state is in the dashboard, at {}/logins.",
+        proxy.dashboard()
+    );
+    let too_long_or_broken_off = login_not_reached(&proxy);
     for list in &too_long_lists() {
         server.set(list);
         let why = if list.may_have_broken_off() {
@@ -260,6 +271,33 @@ async fn the_saved_list_stays_when_the_new_one_is_too_long() {
 
     let call = proxy.call(&Call::new("work", "send", "hello")).await;
     assert_eq!(call.message["error"]["message"], too_long, "{call:?}");
+    assert_eq!(*server.calls.lock().unwrap(), 0);
+
+    server.set(&SHORT);
+    let call = proxy.call(&Call::new("work", "send", "hello")).await;
+    assert!(call.worked(), "{call:?}");
+}
+
+#[tokio::test]
+async fn a_server_that_cuts_off_its_list_cant_be_reached() {
+    let server = Server::start().await;
+    let login = json!({ "label": "work", "url": server.url, "key": key_of("work") });
+    let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await;
+    assert_eq!(proxy.tools().await, ["work__send"]);
+
+    server.set(&List {
+        sent: Sent::WithoutAnEnd,
+        ..SHORT
+    });
+    let call = proxy.call(&Call::new("work", "send", "hello")).await;
+    let message = &call.message["error"]["message"];
+    assert_eq!(message, &login_not_reached(&proxy), "{call:?}");
+    assert!(proxy.holds("exists (select from logins where problem = 'no_answer')"));
+    let body = json!({ "url": server.url });
+    let me = proxy.signed_in().await;
+    let checked = me.api("POST", "/api/logins/check", &body).await;
+    assert_eq!(checked.message["error"], NOT_REACHED, "{checked:?}");
     assert_eq!(*server.calls.lock().unwrap(), 0);
 
     server.set(&SHORT);
