@@ -12,7 +12,7 @@ use crate::{
     signin::flow::SignIns,
     store::{Login, LoginProblem, Store},
     tools::ToolLists,
-    upstream::Clients,
+    upstream::{Clients, NAME},
 };
 use axum::{
     Json, Router,
@@ -114,7 +114,7 @@ pub fn router(app: Arc<App>) -> Router {
 
 pub fn description() -> OpenApi {
     let mut description = routes(|routes| routes).into_openapi();
-    description.info = Info::new("mcp-proxy", env!("CARGO_PKG_VERSION"));
+    description.info = Info::new(NAME, env!("CARGO_PKG_VERSION"));
     description
 }
 

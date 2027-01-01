@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { fake } from "./fake";
 
 for (const { address, heading } of [
-  { address: "/", heading: "mcp-proxy" },
+  { address: "/", heading: "MCP Trunk" },
   { address: "/no/such/page", heading: "There's no page here" },
 ]) {
   test(`${address} loads with its look and without a complaint`, async ({ page }, { project }) => {
@@ -47,5 +47,5 @@ test("the header's name and button sit on one line", async ({ page }) => {
     const { y, height } = (await page.getByRole(role, { name }).boundingBox())!;
     return y + height / 2;
   };
-  expect(Math.abs((await middle("link", "mcp-proxy")) - (await middle("button", "Sign out")))).toBeLessThanOrEqual(1);
+  expect(Math.abs((await middle("link", "MCP Trunk")) - (await middle("button", "Sign out")))).toBeLessThanOrEqual(1);
 });

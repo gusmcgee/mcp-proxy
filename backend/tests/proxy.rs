@@ -195,7 +195,7 @@ async fn web_pages_are_refused() {
 }
 
 fn running_version() -> Value {
-    json!({ "name": "mcp-proxy", "version": env!("CARGO_PKG_VERSION") })
+    json!({ "name": "mcp-trunk", "title": "MCP Trunk", "version": env!("CARGO_PKG_VERSION") })
 }
 
 #[tokio::test]

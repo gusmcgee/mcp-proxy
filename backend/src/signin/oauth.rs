@@ -7,7 +7,7 @@ pub use access::{Answer, Asked, Once, SignIn, Tokens, exchange, renew};
 pub use account::Account;
 pub use finding::discover;
 
-use crate::upstream::{Clients, own_name};
+use crate::upstream::{Clients, NAME};
 use axum::http::{
     StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
@@ -88,7 +88,7 @@ pub async fn register(
         SecretIn::Form => "client_secret_post",
     };
     let about_us = json!({
-        "client_name": own_name().name,
+        "client_name": NAME,
         "redirect_uris": [back.as_str()],
         "application_type": if on_this_computer { "native" } else { "web" },
         "grant_types": ["authorization_code", "refresh_token"],

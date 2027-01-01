@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="560" height="233" viewBox="0 0 476 198" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="15">
   <g fill="#0d161b" font-weight="600" text-anchor="middle">
     <text x="50" y="20">Your app</text>
-    <text x="238" y="20">mcp-proxy</text>
+    <text x="238" y="20">MCP Trunk</text>
     <text x="426" y="20">MCP server</text>
   </g>
   <path d="M50 32v160M426 32v160" stroke="#7d8d96" stroke-width="2"/>

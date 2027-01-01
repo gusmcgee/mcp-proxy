@@ -36,7 +36,7 @@ async fn the_app_registers_as_what_it_is() {
             assert_eq!(asked.headers[header], "application/json");
         }
         let expected = json!({
-            "client_name": "mcp-proxy",
+            "client_name": "MCP Trunk",
             "redirect_uris": [back],
             "application_type": kind,
             "grant_types": ["authorization_code", "refresh_token"],
