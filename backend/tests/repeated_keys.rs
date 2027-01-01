@@ -72,12 +72,17 @@ async fn an_app_never_gets_a_key_that_the_server_repeats() {
 }
 
 #[tokio::test]
-async fn a_key_as_short_as_a_word_isnt_cut_out_of_answers() {
-    let server = ScriptedServer::start().await;
-    let proxy = proxy_for(&server, "project").await;
-    let found = answer(&proxy, &done("A project", &json!({}))).await;
-    let text = &found.message["result"]["content"][0]["text"];
-    assert_eq!(text, "A project", "{found:?}");
+async fn a_short_key_and_a_keys_prefix_arent_cut_out_of_answers() {
+    for (key, text) in [
+        ("project", "A project"),
+        ("Signature made-up-key-work", "Signature missing"),
+    ] {
+        let server = ScriptedServer::start().await;
+        let proxy = proxy_for(&server, key).await;
+        let found = answer(&proxy, &done(text, &json!({}))).await;
+        let shown = &found.message["result"]["content"][0]["text"];
+        assert_eq!(shown, text, "{found:?}");
+    }
 }
 
 #[tokio::test]

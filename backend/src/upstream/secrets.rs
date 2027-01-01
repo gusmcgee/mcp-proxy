@@ -36,7 +36,7 @@ impl<T> HidesSecrets<T> {
             }
         };
         let saved = saved.into_iter().map(ExposeSecret::expose_secret);
-        let parts = saved.flat_map(|key| [key].into_iter().chain(key.split_whitespace()));
+        let parts = saved.flat_map(|key| [key].into_iter().chain(without_prefix(key)));
         let key = in_every_form(parts, SHORTEST_KEY);
 
         let in_path = url.path_segments().into_iter().flatten();
@@ -50,6 +50,11 @@ impl<T> HidesSecrets<T> {
             key,
         }
     }
+}
+
+fn without_prefix(key: &str) -> Option<&str> {
+    let (_, rest) = key.trim().split_once(char::is_whitespace)?;
+    Some(rest.trim_start())
 }
 
 fn in_every_form<'a>(parts: impl Iterator<Item = &'a str>, shortest: usize) -> Vec<String> {
