@@ -1,8 +1,9 @@
 use crate::{
+    api::App,
     store::{Login, Route},
     upstream::{
-        Clients, Connection, connect_for_one_call, explain_failure, failed, learn_headers,
-        never_connected, unanswered,
+        Connection, Failure, connect_for_one_call, explain_failure, learn_headers, never_connected,
+        unanswered, unusable,
     },
 };
 use rmcp::{
@@ -26,7 +27,7 @@ pub fn capabilities_without_an_app() -> ClientCapabilities {
 }
 
 pub async fn call(
-    clients: &Clients,
+    app: &App,
     route: Route,
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
@@ -44,19 +45,27 @@ pub async fn call(
         .is_some_and(|elicitation| elicitation.supports_form());
 
     let login = &route.login;
-    let connection = connect_for_one_call(clients, login).await?;
-    if route.wants_headers {
-        learn_headers(&connection, login).await?;
-    }
+    let connect = async {
+        let connection = connect_for_one_call(&app.clients, login).await?;
+        if route.wants_headers {
+            learn_headers(&connection).await?;
+        }
+        Ok(connection)
+    };
+    let connection = match connect.await {
+        Ok(connection) => connection,
+        Err(failure) => return Err(explain_failure(app, login, &failure).await),
+    };
     let mut times_not_ready = 0;
     loop {
         if context.ct.is_cancelled() {
             return Err(explain(login, "isn't needed anymore"));
         }
-        let mut wanted = match send_once(&connection, login, call.clone(), shows_forms).await? {
+        let mut wanted = match send_once(app, &connection, login, call.clone(), shows_forms).await?
+        {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
-            _ => return Err(failed(login)),
+            _ => return Err(unusable(app, login)),
         };
         let forms = labeled_forms(&mut wanted, login)?;
         if !forms.is_empty() && !shows_forms {
@@ -67,7 +76,7 @@ pub async fn call(
         }
         if forms.is_empty() {
             if times_not_ready == MAX_TIMES_NOT_READY {
-                return Err(failed(login));
+                return Err(unusable(app, login));
             }
             times_not_ready += 1;
             sleep(PAUSE_WHEN_NOT_READY).await;
@@ -80,6 +89,7 @@ pub async fn call(
 }
 
 async fn send_once(
+    app: &App,
     connection: &Connection,
     login: &Login,
     call: CallToolRequestParams,
@@ -100,14 +110,18 @@ async fn send_once(
             .await?;
         sent.await_response().await
     };
-    match answer.await {
+    let answer = answer.await;
+    if answer.is_ok() {
+        app.report(login, None).await;
+    }
+    match answer {
         Ok(ServerResult::CallToolResult(result)) => Ok(result.into()),
         Ok(ServerResult::InputRequiredResult(wanted)) => Ok(wanted.into()),
         // rmcp reads a tool's result that has no `content` as one of these.
         Ok(ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_)) => {
             Ok(CallToolResult::success(Vec::new()).into())
         }
-        Ok(ServerResult::CreateTaskResult(_)) => Err(failed(login)),
+        Ok(ServerResult::CreateTaskResult(_)) => Err(unusable(app, login)),
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {
@@ -121,10 +135,15 @@ async fn send_once(
         }
         Err(ServiceError::McpError(error)) => Err(error),
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
-            Err(explain_failure(login, &error.into()))
+            Err(explain_failure(app, login, &error.into()).await)
         }
-        Err(error) if error.auth_challenge().is_some() => Err(failed(login)),
-        Ok(_) | Err(_) => Err(unanswered(login)),
+        Ok(_) => Err(unanswered(app, login, &Failure::Unusable).await),
+        Err(error) => Err(match error.into() {
+            refused @ (Failure::SignIn | Failure::NeedsMoreAccess) => {
+                explain_failure(app, login, &refused).await
+            }
+            failure => unanswered(app, login, &failure).await,
+        }),
     }
 }
 

@@ -3,7 +3,7 @@ use crate::{
     clock,
     proxy::failed_before_any_call,
     store::{Found, Login, Route},
-    upstream,
+    upstream::{self, explain_failure},
 };
 use futures_util::{
     FutureExt,
@@ -90,8 +90,14 @@ fn read_in_the_background(app: &Arc<App>, login: Login) {
 }
 
 async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
-    let tools = upstream::list(&app.clients, &login).await?;
-    let saved = app.store.save_tools(login.id, &tools).await;
+    let tools = match upstream::tools(&app.clients, &login.url, &login.credential).await {
+        Ok(tools) => tools,
+        Err(failure) => return Err(explain_failure(&app, &login, &failure).await),
+    };
+    let saved = app
+        .store
+        .save_tools(login.id, login.access_version, &tools)
+        .await;
     saved.map_err(failed_before_any_call)
 }
 

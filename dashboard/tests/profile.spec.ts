@@ -78,7 +78,7 @@ test("logins with a problem come first, then by name, and those of one server st
 });
 
 test("accounts and problems that no login has take no column", async ({ page }) => {
-  await fake(page, oneMail(undefined, { account: undefined, problem: undefined }));
+  await fake(page, oneMail(undefined, { account: undefined, problem: null }));
   await page.goto("/");
   await expect(row(page, "mail_home")).toContainText("7 of 7");
   await expect(profile(page, "general").getByText("Server", { exact: true })).toBeVisible();

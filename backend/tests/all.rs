@@ -12,6 +12,7 @@ mod localhost;
 mod logins;
 mod oauth;
 mod password;
+mod problems;
 mod profiles;
 mod prompts;
 mod proxy;

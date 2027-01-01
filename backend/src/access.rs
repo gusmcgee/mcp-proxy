@@ -1,7 +1,7 @@
 use crate::{
     api::{
         App, Problem,
-        apps::{Approval, ConnectedApp, ProfileLogin},
+        apps::{Approval, ConnectedApp},
     },
     http::unavailable,
     store::{Profile, access::TOKEN_LASTS, hash},
@@ -91,15 +91,12 @@ pub async fn asked(app: &App, query: &str) -> Result<Approval, Problem> {
     let request = checked(app, query).await?;
     let apps = app.store.connected(&request.profile.id).await?;
     let can_change = app.store.can_change(&request.profile.id).await?;
-    let logins = app.store.logins(&request.profile.id).await?.into_iter();
     Ok(Approval {
         name: free_name(&request.claimed_name, &apps),
         says: request.claimed_name,
         profile: request.profile.name,
         returns_to: request.browser_returns_to.into(),
-        logins: logins
-            .map(|login| ProfileLogin { name: login.label })
-            .collect(),
+        logins: app.store.logins_to_approve(&request.profile.id).await?,
         can_change,
     })
 }

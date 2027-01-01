@@ -54,9 +54,12 @@ async fn a_server_on_localhost_works_like_any_other() {
              and not only on [::1]."
         );
         let reply = proxy.call(&call).await;
-        let message =
-            format!("The server of the login {login:?} can't be reached. {nothing_answers}");
+        let state = format!("Its state is in the dashboard, at {}.", proxy.dashboard());
+        let message = format!(
+            "The server of the login {login:?} can't be reached. {nothing_answers} {state}"
+        );
         assert_eq!(reply.message["error"]["message"], message, "{reply:?}");
+        assert!(proxy.holds("exists (select from logins where problem = 'no_answer')"));
         let again = json!({ "url": server.url(), "name": "again", "profile": PROFILE });
         let refused = me.api("POST", "/api/servers", &again).await;
         assert_eq!(refused.message["error"], nothing_answers, "{refused:?}");
@@ -64,6 +67,7 @@ async fn a_server_on_localhost_works_like_any_other() {
         server.come_back();
         let reply = proxy.call(&call).await;
         assert!(reply.worked(), "{login}: {reply:?}");
+        assert!(proxy.holds("not exists (select from logins where problem is not null)"));
     }
 }
 
@@ -105,7 +109,9 @@ async fn a_server_on_localhost_that_answers_502_itself_isnt_called_silent() {
     let reply = proxy.call(&Call::new("work", "search", "invoice")).await;
     let message = "No single login has a tool called \"work__search\". \
                    The server of the login \"work\" can't be reached.";
-    assert_eq!(reply.message["error"]["message"], message, "{reply:?}");
+    let said = reply.message["error"]["message"].as_str().unwrap();
+    assert!(said.starts_with(message), "{reply:?}");
+    assert!(!said.contains("Nothing answers"), "{reply:?}");
 
     let again = json!({ "url": url, "name": "again", "profile": PROFILE });
     let me = proxy.signed_in().await;
@@ -137,6 +143,7 @@ async fn finding_out_if_anything_is_there_takes_no_extra_time() {
         url: url.clone(),
         credential: Credential::Open,
         tools_read: true,
+        access_version: 0,
     };
 
     let started = Instant::now();

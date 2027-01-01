@@ -5,6 +5,7 @@ type Schema = {
   $ref?: string;
   type?: string | string[];
   enum?: unknown[];
+  oneOf?: Schema[];
   items?: Schema;
   properties?: Record<string, Schema>;
   required?: string[];
@@ -30,6 +31,7 @@ const SIMPLE: Record<string, string> = {
 
 function written(schema: Schema): string {
   if (schema.$ref) return schema.$ref.replace("#/components/schemas/", "");
+  if (schema.oneOf) return schema.oneOf.map(written).join(" | ");
   if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
   const types = [schema.type].flat().map((type) => {
     if (type === "array" && schema.items) return `Array<${written(schema.items)}>`;
