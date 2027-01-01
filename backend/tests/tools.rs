@@ -375,17 +375,24 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
 async fn a_name_that_two_logins_share_is_not_offered() {
     let database = empty_database().await;
     let store = open(&database).await;
+    let mut last = 0;
     for (label, name) in [("a_", "x"), ("a", "_x")] {
-        let login = add_login(&store, label).await;
-        store
-            .save_tools(login, &[reads(name), reads("own")])
-            .await
-            .unwrap();
+        last = add_login(&store, label).await;
+        let tools = [reads(name), reads("own")];
+        store.save_tools(last, &tools).await.unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "one", &["a"]).await;
     assert_eq!(offered(&store, "both").await, ["a__own", "a___own"]);
     assert_eq!(offered(&store, "one").await, ["a___x", "a__own"]);
+    assert_eq!(store.shared_names("both").await.unwrap(), ["a___x"]);
+
+    store.save_tools(last, &[reads("own")]).await.unwrap();
+    assert_eq!(
+        offered(&store, "both").await,
+        ["a__own", "a___own", "a___x"]
+    );
+    assert!(store.shared_names("both").await.unwrap().is_empty());
 }
 
 #[tokio::test]
