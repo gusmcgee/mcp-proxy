@@ -29,6 +29,8 @@ The real app will hold sign-ins and keys, so treat every key here as real. Look 
 
 Say who could do what. A weakness nobody could use is not a finding.
 
+Lock files are too long to show. Below the change is a list of every library that one newly names or takes from another place than before, and where it comes from.
+
 The sources of all Rust libraries are in `libraries/<name>/`. When what a change does depends on how a library behaves, read it there instead of guessing.
 
 Be sure of every finding: follow it through the code, step by step, from what someone does to what goes wrong. Always fill in `file` and `line_text` with the line that causes the problem, copied exactly without the `+` in front. Fill in `rule` with the sentence of the design or of CLAUDE.md it breaks, copied exactly, whenever there is one, and otherwise leave it empty.
