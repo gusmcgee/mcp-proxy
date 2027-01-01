@@ -1,7 +1,7 @@
 use super::{App, Body, Problem, Refusal, Shared, refused};
 use crate::{
     check,
-    store::{Credential, Effect, NewLogin as Saved, NotAdded, Store},
+    store::{Credential, Effect, LoginProblem, NewLogin as Saved, NotAdded, Store},
     tools,
     upstream::{self, Failure},
 };
@@ -24,6 +24,8 @@ pub struct Login {
     pub server: String,
     pub kind: Kind,
     pub note: String,
+    #[schema(required)]
+    pub problem: Option<LoginProblem>,
     pub tools: Vec<Tool>,
 }
 
@@ -102,7 +104,7 @@ async fn check_server(
     let url = check::address(&app.addresses, &asked.url).map_err(refused)?;
     let (needs, tools) = match upstream::tools(&app.clients, &url, &Credential::Open).await {
         Ok(tools) => (Needs::Nothing, Some(shown(&tools)?)),
-        Err(Failure::SignIn) => (Needs::Key, None),
+        Err(Failure::SignIn | Failure::NeedsMoreAccess) => (Needs::Key, None),
         Err(failure) => {
             let why = check::why_not(&app.clients, &url, &Credential::Open, &failure);
             return Err(refused(why));
@@ -154,7 +156,7 @@ pub(super) async fn add(app: &App, new: NewLogin) -> Result<Login, Problem> {
             NotAdded::ProfileGone => "This profile is gone. Reload the page.",
         })
     })?;
-    save_tools(app, id, &tools).await;
+    save_tools(app, id, 0, &tools).await;
     shown_login(app, id).await
 }
 
@@ -176,7 +178,7 @@ async fn change_login(
     let key = change.key.map(usable_key).transpose()?;
     let mut tools = None;
     if url.is_some() || key.is_some() {
-        let credential = match (key.clone(), login.credential) {
+        let credential = match (key.clone(), login.credential.clone()) {
             (Some(key), Credential::Key { header, .. }) => Credential::Key { header, key },
             (Some(key), Credential::Open) => Credential::Key { header: None, key },
             (None, as_before) => as_before,
@@ -185,12 +187,12 @@ async fn change_login(
         let found = check::tools(&app.clients, url, &credential).await;
         tools = Some(found.map_err(refused)?);
     }
-    let changed = (app.store).change_login(id, note.as_deref(), url.as_ref(), key.as_ref());
-    if !changed.await? {
-        return Err(gone());
-    }
+    let changed = (app.store).change_login(&login, note.as_deref(), url.as_ref(), key.as_ref());
+    let access_version = changed
+        .await?
+        .ok_or_else(|| refused("This login was changed or deleted meanwhile. Reload the page."))?;
     if let Some(tools) = tools {
-        save_tools(&app, id, &tools).await;
+        save_tools(&app, id, access_version, &tools).await;
     }
     Ok(Json(shown_login(&app, id).await?))
 }
@@ -204,8 +206,8 @@ async fn delete_login(State(app): Shared, Path(id): Path<i64>) -> Result<StatusC
     }
 }
 
-async fn save_tools(app: &App, login: i64, tools: &[model::Tool]) {
-    if let Err(error) = app.store.save_tools(login, tools).await {
+async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::Tool]) {
+    if let Err(error) = app.store.save_tools(login, access_version, tools).await {
         tracing::warn!(
             "The tools of a login can't be saved, so the first call reads them: {error:#}"
         );

@@ -5,7 +5,11 @@ mod profiles;
 mod tools;
 
 use crate::{
-    http::asks_for, settings::Addresses, store::Store, tools::ToolLists, upstream::Clients,
+    http::asks_for,
+    settings::Addresses,
+    store::{Login, LoginProblem, Store},
+    tools::ToolLists,
+    upstream::Clients,
 };
 use axum::{
     Json, Router,
@@ -31,6 +35,14 @@ pub struct App {
     pub addresses: Addresses,
     pub password: password::Password,
     pub lists: ToolLists,
+}
+
+impl App {
+    pub async fn report(&self, login: &Login, problem: Option<LoginProblem>) {
+        if let Err(error) = self.store.report(login, problem).await {
+            tracing::warn!("What is wrong with a login can't be saved: {error:#}");
+        }
+    }
 }
 
 pub type Shared = State<Arc<App>>;

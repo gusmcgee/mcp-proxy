@@ -91,7 +91,7 @@ impl ServerHandler for Proxy {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let found = tools::find(&self.app, profile(&context)?, &request.name).await?;
-        prompts::call(&self.app.clients, found, request, context).await
+        prompts::call(&self.app, found, request, context).await
     }
 }
 

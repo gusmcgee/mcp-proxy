@@ -7,7 +7,7 @@ use crate::{
 };
 use reqwest::header::HeaderValue;
 use rmcp::{
-    ErrorData, RoleClient,
+    RoleClient,
     model::{ClientConfig, Implementation, ProtocolVersion, Tool},
     service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
@@ -20,19 +20,15 @@ use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
-pub use failure::{Failure, explain_failure, failed, never_connected, nothing_answers, unanswered};
+pub use failure::{
+    Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
+};
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
 pub type Connection = RunningService<RoleClient, ClientConfig>;
-
-pub async fn list(clients: &Clients, login: &Login) -> Result<Vec<Tool>, ErrorData> {
-    tools(clients, &login.url, &login.credential)
-        .await
-        .map_err(|failure| explain_failure(login, &failure))
-}
 
 pub async fn tools(
     clients: &Clients,
@@ -54,26 +50,18 @@ pub async fn tools(
 }
 
 // rmcp repeats parameters as headers only for tools that it has listed on the same connection.
-pub async fn learn_headers(connection: &Connection, login: &Login) -> Result<(), ErrorData> {
-    let failure = match timeout(PATIENCE, connection.list_all_tools()).await {
-        Ok(Ok(_)) => return Ok(()),
-        Ok(Err(error)) => error.into(),
-        Err(_) => Failure::Unreachable,
-    };
-    Err(explain_failure(login, &failure))
+pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
+    match timeout(PATIENCE, connection.list_all_tools()).await {
+        Ok(listed) => Ok(listed.map(|_| ())?),
+        Err(_) => Err(Failure::Unreachable),
+    }
 }
 
-pub async fn connect_for_one_call(
-    clients: &Clients,
-    login: &Login,
-) -> Result<Connection, ErrorData> {
+pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Connection, Failure> {
     let deadline = Instant::now() + PATIENCE;
     match open(clients, &login.url, &login.credential).await {
         Ok(connection) => Ok(connection),
-        Err(failure) => {
-            let failure = look_closer(clients, &login.url, failure, deadline).await;
-            Err(explain_failure(login, &failure))
-        }
+        Err(failure) => Err(look_closer(clients, &login.url, failure, deadline).await),
     }
 }
 

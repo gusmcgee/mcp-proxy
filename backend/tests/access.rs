@@ -249,11 +249,14 @@ async fn only_a_whole_request_is_shown() {
         "says": "Small <b>app</b>",
         "name": "Small <b>app</b>",
         "profile": "garden",
-        "logins": [{ "name": "garden" }],
+        "logins": [{ "name": "garden", "problem": null }],
         "can_change": [],
         "returns_to": RETURNS_TO,
     });
     assert_eq!(whole.message, expected);
+    proxy.sql("update logins set problem = 'no_answer' where label = 'garden'");
+    let whole = show(&asking.query).await;
+    assert_eq!(whole.message["logins"][0]["problem"], "no_answer");
 
     let fields: Vec<(String, String)> = url::form_urlencoded::parse(asking.query.as_bytes())
         .into_owned()

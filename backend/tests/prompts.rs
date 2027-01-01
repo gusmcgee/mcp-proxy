@@ -9,6 +9,7 @@ use common::{
     old_app::{OldApp, answer},
     *,
 };
+use futures_util::future::join_all;
 use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
 use std::{
@@ -576,8 +577,9 @@ async fn a_server_that_isnt_ready_is_called_again() {
 
     let never = Call::new("work", "send", &later("never".into()).to_string());
     let end = app.call(&never).await;
-    let expected = "The login \"work\" didn't work.";
-    assert_eq!(end["error"]["message"], expected, "{end}");
+    let expected = "The login \"work\" didn't work";
+    let message = end["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with(expected), "{end}");
     assert_eq!(take_states_and_answers(&server).len(), 11);
 
     let reply = new_app(&proxy, &patient, json!({ "requestState": "from before" })).await;
@@ -677,4 +679,40 @@ async fn every_question_of_one_answer_is_asked() {
         take_states_and_answers(&server),
         [nothing, (json!("both"), answers)]
     );
+}
+
+#[tokio::test]
+async fn a_server_with_only_the_old_version_works_and_doesnt_ask() {
+    let logins = ["work", "home"];
+    let server = TestServer::old(&logins).await;
+    let setup = json!({
+        "logins": logins.map(|login| json!({ "label": login, "url": server.url(), "key": key_of(login) })),
+        "profiles": [{ "id": PROFILE, "logins": logins, "key": APP_KEY }],
+    });
+    let proxy = Proxy::start_with(&setup).await;
+    assert_eq!(proxy.tools().await, ["home__search", "work__search"]);
+    proxy.turn_on("delete");
+    let app = OldApp::open(&proxy, APP_KEY).await;
+
+    let mut random = random();
+    let calls: Vec<_> = (0..30)
+        .map(|number| {
+            Call::new(
+                random.choice(logins).unwrap(),
+                "search",
+                &number.to_string(),
+            )
+        })
+        .collect();
+    for reply in join_all(calls.iter().map(|call| proxy.call(call))).await {
+        assert!(reply.worked(), "{reply:?}");
+    }
+    assert_eq!(mistakes(&calls, &server.calls().await), [""; 0]);
+
+    let end = app.call(&Call::new("work", "delete", "unasked")).await;
+    assert_eq!(end["result"]["isError"], true, "{end}");
+    let why = end["result"]["content"][0]["text"].as_str().unwrap();
+    let the_server_says_it_itself = "did not declare the required capability";
+    assert!(why.contains(the_server_says_it_itself), "{end}");
+    assert_eq!(server.deleted().await, [""; 0]);
 }

@@ -11,7 +11,10 @@ const approval = {
   name: "Claude Code 2",
   profile: "Garden",
   returns_to: "http://127.0.0.1:5555/callback",
-  logins: [{ name: "notes" }, { name: "maps" }],
+  logins: [
+    { name: "notes", problem: "no_answer" as const },
+    { name: "maps", problem: null },
+  ],
   can_change: ["maps__rename", "notes__send"],
 };
 
@@ -41,7 +44,9 @@ test("it shows what is asked for, and where the browser goes", async ({ page }) 
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Claude Code" })).toBeVisible();
   await expect(main.getByLabel("Name", { exact: true })).toHaveValue("Claude Code 2");
-  for (const text of ["Garden", "notes", "maps", "on this computer"]) await expect(main).toContainText(text);
+  const logins = main.getByRole("definition").filter({ hasText: "notes" }).first().getByRole("listitem");
+  await expect(logins).toHaveText([/^notes\s*Can't reach$/, /^maps$/]);
+  for (const text of ["Garden", "on this computer"]) await expect(main).toContainText(text);
   await expect(main.getByRole("definition").filter({ hasText: "__" }).getByRole("listitem")).toHaveText([
     "maps__rename",
     "notes__send",
@@ -70,7 +75,7 @@ for (const width of [1280, 360]) {
         says,
         name: "N".repeat(60),
         profile: "P".repeat(60),
-        logins: [{ name: "s".repeat(16) }],
+        logins: [{ name: "s".repeat(16), problem: "client_id" }],
         can_change: [],
         returns_to: `https://${host}/`,
       },

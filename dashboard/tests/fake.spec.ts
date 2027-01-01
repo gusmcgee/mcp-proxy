@@ -37,7 +37,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
   expect(await ask("GET", "/api/logins")).toEqual([
     200,
-    [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", tools: [] }],
+    [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools: [] }],
   ]);
   expect(await ask("DELETE", "/api/apps/a%2F1")).toEqual([204, ""]);
   expect(backend.profiles[0]!.apps).toEqual([]);
@@ -62,7 +62,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     says: "Codex",
     name: "Codex",
     profile: "trip",
-    logins: [{ name: "maps" }],
+    logins: [{ name: "maps", problem: null }],
     can_change: [],
     returns_to: "http://localhost:1/",
   };

@@ -102,6 +102,7 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
         "server": server.url().replace("/mcp", ""),
         "kind": "key",
         "note": "For work",
+        "problem": null,
         "tools": tools,
     });
     assert_eq!(login, expected);

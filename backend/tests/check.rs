@@ -328,6 +328,10 @@ async fn a_server_that_stalls_cant_be_reached() {
         let expected = format!("The server of the login {login:?} can't be reached.");
         let message = reply.message["error"]["message"].as_str().unwrap();
         assert!(message.contains(&expected), "{message}");
+        assert!(!message.contains("key"), "{message}");
+        assert!(proxy.holds(&format!(
+            "exists (select from logins where label = '{login}' and problem = 'no_answer')"
+        )));
     }
 }
 

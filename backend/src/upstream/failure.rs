@@ -1,5 +1,8 @@
 use super::clients::LeadsHere;
-use crate::store::Login;
+use crate::{
+    api::App,
+    store::{Credential, Login, LoginProblem},
+};
 use rmcp::{
     ErrorData,
     service::{ClientInitializeError, ServiceError},
@@ -14,6 +17,7 @@ pub enum Failure {
     BadGateway,
     NothingOnLocalhost { port: u16 },
     SignIn,
+    NeedsMoreAccess,
     LeadsToAnotherServer,
     Unusable,
 }
@@ -55,9 +59,8 @@ impl From<DynamicTransportError> for Failure {
             StreamableHttpError::Client(_) | StreamableHttpError::HttpStatus(_) => {
                 Self::Unreachable
             }
-            StreamableHttpError::AuthRequired(_) | StreamableHttpError::InsufficientScope(_) => {
-                Self::SignIn
-            }
+            StreamableHttpError::AuthRequired(_) => Self::SignIn,
+            StreamableHttpError::InsufficientScope(_) => Self::NeedsMoreAccess,
             // rmcp passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
             StreamableHttpError::UnexpectedServerResponse(text) => {
                 match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
@@ -107,37 +110,91 @@ pub fn nothing_answers(port: u16) -> String {
     )
 }
 
-pub fn explain_failure(login: &Login, failure: &Failure) -> ErrorData {
-    match failure {
-        Failure::InvalidCertificate => explain(format!(
-            "The certificate of the login {:?}'s server isn't valid, so nothing was sent to it.",
-            login.label
-        )),
-        Failure::LeadsToThisMachine | Failure::Unreachable | Failure::BadGateway => {
-            explain(unreachable(login))
+impl Failure {
+    fn problem(&self) -> Option<LoginProblem> {
+        match self {
+            Self::SignIn => Some(LoginProblem::SignIn),
+            Self::LeadsToThisMachine
+            | Self::InvalidCertificate
+            | Self::Unreachable
+            | Self::BadGateway
+            | Self::NothingOnLocalhost { .. } => Some(LoginProblem::NoAnswer),
+            Self::NeedsMoreAccess | Self::LeadsToAnotherServer | Self::Unusable => None,
         }
-        Failure::NothingOnLocalhost { port } => {
-            explain(format!("{} {}", unreachable(login), nothing_answers(*port)))
-        }
-        Failure::SignIn | Failure::LeadsToAnotherServer | Failure::Unusable => failed(login),
     }
 }
 
-fn unreachable(login: &Login) -> String {
+pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> ErrorData {
+    if let Some(problem) = failure.problem() {
+        app.report(login, Some(problem)).await;
+    }
+    let (name, dashboard) = (&login.label, &app.addresses.dashboard);
+    let unreachable = format!("The server of the login {name:?} can't be reached.");
+    let state = state(app);
+    explain(match failure {
+        Failure::Unreachable | Failure::BadGateway => {
+            format!("{unreachable} The login works again when its server does. {state}")
+        }
+        Failure::NothingOnLocalhost { port } => {
+            format!("{unreachable} {} {state}", nothing_answers(*port))
+        }
+        Failure::LeadsToThisMachine => format!(
+            "{unreachable} Its address leads to the computer that the proxy runs on. \
+             Add it again by its localhost address in the dashboard, at {dashboard}."
+        ),
+        Failure::InvalidCertificate => format!(
+            "The certificate of the login {name:?}'s server isn't valid, so nothing was sent to it. \
+             The login works again when the certificate is valid. {state}"
+        ),
+        Failure::SignIn => match login.credential {
+            Credential::Key { .. } => format!(
+                "The server of the login {name:?} refuses its key. Change the key in the dashboard, at {dashboard}."
+            ),
+            Credential::Open if login.url.query().is_some() => format!(
+                "The server of the login {name:?} refuses its address. \
+                 If its key is in there, change the address in the dashboard, at {dashboard}."
+            ),
+            Credential::Open => format!(
+                "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {dashboard}."
+            ),
+        },
+        Failure::NeedsMoreAccess => format!(
+            "The login {name:?} doesn't have enough access for this, so nothing was done. \
+             A key with more access can be entered in the dashboard, at {dashboard}."
+        ),
+        Failure::LeadsToAnotherServer => format!(
+            "The login {name:?} didn't work, because its address only leads to another one. \
+             Add the other address in the dashboard, at {dashboard}."
+        ),
+        Failure::Unusable => return unusable(app, login),
+    })
+}
+
+fn state(app: &App) -> String {
     format!(
-        "The server of the login {:?} can't be reached.",
-        login.label
+        "Its state is in the dashboard, at {}.",
+        app.addresses.dashboard
     )
 }
 
-pub fn failed(login: &Login) -> ErrorData {
-    explain(format!("The login {:?} didn't work.", login.label))
+pub fn unusable(app: &App, login: &Login) -> ErrorData {
+    explain(format!(
+        "The login {:?} didn't work, because its server gave an answer that can't be used. \
+         Check that the server works. {}",
+        login.label,
+        state(app)
+    ))
 }
 
-pub fn unanswered(login: &Login) -> ErrorData {
+pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> ErrorData {
+    if let Some(problem) = failure.problem() {
+        app.report(login, Some(problem)).await;
+    }
     explain(format!(
-        "The login {:?} didn't answer, so it isn't known whether the call went through.",
-        login.label
+        "The login {:?} didn't answer, so it isn't known whether the call went through. \
+         Check that before you try again. {}",
+        login.label,
+        state(app)
     ))
 }
 

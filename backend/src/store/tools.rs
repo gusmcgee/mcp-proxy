@@ -101,7 +101,12 @@ impl Store {
         Ok(listed)
     }
 
-    pub async fn save_tools(&self, login: i64, tools: &[Tool]) -> anyhow::Result<()> {
+    pub async fn save_tools(
+        &self,
+        login: i64,
+        access_version: i32,
+        tools: &[Tool],
+    ) -> anyhow::Result<()> {
         let mut names = Vec::new();
         let mut definitions = Vec::new();
         let mut wants = Vec::new();
@@ -114,15 +119,20 @@ impl Store {
         }
 
         let mut change = self.pool.begin().await?;
-        let was_deleted_meanwhile = lock_switches(&mut change, login).await?.is_none();
-        if was_deleted_meanwhile {
+        lock_switches(&mut change, login).await?;
+        let saved = sqlx::query(
+            "update logins
+             set tools_read = true, tools_read_at = $2, problem = nullif(problem, 'no_answer')
+             where id = $1 and access_version = $3",
+        )
+        .bind(login)
+        .bind(clock::now())
+        .bind(access_version)
+        .execute(&mut *change)
+        .await?;
+        if saved.rows_affected() == 0 {
             return Ok(());
         }
-        sqlx::query("update logins set tools_read = true, tools_read_at = $2 where id = $1")
-            .bind(login)
-            .bind(clock::now())
-            .execute(&mut *change)
-            .await?;
         sqlx::query(
             "delete from tool_switches using unnest($2::text[], $3::text[]) as now (name, effect)
              where login_id = $1 and tool = now.name and was_read_only and now.effect <> 'read'",
@@ -273,7 +283,7 @@ impl Store {
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header,
-                    tools_read_at is not null as tools_read, tools_read_at, name, wants_headers,
+                    tools_read_at is not null as tools_read, access_version, tools_read_at, name, wants_headers,
                     tool is not null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id
