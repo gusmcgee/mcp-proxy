@@ -92,10 +92,7 @@ impl Store {
             .bind(self.encrypt_for(login, "")?)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query("insert into profile_logins (profile_id, login_id) values ($1, $2)")
-            .bind(profile)
-            .bind(login)
-            .execute(&mut *transaction)
+        self.put_in_profile(&mut transaction, profile, login)
             .await?;
         transaction.commit().await?;
         Ok(Some(login))
