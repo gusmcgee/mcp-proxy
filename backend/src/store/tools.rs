@@ -236,7 +236,7 @@ impl Store {
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, name, wants_headers,
+                    tools_read_at is not null as tools_read, access_version, note, name, wants_headers,
                     tool is null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id

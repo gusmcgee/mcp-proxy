@@ -25,3 +25,12 @@ export const HeaderField = (props: Omit<ComponentProps<typeof Field>, "label">) 
     {...props}
   />
 );
+
+export const NoteField = (props: Omit<ComponentProps<typeof Field>, "label">) => (
+  <Field
+    label="Note to apps"
+    hint={'Apps read it when they start, such as "Ask before you send". To rule something out, turn its tool off.'}
+    autoComplete="off"
+    {...props}
+  />
+);
