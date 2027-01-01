@@ -123,7 +123,7 @@ sequenceDiagram
 - Each profile has a switch per tool, checked on every call.
 - Adding a login turns on only the tools its server labels read-only. Unlabeled tools start off.
 - Tools a server adds later start off. A tool that stops claiming to be read-only is turned off. New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
-- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. Servers are asked for changes in the background.
+- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background.
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
 - It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
@@ -277,7 +277,7 @@ Two more containers do one job at every start and then end:
   - So on a Mac, a port that the virtual machine uses itself hides the same port of the Mac, such as 22.
   - If nothing answers, the message says at which port. It also says to check that the server is running, and that it listens on `127.0.0.1` and not only on `[::1]`. On a Mac, one that listens only on `[::1]` can't be reached.
   - Prototypes worked on Linux with Docker, rootless Docker and rootless Podman. **Nothing was tried on a Mac or with `[::1]`.**
-- `127.0.0.1` and `[::1]` count as `localhost`. The proxy's own two addresses, `0.0.0.0` and `https://localhost` are refused.
+- `127.0.0.1` and `[::1]` count as `localhost`. Every other address that means this computer, such as `0.0.0.0` or `127.8.9.1`, is refused. So are `https://localhost` and the proxy's own two addresses.
 
 ### On any other host
 

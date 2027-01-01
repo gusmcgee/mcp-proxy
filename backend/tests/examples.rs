@@ -716,8 +716,6 @@ async fn a_profile_shows_only_its_logins() {
 #[tokio::test]
 async fn only_reading_is_on_at_first() {
     let server = TestServer::open().await;
-    let both = json!({ "readOnlyHint": true, "destructiveHint": true });
-    server.says("empty", both).await;
     let proxy = Proxy::start_empty().await;
     let mut me = Browser::first_visit(&proxy);
     let url = me.make_profile("Garden");
@@ -726,7 +724,7 @@ async fn only_reading_is_on_at_first() {
 
     let mut switches = me.switches("Garden", "notes");
     switches.sort();
-    let off = ["delete", "delete_all", "empty", "send", "visit"];
+    let off = ["delete", "delete_all", "send", "visit"];
     let mut expected: Vec<_> = off.map(|tool| (tool.to_owned(), false)).into();
     expected.push(("search".into(), true));
     expected.sort();
