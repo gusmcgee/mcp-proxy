@@ -2,7 +2,7 @@ use super::wait_for;
 use std::{
     env, fs,
     path::PathBuf,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
 };
 use tokio::net::UnixStream;
 
@@ -27,6 +27,8 @@ impl Forwarder {
             .arg("forward")
             .env_clear()
             .env("LOCALHOST_SOCKET", socket)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         wait_for("The forwarder", async || {
