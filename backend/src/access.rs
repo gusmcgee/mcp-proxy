@@ -361,7 +361,7 @@ fn is_base64url_sha256(text: &str) -> bool {
     text.len() == 43 && text.bytes().all(allowed)
 }
 
-fn unguessable() -> anyhow::Result<[u8; 32]> {
+pub(crate) fn unguessable() -> anyhow::Result<[u8; 32]> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).context("the system gives no random numbers")?;
     Ok(bytes)

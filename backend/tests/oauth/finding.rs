@@ -517,6 +517,10 @@ async fn the_resource_is_used_as_published() {
     let server = url(&at.url(with_a_key));
     let found = discover(&at.clients, &server).await.unwrap().unwrap();
     assert_eq!(found.resource, at.url(&at.mcp));
+    let login = format!("http://{}:{}@", at.own("name"), at.key("password"));
+    let server = url(&at.url(&at.mcp).replace("http://", &login));
+    let found = discover(&at.clients, &server).await.unwrap().unwrap();
+    assert_eq!(found.resource, at.url(&at.mcp));
 }
 
 #[tokio::test]

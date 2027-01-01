@@ -1,6 +1,10 @@
+mod access;
+mod account;
 mod challenge;
 mod finding;
 
+pub use access::{Answer, Asked, Once, SignIn, Tokens, exchange, renew};
+pub use account::Account;
 pub use finding::discover;
 
 use crate::upstream::{Clients, own_name};
@@ -10,6 +14,7 @@ use axum::http::{
 };
 use reqwest::{RequestBuilder, Response};
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -19,7 +24,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(10);
 const MOST_BYTES: usize = 1024 * 1024;
 const JSON: &str = "application/json";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AuthServer {
     pub issuer: String,
     pub authorize: Url,
@@ -36,16 +41,17 @@ pub struct AuthServer {
     pub secret_in: SecretIn,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub enum SecretIn {
     Header,
     Form,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Client {
     pub issuer: String,
     pub id: String,
+    #[serde(serialize_with = "access::exposed_if_any")]
     pub secret: Option<SecretString>,
     pub registered: bool,
 }
@@ -53,6 +59,10 @@ pub struct Client {
 #[derive(Debug, PartialEq)]
 pub enum Wrong {
     NoAnswer,
+    Ended,
+    ClientId,
+    Declined,
+    Forged,
     Unusable(&'static str),
 }
 
@@ -91,7 +101,9 @@ pub async fn register(
         Some(id) if status.is_success() => Ok(Client {
             issuer: at.issuer.clone(),
             id: id.to_owned(),
-            secret: text(&answer, "client_secret").map(Into::into),
+            secret: text(&answer, "client_secret")
+                .filter(|_| answer["token_endpoint_auth_method"] != "none")
+                .map(Into::into),
             registered: true,
         }),
         _ => Err(CANT_REGISTER),
