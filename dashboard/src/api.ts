@@ -55,6 +55,8 @@ export async function api<Request extends keyof Requests>(
   throw sentence ? new Refused(sentence, response.status) : new Error(NO_ANSWER);
 }
 
+export const TEN_SECONDS = 10_000;
+
 const NO_ANSWER = "The proxy doesn't answer. Try again in a moment.";
 
 export const queryClient = new QueryClient({

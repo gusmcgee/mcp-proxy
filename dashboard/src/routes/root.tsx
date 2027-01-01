@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
 import { Activity, useState } from "react";
-import { stateQuery } from "../api";
-import { Problem } from "../components/problem";
+import { stateQuery, TEN_SECONDS } from "../api";
+import { Problem, Sign } from "../components/problem";
 import { Button } from "../components/button";
+import { loginsQuery } from "../home/logins";
 import { SignIn, SignOut } from "../sign-in";
 
 export const rootRoute = createRootRoute({ component: Layout, notFoundComponent: NotFound });
@@ -48,6 +49,8 @@ function Layout() {
 
 function Pages() {
   const path = useLocation({ select: ({ pathname }) => pathname });
+  const { data: logins = [] } = useQuery({ ...loginsQuery, refetchInterval: TEN_SECONDS });
+  const broken = logins.filter(({ problem }) => problem).length;
   const look =
     "flex h-7 items-center rounded-control px-2.5 font-medium text-muted-foreground hover:bg-muted aria-[current]:bg-muted aria-[current]:text-foreground pointer-coarse:h-9";
   return (
@@ -57,6 +60,13 @@ function Pages() {
       </Link>
       <Link to="/logins" aria-current={/^\/(logins|new-login)$/.test(path) ? "page" : undefined} className={look}>
         Logins
+        {broken > 0 && (
+          <span className="ml-1.5 flex items-center gap-1 text-problem">
+            <Sign />
+            {broken}
+            <span className="sr-only">with a problem</span>
+          </span>
+        )}
       </Link>
     </nav>
   );

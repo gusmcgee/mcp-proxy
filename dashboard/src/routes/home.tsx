@@ -1,8 +1,9 @@
 import { createRoute, Link } from "@tanstack/react-router";
 import type * as Api from "../api.gen";
 import { LOOKS_LIKE_A_BUTTON } from "../components/button";
+import { Sign } from "../components/problem";
 import { FirstSteps, NewProfile } from "../home/new-profile";
-import { type Login, loginsQuery } from "../home/logins";
+import { type Login, loginsOf, loginsQuery } from "../home/logins";
 import { AddLogins } from "../home/pick-logins";
 import { Profile } from "../home/profile";
 import { Loaded, WithProfiles } from "../home/profiles";
@@ -48,17 +49,27 @@ function TabsWithLogins({ profiles, shown, logins }: { profiles: Api.Profile[]; 
     <>
       <div className="flex flex-wrap items-center gap-1 max-sm:gap-y-2">
         <nav aria-label="Profiles" className="contents">
-          {profiles.map(({ id, name }) => (
-            <Link
-              key={id}
-              to="/profiles/$profile"
-              params={{ profile: id }}
-              aria-current={id === shown.id ? "page" : undefined}
-              className="flex min-h-7 min-w-0 items-center rounded-control px-[13px] py-1 font-medium wrap-anywhere text-muted-foreground hover:bg-card aria-[current]:bg-muted aria-[current]:font-semibold aria-[current]:text-foreground pointer-coarse:min-h-10"
-            >
-              {name}
-            </Link>
-          ))}
+          {profiles.map((profile) => {
+            const { id, name } = profile;
+            const broken = loginsOf(profile, logins).some(({ problem }) => problem);
+            return (
+              <Link
+                key={id}
+                to="/profiles/$profile"
+                params={{ profile: id }}
+                aria-current={id === shown.id ? "page" : undefined}
+                className="flex min-h-7 min-w-0 items-center gap-1.5 rounded-control px-[13px] py-1 font-medium wrap-anywhere text-muted-foreground hover:bg-card aria-[current]:bg-muted aria-[current]:font-semibold aria-[current]:text-foreground pointer-coarse:min-h-10"
+              >
+                {name}
+                {broken && (
+                  <span className="text-problem">
+                    <Sign />
+                    <span className="sr-only">has a problem</span>
+                  </span>
+                )}
+              </Link>
+            );
+          })}
         </nav>
         <NewProfile logins={logins} />
         <div className="ml-auto flex gap-2">

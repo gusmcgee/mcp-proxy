@@ -10,7 +10,7 @@ const SAMPLE = { logins: LOGINS, profiles: PROFILES };
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const profile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-const tab = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
+const tab = (page: Page, name: string) => page.getByRole("link", { name: new RegExp(`^${name}( has a problem)?$`) });
 const menus = (page: Page) => page.getByRole("button", { name: /^More for / });
 const row = (page: Page, name: string) => page.getByRole("listitem").filter({ has: button(page, `More for ${name}`) });
 const item = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });

@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useSend } from "../send";
 import { Button } from "./button";
 import { Problem } from "./problem";
@@ -32,14 +33,16 @@ export function Dialog({
       element.close();
     };
   }, [open]);
-  return (
+  // A browser stops treating an open dialog as one when its place in the page changes, as it does with the order of the logins.
+  return createPortal(
     <dialog
       ref={dialog}
       aria-labelledby={title}
       className={`m-auto w-[calc(100%-24px)] scroll-pb-16 panel text-foreground backdrop:bg-backdrop ${wide ? "max-w-2xl" : "max-w-md"}`}
     >
       {open && <Form id={title} {...question} />}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
