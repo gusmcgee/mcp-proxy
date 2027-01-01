@@ -24,12 +24,12 @@ test("the header leads to the profiles and the logins, and marks where you are",
   await page.goto("/");
   const current = pages(page).locator("[aria-current]");
   await expect(current).toHaveText(["Profiles"]);
-  await link(page, "Logins").click();
+  await pages(page).getByRole("link", { name: "Logins" }).click();
   await expect(page.getByRole("heading", { name: "Logins" })).toBeVisible();
-  await expect(current).toHaveText(["Logins"]);
+  await expect(current).toHaveText([/^Logins/]);
   await pages(page).getByRole("link", { name: "Profiles" }).click();
   await expect(page.getByRole("region", { name: "general" })).toBeVisible();
-  await link(page, "work").click();
+  await link(page, "work has a problem").click();
   await expect(page.getByRole("region", { name: "work" })).toBeVisible();
   await expect(current).toHaveText(["Profiles"]);
 });

@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { Refused } from "../api";
 
-function Sign() {
+export function Sign({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 13 12" className="mt-1 h-3 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 13 12" className={`h-3 shrink-0 ${className}`} aria-hidden="true">
       <path d="M6.5.6 12.6 11.4H.4z" className="fill-current" />
       <path d="M6.5 4.3v3.4M6.5 9v1.2" className="stroke-card stroke-[1.4]" />
     </svg>
@@ -13,7 +13,7 @@ function Sign() {
 export function Warning({ children }: { children: ReactNode }) {
   return (
     <span className="flex gap-2 text-problem">
-      <Sign />
+      <Sign className="mt-1" />
       <span className="self-baseline">{children}</span>
     </span>
   );
@@ -24,7 +24,7 @@ export function Problem({ error, what = "" }: { error: Error | null; what?: Reac
   if (!error || sessionEnded) return null;
   return (
     <p role="alert" className="flex gap-2 text-problem">
-      <Sign />
+      <Sign className="mt-1" />
       <span className="min-w-0">
         {what} {error.message}
       </span>
