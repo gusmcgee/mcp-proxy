@@ -3,7 +3,7 @@ use serde_json::json;
 
 impl Browser {
     pub fn make_profile(&mut self, name: &str) -> String {
-        self.see("profile");
+        self.tell(json!({ "do": "see", "value": "New profile", "or": "Make profile" }));
         if self.text().contains("New profile") {
             self.press("New profile");
         }
