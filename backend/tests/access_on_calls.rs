@@ -382,7 +382,10 @@ async fn only_the_login_that_ended_needs_a_new_sign_in() {
 
     let ended = it.search("work", "ended").await;
     assert!(says_to_sign_in(&ended, "work"), "{ended:?}");
-    assert!(why(&ended).contains(&it.proxy.dashboard()), "{ended:?}");
+    assert!(
+        why(&ended).contains(&format!("{}/logins", it.proxy.dashboard())),
+        "{ended:?}"
+    );
     assert_eq!(it.server.renewals().await, 1);
     assert_eq!(it.problem_of("work").await, "sign_in");
     assert!(it.search("home", "meanwhile").await.worked());

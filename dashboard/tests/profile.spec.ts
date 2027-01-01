@@ -67,6 +67,21 @@ test("a login shows its server, account, problem and how many tools are on, each
   expect(await left("mail_home", "0 of 14")).toBe(await head("Change"));
 });
 
+test("a problem that you can solve leads to the page where you do", async ({ page }) => {
+  await fake(page, SAMPLE);
+  for (const [name, problem] of [
+    ["mail_work", "Needs sign-in"],
+    ["mail_club", "Client ID rejected"],
+  ] as const) {
+    await page.goto("/");
+    await row(page, name).getByRole("link", { name: problem, exact: true }).click();
+    await expect(page).toHaveURL("/logins");
+  }
+  await page.goto("/");
+  await expect(row(page, "desktop")).toContainText("Can't reach");
+  await expect(row(page, "desktop").getByRole("link")).toHaveCount(0);
+});
+
 test("logins with a problem come first, then by name, and those of one server stay together", async ({ page }) => {
   await fake(page, { logins: LOGINS.toReversed(), profiles: [made("general", PROFILES[0]!.logins.toReversed())] });
   await page.goto("/");

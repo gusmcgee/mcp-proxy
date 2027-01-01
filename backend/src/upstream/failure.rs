@@ -142,7 +142,7 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
     if let Some(problem) = failure.problem() {
         app.report(login, Some(problem)).await;
     }
-    let (name, dashboard) = (&login.label, &app.addresses.dashboard);
+    let (name, logins) = (&login.label, page_of_the_logins(app));
     let unreachable = format!("The server of the login {name:?} can't be reached.");
     let state = state(app);
     explain(match failure {
@@ -154,7 +154,7 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         }
         Failure::LeadsToThisMachine => format!(
             "{unreachable} Its address leads to the computer that the proxy runs on. \
-             Add it again by its localhost address in the dashboard, at {dashboard}."
+             Add it again by its localhost address in the dashboard, at {logins}."
         ),
         Failure::InvalidCertificate => format!(
             "The certificate of the login {name:?}'s server isn't valid, so nothing was sent to it. \
@@ -162,33 +162,33 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         ),
         Failure::SignIn | Failure::Forbidden => match login.credential {
             Credential::Key { .. } => format!(
-                "The server of the login {name:?} refuses its key. Change the key in the dashboard, at {dashboard}."
+                "The server of the login {name:?} refuses its key. Change the key in the dashboard, at {logins}."
             ),
             Credential::SignIn(_) => format!(
                 "The server of the login {name:?} refuses its access. \
-                 Sign in again in the dashboard, at {dashboard}."
+                 Sign in again in the dashboard, at {logins}."
             ),
             Credential::Open if login.url.query().is_some() => format!(
                 "The server of the login {name:?} refuses its address. \
-                 If its key is in there, change the address in the dashboard, at {dashboard}."
+                 If its key is in there, change the address in the dashboard, at {logins}."
             ),
             Credential::Open => format!(
-                "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {dashboard}."
+                "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {logins}."
             ),
         },
         Failure::ClientId => format!(
-            "The server of the login {name:?} refuses its client ID or secret. Correct them in the dashboard, at {dashboard}."
+            "The server of the login {name:?} refuses its client ID or secret. Correct them in the dashboard, at {logins}."
         ),
         Failure::Deleted => format!("The login {name:?} was deleted, so nothing was done."),
         Failure::OwnProblem => OWN_PROBLEM.to_owned(),
         Failure::NeedsMoreAccess { .. } => {
             let what_to_do = match login.credential {
                 Credential::SignIn(_) => {
-                    format!("Sign in again in the dashboard, at {dashboard}, to ask for more.")
+                    format!("Sign in again in the dashboard, at {logins}, to ask for more.")
                 }
-                Credential::Open | Credential::Key { .. } => format!(
-                    "A key with more access can be entered in the dashboard, at {dashboard}."
-                ),
+                Credential::Open | Credential::Key { .. } => {
+                    format!("A key with more access can be entered in the dashboard, at {logins}.")
+                }
             };
             format!(
                 "The login {name:?} doesn't have enough access for this, so nothing was done. {what_to_do}"
@@ -196,17 +196,19 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         }
         Failure::LeadsToAnotherServer => format!(
             "The login {name:?} didn't work, because its address only leads to another one. \
-             Add the other address in the dashboard, at {dashboard}."
+             Add the other address in the dashboard, at {logins}."
         ),
         Failure::Unusable => return unusable(app, login),
     })
 }
 
 fn state(app: &App) -> String {
-    format!(
-        "Its state is in the dashboard, at {}.",
-        app.addresses.dashboard
-    )
+    let logins = page_of_the_logins(app);
+    format!("Its state is in the dashboard, at {logins}.")
+}
+
+fn page_of_the_logins(app: &App) -> String {
+    format!("{}/logins", app.addresses.dashboard)
 }
 
 pub fn unusable(app: &App, login: &Login) -> ErrorData {

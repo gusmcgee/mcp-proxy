@@ -152,7 +152,7 @@ async fn call(proxy: &Proxy, login: &str) -> Reply {
 async fn a_problem_is_named_and_lasts_until_a_call_works() {
     let server = MoodyServer::start().await;
     let (proxy, me) = server.proxy().await;
-    let dashboard = proxy.dashboard();
+    let dashboard = format!("{}/logins", proxy.dashboard());
     let state = format!("Its state is in the dashboard, at {dashboard}.");
     let wrong_key = format!(
         "The server of the login \"work\" refuses its key. Change the key in the dashboard, at {dashboard}."
@@ -341,7 +341,7 @@ async fn a_login_without_a_key_of_its_own_is_told_what_it_can_change() {
         "profiles": [{ "id": PROFILE, "logins": ["address", "open"], "key": APP_KEY }],
     });
     let proxy = Proxy::start_with(&setup).await;
-    let dashboard = format!("in the dashboard, at {}.", proxy.dashboard());
+    let dashboard = format!("in the dashboard, at {}/logins.", proxy.dashboard());
     for (login, why) in [
         (
             "address",

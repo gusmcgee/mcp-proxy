@@ -95,6 +95,7 @@ test("a client ID of your own comes with what you need to make one, and with opt
   await field(page, "Client ID").fill("mine");
   await field(page, "Client secret").fill(SECRET);
   await field(page, "Permissions").fill("read write");
+  await expect(field(page, "Parameters")).toHaveAccessibleDescription(/with & between them/);
   await field(page, "Parameters").fill("access_type=offline");
   await button(page, "Sign in").click();
   await leads(page);
