@@ -103,6 +103,8 @@ async fn about_server(
 
 fn on_the_same_host(address: &Url, path: &str) -> Url {
     let mut place = address.clone();
+    place.set_username("").ok();
+    place.set_password(None).ok();
     place.set_path(path);
     place.set_query(None);
     place.set_fragment(None);
