@@ -3,6 +3,7 @@ mod access_on_calls;
 mod addresses;
 mod api;
 mod attacks;
+mod browser;
 mod callers;
 mod check;
 mod common;

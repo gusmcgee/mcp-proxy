@@ -95,6 +95,16 @@ fn build(folder: &str, arguments: &[&str]) -> String {
     run(build.args(arguments).arg(folder)).trim().to_owned()
 }
 
+pub fn make_and_remove_a_network() {
+    let id = docker(&[
+        "network",
+        "create",
+        &format!("made-up-{}", fastrand::u64(..)),
+    ]);
+    thread::sleep(Duration::from_millis(500));
+    docker(&["network", "rm", &id]);
+}
+
 pub fn official_client_tests(client_answers_at: &str) {
     docker(&[
         "run",
