@@ -104,10 +104,18 @@ impl Store {
             .execute(&mut *change)
             .await?;
         sqlx::query(
-            "delete from tool_switches using tools, unnest($2::text[], $3::text[]) as now (name, effect)
-             where tool_switches.login_id = $1 and tools.login_id = $1
-               and tools.name = tool and now.name = tool
-               and tools.effect = 'read' and now.effect <> 'read'",
+            "delete from tool_switches using unnest($2::text[], $3::text[]) as now (name, effect)
+             where login_id = $1 and tool = now.name and was_read_only and now.effect <> 'read'",
+        )
+        .bind(login)
+        .bind(&names)
+        .bind(&effects)
+        .execute(&mut *change)
+        .await?;
+        sqlx::query(
+            "update tool_switches set was_read_only = true
+             from unnest($2::text[], $3::text[]) as now (name, effect)
+             where login_id = $1 and tool = now.name and not was_read_only and now.effect = 'read'",
         )
         .bind(login)
         .bind(&names)
@@ -189,8 +197,9 @@ impl Store {
             return Ok(false);
         }
         sqlx::query(
-            "insert into tool_switches (profile_id, login_id, tool)
-             select $1, $2, unnest($3::text[]) on conflict do nothing",
+            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
+             select $1, $2, name, effect = 'read' from tools
+             where login_id = $2 and name = any($3) on conflict do nothing",
         )
         .bind(profile)
         .bind(login)
@@ -216,8 +225,8 @@ impl Store {
         tools: &[String],
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "insert into tool_switches (profile_id, login_id, tool)
-             select $1, id, unnest($3::text[]) from logins where label = $2",
+            "insert into tool_switches (profile_id, login_id, tool, was_read_only)
+             select $1, id, unnest($3::text[]), false from logins where label = $2",
         )
         .bind(profile)
         .bind(label)
@@ -321,8 +330,8 @@ async fn lock_switches(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Re
 
 async fn switch_on_what_reads(change: &mut PgTransaction<'_>, login: i64) -> anyhow::Result<()> {
     sqlx::query(
-        "insert into tool_switches (profile_id, login_id, tool)
-         select profile_id, login_id, name from profile_logins join tools using (login_id)
+        "insert into tool_switches (profile_id, login_id, tool, was_read_only)
+         select profile_id, login_id, name, true from profile_logins join tools using (login_id)
          where login_id = $1 and not started and effect = 'read' and listed
          on conflict do nothing",
     )

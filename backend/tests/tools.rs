@@ -217,6 +217,12 @@ async fn a_tool_that_stops_being_read_only_turns_off_everywhere() {
         !is_on(&store, "b", "work__search").await,
         "it only turns on by hand"
     );
+    store
+        .save_tools(work, &[changes("search"), reads("list")])
+        .await
+        .unwrap();
+    let on = is_on(&store, "a", "work__search").await;
+    assert!(!on, "it was read-only in between");
 }
 
 #[tokio::test]
@@ -467,13 +473,21 @@ async fn switches_survive_the_version_before() {
     let switched = switch(&store, "a", work, &["send"], &["list"]).await;
     assert!(switched);
 
-    database.sql(
-        "delete from tools;
+    let save_as_the_version_before = || {
+        database.sql(
+            "delete from tools;
          insert into tools (login_id, name, wants_headers)
            select id, unnest(array['search', 'list', 'send', 'remove']), false from logins",
-    );
+        );
+    };
+    save_as_the_version_before();
     store.save_tools(work, &list).await.unwrap();
     assert_eq!(offered(&store, "a").await, ["work__search", "work__send"]);
+
+    save_as_the_version_before();
+    let worse = [changes("search"), changes("send")];
+    store.save_tools(work, &worse).await.unwrap();
+    assert_eq!(offered(&store, "a").await, ["work__send"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
