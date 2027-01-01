@@ -20,5 +20,6 @@ mod prompts;
 mod proxy;
 pub mod sessions;
 pub mod settings;
+pub mod signin;
 pub mod store;
 pub mod upstream;
