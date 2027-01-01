@@ -13,7 +13,6 @@ import { rootRoute } from "./root";
 export const approveRoute = createRoute({ getParentRoute: () => rootRoute, path: "/approve", component: Approve });
 
 const LONGER_THAN_A_DOUBLE_CLICK = 1000;
-const MOST_TOOLS_SHOWN_AT_ONCE = 10;
 
 function Approve() {
   const query = useLocation({ select: ({ searchStr }) => searchStr.slice(1) });
@@ -91,16 +90,11 @@ function Asked({ says, profile, logins, can_change, returns_to }: Approval) {
           <>
             <dt>Can change or delete</dt>
             <dd>
-              <details open={can_change.length <= MOST_TOOLS_SHOWN_AT_ONCE}>
-                <summary className="cursor-pointer">
-                  {can_change.length} {can_change.length === 1 ? "tool" : "tools"}
-                </summary>
-                <ul className="font-mono text-xs leading-5">
-                  {can_change.map((tool) => (
-                    <li key={tool}>{tool}</li>
-                  ))}
-                </ul>
-              </details>
+              <ul className="font-mono text-xs leading-5">
+                {can_change.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
             </dd>
           </>
         )}

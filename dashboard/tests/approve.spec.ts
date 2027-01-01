@@ -148,30 +148,12 @@ test("many tools with long names fit on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const can_change = Array.from({ length: 30 }, (_, number) => `${number}__${"tool".repeat(4 * number)}`);
   await openAsAnApp(page, { approval: { ...approval, can_change } });
-  await page.getByText("30 tools").click();
   const shown = page.getByRole("definition").getByText("__");
   await expect(shown).toHaveText(can_change);
   for (const box of await Promise.all((await shown.all()).map((tool) => tool.boundingBox()))) {
     expect(box!.x + box!.width).toBeLessThanOrEqual(360);
   }
   await expectAccessible(page);
-});
-
-test("more than ten tools are only counted until you open their list, so the buttons stay in sight", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  const can_change = Array.from({ length: 200 }, (_, number) => `notes__change_${number}`);
-  const { backend } = await openAsAnApp(page, { approval: { ...approval, can_change } });
-  const names = page.getByText("notes__change_");
-  await expect(names.first()).toBeHidden();
-  await expect(button(page, "Approve")).toBeInViewport({ ratio: 1 });
-  await page.getByText("200 tools").click();
-  await expect(names.last()).toBeVisible();
-
-  backend.approval = { ...approval, can_change: can_change.slice(0, 10) };
-  await page.reload();
-  await expect(names.last()).toBeVisible();
 });
 
 test("a profile without servers says so", async ({ page }) => {

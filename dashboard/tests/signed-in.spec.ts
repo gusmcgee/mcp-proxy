@@ -33,7 +33,7 @@ test("the account shows before the login is kept, and the answer leaves the addr
   const { sent } = await comeBack(page);
   await expect(page.getByRole("heading", { name: "Keep mail_new?" })).toBeVisible();
   await expect(page.getByRole("main")).toContainText("kim@example.com");
-  await expect(page.getByRole("main")).toContainText("7 of 30");
+  await expect(page.getByRole("main")).toContainText("30, switched on from the start");
   await expect(page).toHaveURL("/signed-in");
   expect(await page.evaluate(() => history.length), "going back leads past the answer").toBe(2);
   expect(sent(), "once, letter by letter").toMatchObject([
@@ -56,7 +56,11 @@ test("Cancel keeps nothing", async ({ page }) => {
 });
 
 for (const [what, finished, says] of [
-  ["a new login", UNKNOWN, [/Account not confirmed/, /The server doesn't say whose account this is/, /of 30/]],
+  [
+    "a new login",
+    UNKNOWN,
+    [/Account not confirmed/, /The server doesn't say whose account this is/, /30, switched on/],
+  ],
   [
     "a new login beside others",
     { ...UNKNOWN, others: ["office", "club", "shop"] },
