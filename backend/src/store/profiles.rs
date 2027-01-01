@@ -13,7 +13,7 @@ pub struct Profile {
 #[derive(Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct LoginInProfile {
     pub login: i64,
-    pub tools_on: Vec<String>,
+    pub tools_off: Vec<String>,
 }
 
 #[derive(FromRow)]
@@ -128,12 +128,10 @@ impl Store {
             "select id, coalesce(name, id) as shown,
                array(select jsonb_build_object(
                        'login', login_id,
-                       'tools_on', array(
-                         select tools.name from tools
-                         left join tools_off on tools_off.profile_id = profiles.id
-                           and tools_off.login_id = logins.id and tool = tools.name
-                         where tools.login_id = logins.id and listed and tool is null
-                         order by tools.name))
+                       'tools_off', array(
+                         select tool from tools_off
+                         where tools_off.profile_id = profiles.id and tools_off.login_id = logins.id
+                         order by tool))
                      from profile_logins join logins on logins.id = login_id
                      where profile_id = profiles.id order by label) as logins
              from profiles where $1 is null or id = $1 order by shown",
