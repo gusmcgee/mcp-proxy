@@ -204,7 +204,7 @@ impl Store {
     pub async fn logins_to_approve(&self, profile: &str) -> anyhow::Result<Vec<ProfileLogin>> {
         let logins = sqlx::query_as(
             "select label as name, problem from logins join profile_logins on login_id = id
-             where profile_id = $1 order by label",
+             where profile_id = $1 order by problem is null, label",
         );
         Ok(logins.bind(profile).fetch_all(&self.pool).await?)
     }
