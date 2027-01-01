@@ -39,6 +39,19 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     200,
     [{ id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools: [] }],
   ]);
+  const noted = {
+    id: 1,
+    name: "maps",
+    server: "https://maps.example",
+    kind: "open",
+    note: "Trips",
+    problem: null,
+    tools: [],
+  };
+  expect(await ask("PATCH", "/api/logins/1", { note: "Trips" })).toEqual([200, noted]);
+  expect(await ask("PATCH", "/api/logins/1", { key: "made-up-key" })).toEqual([200, { ...noted, kind: "key" }]);
+  expect(await ask("DELETE", "/api/logins/1")).toEqual([204, ""]);
+  expect(backend).toMatchObject({ logins: [], profiles: [{ logins: [] }] });
   expect(await ask("DELETE", "/api/apps/a%2F1")).toEqual([204, ""]);
   expect(backend.profiles[0]!.apps).toEqual([]);
 

@@ -29,7 +29,7 @@ export function LoginRow({
     const off = names.filter((name) => !on.includes(name));
     return { effect, title, names, off, on: names.length - off.length };
   });
-  const summary = counts.filter(({ on }) => on > 0).map(({ on, title }) => `${on} ${title}`);
+  const summary = counts.filter(({ on }) => on > 0).map(({ on, title }) => `${on} ${title.split(" ", 1)[0]}`);
 
   return (
     <li className={`relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 py-1.5 pr-9 pl-3 ${ROW}`}>
@@ -46,7 +46,7 @@ export function LoginRow({
         <p className="font-semibold wrap-anywhere">{name}</p>
       )}
       <p
-        className={`font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground max-lg:row-start-2 ${columns.account ? "max-lg:hidden" : ""}`}
+        className={`font-mono text-xs leading-4.5 wrap-anywhere text-muted-foreground max-lg:row-start-2 max-lg:truncate ${columns.account ? "max-lg:hidden" : ""}`}
       >
         {shortAddress(server)}
       </p>
