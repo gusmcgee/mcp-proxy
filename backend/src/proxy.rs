@@ -95,7 +95,7 @@ impl ServerHandler for Proxy {
     }
 }
 
-fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
+pub fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
     let parts = context.extensions.get::<Parts>();
     let profile = parts.and_then(|parts| parts.extensions.get::<Profile>());
     match profile {
