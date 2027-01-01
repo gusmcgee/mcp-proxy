@@ -52,10 +52,8 @@ pub(super) struct LoginRow {
 
 #[derive(FromRow)]
 struct ShownRow {
-    id: i64,
-    label: String,
-    url: String,
-    key_encrypted: Vec<u8>,
+    #[sqlx(flatten)]
+    login: LoginRow,
     note: String,
     tools: Vec<Json<logins::Tool>>,
 }
@@ -105,15 +103,20 @@ impl Store {
         &self,
         id: i64,
         note: Option<&str>,
+        url: Option<&Url>,
         key: Option<&SecretString>,
     ) -> anyhow::Result<bool> {
+        let url = url.map(|url| self.encrypt_for(id, url.as_str()));
         let key = key.map(|key| self.encrypt_for(id, key.expose_secret()));
         let changed = sqlx::query(
-            "update logins set note = coalesce($2, note), key_encrypted = coalesce($3, key_encrypted)
+            "update logins
+             set note = coalesce($2, note), url_encrypted = coalesce($3, url_encrypted),
+                 key_encrypted = coalesce($4, key_encrypted)
              where id = $1",
         )
         .bind(id)
         .bind(note)
+        .bind(url.transpose()?)
         .bind(key.transpose()?)
         .execute(&self.pool)
         .await?;
@@ -176,7 +179,8 @@ impl Store {
 
     pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<ShownRow> = sqlx::query_as(
-            "select id, label, url, key_encrypted, note,
+            "select id, label, url, url_encrypted, key_encrypted, key_header,
+                    tools_read_at is not null as tools_read, note,
                array(select jsonb_build_object(
                        'name', name,
                        'description', coalesce(definition ->> 'description', ''),
@@ -188,15 +192,16 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         let show = |row: ShownRow| {
-            let key = self.open_part(row.id, &row.label, &row.key_encrypted)?;
+            let login = self.login(row.login)?;
             Ok(logins::Login {
-                id: row.id,
-                name: row.label,
-                server: origin(&row.url),
-                kind: match key.expose_secret() {
-                    "" => logins::Kind::Open,
-                    _ => logins::Kind::Key,
+                id: login.id,
+                server: login.url.origin().ascii_serialization(),
+                kind: match login.credential {
+                    Credential::Key { .. } => logins::Kind::Key,
+                    Credential::Open if login.url.query().is_some() => logins::Kind::Address,
+                    Credential::Open => logins::Kind::Open,
                 },
+                name: login.label,
                 note: row.note,
                 tools: row.tools.into_iter().map(|Json(tool)| tool).collect(),
             })
@@ -231,8 +236,4 @@ impl Store {
             tools_read: row.tools_read,
         })
     }
-}
-
-fn origin(url: &str) -> String {
-    Url::parse(url).map_or_else(|_| String::new(), |url| url.origin().ascii_serialization())
 }

@@ -22,6 +22,7 @@ export type Approval = {
 export type ChangedLogin = {
   key?: string | null;
   note?: string | null;
+  url?: string | null;
 };
 
 export type Checked = {
@@ -39,7 +40,7 @@ export type ConnectedApp = {
 
 export type Effect = "read" | "change" | "delete";
 
-export type Kind = "open" | "key";
+export type Kind = "open" | "key" | "address";
 
 export type Login = {
   id: number;

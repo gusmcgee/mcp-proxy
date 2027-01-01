@@ -117,9 +117,10 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       change(message);
       return response.end();
     }
+    const query = new URL(request.url!, "http://localhost").searchParams;
     const key = settings.keyHeader
       ? String(request.headers[settings.keyHeader] ?? "")
-      : (request.headers.authorization?.replace(/^Bearer /, "") ?? "");
+      : (request.headers.authorization?.replace(/^Bearer /, "") ?? query.get("key") ?? "");
     const found = signIn?.signInOf(key);
     const account = (signIn ? found?.account : accountsByKey[key]) ?? null;
     const tool = message.params?.name;

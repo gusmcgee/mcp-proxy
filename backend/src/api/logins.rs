@@ -32,6 +32,7 @@ pub struct Login {
 pub enum Kind {
     Open,
     Key,
+    Address,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -75,6 +76,7 @@ pub struct NewLogin {
 #[derive(Deserialize, ToSchema)]
 pub struct ChangedLogin {
     note: Option<String>,
+    url: Option<String>,
     #[schema(value_type = Option<String>)]
     key: Option<SecretString>,
 }
@@ -164,19 +166,26 @@ async fn change_login(
 ) -> Result<Json<Login>, Problem> {
     let note = change.note.as_deref().map(note).transpose()?;
     let login = app.store.saved_login(id).await?.ok_or_else(gone)?;
+    let url = change.url.map(|url| check::address(&app.addresses, &url));
+    let url = url.transpose().map_err(refused)?;
+    if (url.as_ref()).is_some_and(|url| url.origin() != login.url.origin()) {
+        return Err(refused(
+            "A login stays on its server. Add a new one for another server.",
+        ));
+    }
     let key = change.key.map(usable_key).transpose()?;
     let mut tools = None;
-    if let Some(key) = &key {
-        let header = match login.credential {
-            Credential::Open => None,
-            Credential::Key { header, .. } => header,
+    if url.is_some() || key.is_some() {
+        let credential = match (key.clone(), login.credential) {
+            (Some(key), Credential::Key { header, .. }) => Credential::Key { header, key },
+            (Some(key), Credential::Open) => Credential::Key { header: None, key },
+            (None, as_before) => as_before,
         };
-        let key = key.clone();
-        let changed = Credential::Key { header, key };
-        let found = check::tools(&app.clients, &login.url, &changed).await;
+        let url = url.as_ref().unwrap_or(&login.url);
+        let found = check::tools(&app.clients, url, &credential).await;
         tools = Some(found.map_err(refused)?);
     }
-    let changed = app.store.change_login(id, note.as_deref(), key.as_ref());
+    let changed = (app.store).change_login(id, note.as_deref(), url.as_ref(), key.as_ref());
     if !changed.await? {
         return Err(gone());
     }

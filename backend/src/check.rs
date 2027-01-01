@@ -24,6 +24,7 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
         Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
         Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
         Failure::SignIn => match credential {
+            Credential::Open if url.query().is_some() => "The server refuses this address. If its key is in there, check that it's complete and still valid.",
             Credential::Open => "This server needs a sign-in, so it can't be added without one.",
             Credential::Key { .. } => "The server refuses this key. Check that it's complete and still valid.",
         },

@@ -307,6 +307,38 @@ async fn a_changed_key_is_tried_first() {
 }
 
 #[tokio::test]
+async fn a_key_in_the_address_is_changed_with_the_address() {
+    let server = TestServer::start(&["work", "home"]).await;
+    let it = Dashboard::start().await;
+    let with = |account: &str| format!("{}?key={}", server.url(), key_of(account));
+    let refused = it.add(&with("wrong"), "mail", json!({})).await;
+    assert_refused(&refused, "refuses this address");
+    let login = it.added(&with("work"), "mail", json!({})).await;
+    assert_eq!(login["kind"], "address");
+    assert!(it.search("mail", "before").await.worked());
+
+    let elsewhere = TestServer::open().await;
+    for (url, why) in [
+        (with("wrong"), "refuses this address"),
+        (elsewhere.url(), "stays on its server"),
+        ("mail".into(), "isn't a web address"),
+    ] {
+        assert_refused(&it.change(&login, json!({ "url": url })).await, why);
+    }
+    assert!(it.search("mail", "still").await.worked());
+    let changed = it.change(&login, json!({ "url": with("home") })).await;
+    assert_eq!((changed.status.as_u16(), &changed.message), (200, &login));
+    assert!(it.search("mail", "after").await.worked());
+    let calls = ["work", "work", "home"].map(|account| Some(account.to_owned()));
+    assert_eq!(who_called(&server).await, calls);
+    assert_eq!(elsewhere.record().await, []);
+
+    assert_eq!(it.logins().await, json!([login]));
+    assert_eq!(secrets_in(&it.proxy.stored()), [""; 0]);
+    assert_eq!(secrets_in(&it.proxy.logs()), [""; 0]);
+}
+
+#[tokio::test]
 async fn a_server_that_begins_to_want_a_key_can_get_one() {
     let server = TestServer::routing().await;
     let it = Dashboard::start().await;
