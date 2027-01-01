@@ -134,7 +134,7 @@ sequenceDiagram
 - Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
 - The proxy never repeats a call whose result is unknown. It says so instead.
 - It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
-- An app that is already open may show a tool you turned on only in its next session. A tool you turn off is refused at once.
+- An app that is already open may show a tool you turned on, or a login you added, only in its next session. So when you put a login in a profile that has apps, the page says to open them again. A tool you turn off is refused at once.
 
 ### Approval prompts
 
@@ -165,17 +165,29 @@ sequenceDiagram
 
 ### When something breaks
 
-A login with a problem shows which one it is, and only its own tools are affected:
+A login with a problem shows which one it is, why, and what to do. Only its own tools are affected:
 
-| Problem | Meaning | What you do |
+| Problem | What happened | The page says |
 |---|---|---|
-| Needs sign-in | The server rejected its access or key | Sign in again, or change the key |
-| Client ID rejected | The client ID or secret is wrong | Correct them |
-| Can't reach | The server is down, or the computer it runs on is asleep | Nothing. It works again by itself |
+| Needs sign-in | The server refuses its access, its key or its address, or wants a sign-in now | "The server refused its key.", and so on for the others |
+| Client ID rejected | The client ID or secret is wrong | "The server refused its client ID or secret." |
+| Can't reach | The server is down, or the computer it runs on is asleep | "Its server doesn't answer. The login works again when its server does." |
+| Can't reach | The server answers with an error of its own, such as 503 | "Its server answers with an error. The login works again when its server does." |
+| Can't reach | Nothing runs at a `localhost` address | "Nothing answers at localhost:3000.", and what to check |
+| Can't reach | The server's certificate isn't valid | "The certificate of its server isn't valid, so nothing is sent to it." |
+| Can't reach | The address leads to the proxy's own computer, or is one that no server should have | "Its address can't be used here. Add the server again by another address, such as its localhost one." |
+| Doesn't work | The server answers, but not like an MCP server, such as with a web page | "Its server gives answers that can't be used. Check that it works." |
+| Doesn't work | The address only leads to another one | "Its address only leads to another one. Add that one instead." |
+| Old tool list | The server's list is too long, or seeing it needs more access than the login has. The tools from before stay | "Its server's list of tools is too long, so these are from 12:03." or "Its server's list of tools needs more access than this login has, so these are from 12:03." |
 
-- A failed call says which login it is and what to do, with the address of the dashboard.
+- If there's no list from before, that last one is "Doesn't work" too.
+- "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
+- A login shows one problem. The first two go before the others, and of the others the newest counts.
+- A failed call says which login it is and what to do, with the address of the dashboard. It says that the server didn't answer only if that's so.
+- If only the answer to one call can't be used, the app is told and the login stays as it is, because its other calls may work.
 - If a tool needs more access than the login has, the call says so and the login stays as it is. The next sign-in asks for that access.
-- Listing tools doesn't prove that a login works, because some servers list them without one. A problem shows with the first call that meets it.
+- Listing tools doesn't prove that a login works, because some servers list them without one. So a refused login can stay unnoticed until the first call.
+- When you add a login, the page tells a server that can't be reached from one that says nothing for ten seconds, and from one that answers with an error, which it names.
 - No error ever deletes a login.
 
 ### Dashboard
@@ -183,7 +195,7 @@ A login with a problem shows which one it is, and only its own tools are affecte
 | Screen | What you do there |
 |---|---|
 | First visit | Set the password, with the one-time code from the backend's log |
-| Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, take a login out of the profile, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps |
+| Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, take a login out of the profile, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps. A profile without logins offers the ones you have, or a new one if you have none |
 | New profile | Name it and pick its logins |
 | Add logins | Pick from the logins you have, to put them in a profile |
 | Logins | See every login with its server, account, problem and profiles. Change its note or key, sign in again, or delete it |
@@ -193,6 +205,9 @@ A login with a problem shows which one it is, and only its own tools are affecte
 | New tools | Review what a server added or changed. It comes with the milestone "Keep working when servers change or fail" |
 | Activity | Filter calls by profile, login and problems. It comes later than the other screens, and nothing links to it until it works |
 
+- **You notice a problem from every page.** "Logins" in the menu has the sign for a problem and the number of logins that have one. The tab of each profile with such a login has the sign too.
+- **An open page keeps itself up to date.** While it's in view, it asks the proxy again every ten seconds.
+- **A login in no profile is of no use to an app.** The page says so when you add one without picking a profile, and again before you keep a sign-in.
 - Activity is kept for 30 days. It never stores what was sent or returned.
 - The setup command asks whether a profile should **replace** the general one in that project or be **added** beside it. Replacing is the default, because otherwise the project keeps every account in the general profile.
 
@@ -213,10 +228,11 @@ Technical, minimal and compact. It's made for a desktop, and on a phone it only 
 - No box inside a box. Things are kept apart by space first, then by a line, then by a box.
 - Columns start at the same place in every row, and text in a row sits on one baseline.
 - Two logins on one server share one list of tools, with a column of switches for each.
+- A login's problem has a line of its own, right below the login: the sign, the word, the sentence, and the button if one solves it.
 - A switch comes before its tool's name, and is closer to it than to any other name.
 - Tools are grouped as Read, Change, and Delete or overwrite, which is all that MCP's labels tell apart. A tool without labels counts as Delete or overwrite, because that is what MCP assumes. Each group starts at the top of a column, with a thin line before it.
 - Tools fill as many columns as fit without cutting off a name. A column that doesn't make the list shorter is left out.
-- In a window too narrow for the table, a login takes two lines: its name and state, then its account and how many tools are on in each group.
+- In a window too narrow for the table, a login takes two lines: its name, then its account and how many tools are on in each group. A problem still comes below them.
 - Turning a whole group on or off is in the login's menu, so nobody mistakes it for one tool's switch.
 
 **Sizes, colors and fonts**
@@ -232,7 +248,7 @@ These are where a page starts, not something to match to the pixel.
 | Corners | Rounded: 10 px on a panel, 6 px on a button or input |
 | Background | `#080b0d`, light `#e3e9eb` |
 | On, or live | Teal `#5ff0d0`, light `#00745d`. Dimmed when it's on but the login has a problem |
-| A problem | Amber `#ffb03a`, light `#7d5300`, always with a sign and a word |
+| A problem | Amber `#ffb03a`, light `#7d5300`, always with a sign, and with a word wherever there's room. In the menu and on a tab, the words are only read out |
 
 At most one filled button per problem or form.
 
