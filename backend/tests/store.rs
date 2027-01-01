@@ -328,10 +328,14 @@ async fn tools_read_with_an_old_key_are_not_saved() {
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
     let login = store.saved_login(work).await.unwrap().unwrap();
-    let new_note = store.change_login(&login, Some("Mine"), None, None).await;
+    let new_note = store
+        .change_login(&login, Some("Mine"), None, None, None)
+        .await;
     assert_eq!(new_note.unwrap(), Some(0));
     let key = key_of("new").into();
-    let new_key = store.change_login(&login, None, None, Some(&key)).await;
+    let new_key = store
+        .change_login(&login, None, None, Some(&key), None)
+        .await;
     assert_eq!(new_key.unwrap(), Some(1));
 
     store.save_tools(work, 1, &plain(&["new"])).await.unwrap();

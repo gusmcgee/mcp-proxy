@@ -102,8 +102,12 @@ impl TestServer {
     }
 
     pub async fn routing() -> Self {
+        Self::routing_by(None).await
+    }
+
+    pub async fn routing_by(header: Option<&str>) -> Self {
         let accounts = json!({ NO_KEY: "open", key_of("work"): "work" });
-        Self::start_outside(accounts, json!({ "routes": true })).await
+        Self::start_outside(accounts, json!({ "routes": true, "keyHeader": header })).await
     }
 
     pub async fn on_this_computer(key: bool) -> Self {

@@ -130,6 +130,7 @@ impl Store {
         note: Option<&str>,
         url: Option<&Url>,
         key: Option<&SecretString>,
+        key_header: Option<&HeaderName>,
     ) -> anyhow::Result<Option<i32>> {
         let has_new_access = url.is_some() || key.is_some();
         let url = url.map(|url| self.encrypt_for(login.id, url.as_str()));
@@ -137,7 +138,7 @@ impl Store {
         let access_version = sqlx::query_scalar(
             "update logins
              set note = coalesce($2, note), url_encrypted = coalesce($3, url_encrypted),
-                 key_encrypted = coalesce($4, key_encrypted),
+                 key_encrypted = coalesce($4, key_encrypted), key_header = coalesce($7, key_header),
                  problem = case when $6 then null else problem end,
                  access_version = access_version + $6::integer
              where id = $1 and (access_version = $5 or not $6)
@@ -149,6 +150,7 @@ impl Store {
         .bind(key.transpose()?)
         .bind(login.access_version)
         .bind(has_new_access)
+        .bind(key_header.map(HeaderName::as_str))
         .fetch_optional(&self.pool)
         .await?;
         Ok(access_version)

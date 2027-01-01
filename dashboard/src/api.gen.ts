@@ -21,6 +21,7 @@ export type Approval = {
 
 export type ChangedLogin = {
   key?: string | null;
+  key_header?: string | null;
   note?: string | null;
   url?: string | null;
 };
