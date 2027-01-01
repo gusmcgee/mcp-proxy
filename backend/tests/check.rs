@@ -349,29 +349,3 @@ async fn a_server_that_can_be_used_shows_its_tools() {
     let expected = ["delete", "delete_all", "search", "send", "visit"];
     assert_eq!(tools, expected);
 }
-
-#[tokio::test]
-async fn an_address_that_no_server_should_have_is_named() {
-    let clients = Clients::new(None).unwrap();
-    for url in ["http://169.254.169.254/mcp", "https://[fe80::1]:8000/mcp"] {
-        let reason = reason(&clients, url).await;
-        assert_eq!(
-            reason,
-            "This address is one that no server should have, such as 169.254.1.1, so nothing was sent to it. \
-             Use another address of the server, or localhost if it runs on this computer."
-        );
-    }
-
-    let login =
-        json!({ "label": "work", "url": "http://169.254.169.254/mcp", "key": key_of("work") });
-    let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
-    let proxy = Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await;
-    let reply = proxy.call(&Call::new("work", "send", "hello")).await;
-    let expected = format!(
-        "The server of the login \"work\" can't be reached. Its address is one that no server should have, \
-         such as 169.254.1.1, so nothing was sent to it. Add it again by another address in the dashboard, at {}/logins.",
-        proxy.dashboard()
-    );
-    let message = reply.message["error"]["message"].as_str().unwrap();
-    assert!(message.contains(&expected), "{message}");
-}

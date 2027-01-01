@@ -2,7 +2,7 @@ use super::{
     AuthServer, LONGEST_WAIT, Said, SecretIn, Wrong, allowed, ask, challenge::parameter,
     is_only_for_now, texts,
 };
-use crate::upstream::Clients;
+use crate::upstream::{Clients, LeadsHere};
 use axum::http::{
     HeaderMap, StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
@@ -69,7 +69,7 @@ async fn refusal(clients: &Clients, server: &Url) -> Result<(Option<HeaderMap>, 
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
     let request = clients
         .for_server(server)
-        .map_err(|_| Wrong::NoAnswer)?
+        .map_err(|LeadsHere| Wrong::NoAnswer)?
         .post(server.clone())
         .header(ACCEPT, "application/json, text/event-stream")
         .header(CONTENT_TYPE, "application/json")

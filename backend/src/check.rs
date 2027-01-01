@@ -21,7 +21,6 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
         Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
         Failure::LeadsToThisMachine if is_localhost(url) => LOCALHOST_WITHOUT_HTTPS,
         Failure::LeadsToThisMachine => ONLY_LOCALHOST,
-        Failure::LeadsNowhere => "This address is one that no server should have, such as 169.254.1.1, so nothing was sent to it. Use another address of the server, or localhost if it runs on this computer.",
         Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
         Failure::Unreachable | Failure::BadGateway => "This server can't be reached. Check the address, and that the server is running.",
         Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. } => match credential {

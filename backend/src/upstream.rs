@@ -34,7 +34,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use too_long::NotesTooLongAnswers;
 use url::Url;
 
-pub use clients::{Clients, NotAllowed, is_localhost};
+pub use clients::{Clients, LeadsHere, NotAllowed, is_localhost};
 pub use failure::{
     Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
 };
@@ -154,7 +154,9 @@ async fn open(
             config = config.auth_header(sign_in.tokens.access.expose_secret());
         }
     }
-    let client = clients.for_server(url)?;
+    let client = clients
+        .for_server(url)
+        .map_err(|LeadsHere| Failure::LeadsToThisMachine)?;
     let an_answer_was_too_long = Arc::<AtomicBool>::default();
     let client = NotesTooLongAnswers::new(client.clone(), Arc::clone(&an_answer_was_too_long));
     let transport = StreamableHttpClientTransport::with_client(client, config);

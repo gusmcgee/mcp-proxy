@@ -1,5 +1,4 @@
 mod moving;
-mod nowhere;
 
 use super::{super::failure::leads_here, *};
 use futures_util::future::join_all;
@@ -60,7 +59,7 @@ async fn a_name_cant_lead_to_localhost_later() {
     let names = NamesOfOtherMachines {
         look_up,
         place_of: by_number(),
-        may_lead_to: |_, _| true,
+        may_lead_to: |_| true,
         elsewhere: Elsewhere::Refused,
     };
     let client = client_with(names, Policy::none()).unwrap();
@@ -104,7 +103,6 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
             &["203.0.113.3", "169.254.169.254"],
         ),
         ("this-machine.example", &["127.0.0.1"]),
-        ("host.docker.internal", &["169.254.1.2"]),
         ("mcp.home.example", &["192.168.1.5"]),
         ("sign-in.home.example", &["192.168.1.6", "fd00::6"]),
     ]);
@@ -138,7 +136,6 @@ async fn a_server_only_leads_where_it_may_to_sign_in() {
             "https://metadata.example/",
             "https://partly-metadata.example/",
             "https://this-machine.example/",
-            "https://host.docker.internal/",
             "https://notes.localhost/",
             "https://localhost./",
             "https://localhost/",
@@ -305,11 +302,7 @@ fn every_address_has_its_place() {
     }
 }
 
-async fn is_refused_when_connecting(
-    server: &str,
-    name: &'static str,
-    leads_to_by_then: &[&str],
-) -> bool {
+async fn is_refused_when_connecting(server: &str, leads_to_by_then: &[&str]) -> bool {
     let numbers = |numbers: &[&str]| -> Vec<SocketAddr> {
         let number = |number: &&str| (number.parse::<IpAddr>().unwrap(), 0).into();
         numbers.iter().map(number).collect()
@@ -317,8 +310,8 @@ async fn is_refused_when_connecting(
     let at_the_check = numbers(&["203.0.113.2"]);
     let by_then = numbers(leads_to_by_then);
     let looked_up = AtomicUsize::new(0);
-    let look_up: LookUp = Arc::new(move |asked| {
-        assert_eq!(asked, name);
+    let look_up: LookUp = Arc::new(move |name| {
+        assert_eq!(name, "sign-in.example");
         let found = match looked_up.fetch_add(1, SeqCst) {
             0 => &at_the_check,
             _ => &by_then,
@@ -326,7 +319,7 @@ async fn is_refused_when_connecting(
         Box::pin(ready(Ok(found.clone())))
     });
     let clients = Clients::with_names(None, look_up, by_number()).unwrap();
-    let address = url(&format!("https://{name}/"));
+    let address = url("https://sign-in.example/");
     let answered_at_home = server.contains("192.168.1.5");
     let server = url(server);
     let client = clients.for_sign_in(&server, answered_at_home, &address);
@@ -355,15 +348,8 @@ async fn where_a_name_leads_is_checked_again_when_connecting() {
         (on_its_own_host, &["169.254.169.254"], true),
     ];
     join_all(cases.map(async |(server, leads_to, refused)| {
-        let found = is_refused_when_connecting(server, "sign-in.example", leads_to).await;
+        let found = is_refused_when_connecting(server, leads_to).await;
         assert_eq!(found, refused, "{server} to {leads_to:?}");
     }))
     .await;
-
-    for server in [on_the_internet, at_home] {
-        for name in ["host.docker.internal", "host.containers.internal"] {
-            let found = is_refused_when_connecting(server, name, &["169.254.1.2"]).await;
-            assert!(found, "{server} to {name}");
-        }
-    }
 }

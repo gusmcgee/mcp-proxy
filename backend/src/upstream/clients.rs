@@ -1,4 +1,3 @@
-use super::Failure;
 use crate::forward::NO_CONNECTION;
 use anyhow::Context;
 use axum::http::StatusCode;
@@ -53,7 +52,7 @@ impl Clients {
             may_lead_to,
             elsewhere: Elsewhere::Refused,
         };
-        let only_on_the_internet = || names(|_, place| place == Place::Internet);
+        let only_on_the_internet = || names(|place| place == Place::Internet);
         let localhost = forwarder.map(|socket| {
             let client = |redirects| {
                 let builder = reqwest::Client::builder().unix_socket(&*socket);
@@ -68,15 +67,10 @@ impl Clients {
             })
         });
         Ok(Self {
-            servers: client_with(
-                names(|name, place| {
-                    place != Place::Nowhere || PODMAN_GIVES_A_LINK_LOCAL_ADDRESS.contains(&name)
-                }),
-                Policy::custom(follow_on_same_server),
-            )?,
+            servers: client_with(names(|_| true), Policy::custom(follow_on_same_server))?,
             sign_ins_on_the_internet: client_with(only_on_the_internet(), Policy::none())?,
             sign_ins_at_home_too: client_with(
-                names(|_, place| place != Place::Nowhere),
+                names(|place| place != Place::Nowhere),
                 Policy::none(),
             )?,
             sign_ins_on_its_own_host: client_with(
@@ -92,8 +86,8 @@ impl Clients {
         })
     }
 
-    pub fn for_server(&self, url: &Url) -> Result<&reqwest::Client, Failure> {
-        let number: Option<IpAddr> = match url.host() {
+    pub fn for_server(&self, url: &Url) -> Result<&reqwest::Client, LeadsHere> {
+        let number = match url.host() {
             Some(Host::Ipv4(number)) => Some(number.into()),
             Some(Host::Ipv6(number)) => Some(number.into()),
             _ => None,
@@ -102,10 +96,7 @@ impl Clients {
             Some(localhost) if is_localhost(url) && url.scheme() == "http" => {
                 Ok(&localhost.servers)
             }
-            _ if number.is_some_and(always_means_this_machine) => Err(Failure::LeadsToThisMachine),
-            _ if number.is_some_and(|it| (self.place_of)((it, 0).into()) == Place::Nowhere) => {
-                Err(Failure::LeadsNowhere)
-            }
+            _ if number.is_some_and(always_means_this_machine) => Err(LeadsHere),
             _ => Ok(&self.servers),
         }
     }
@@ -265,7 +256,7 @@ type PlaceOf = Arc<dyn Fn(SocketAddr) -> Place + Send + Sync>;
 struct NamesOfOtherMachines {
     look_up: LookUp,
     place_of: PlaceOf,
-    may_lead_to: fn(&str, Place) -> bool,
+    may_lead_to: fn(Place) -> bool,
     elsewhere: Elsewhere,
 }
 
@@ -292,7 +283,7 @@ impl Resolve for NamesOfOtherMachines {
                 return Err(LeadsHere.into());
             }
             let before = found.len();
-            found.retain(|address| may_lead_to(name.as_str(), place_of(*address)));
+            found.retain(|address| may_lead_to(place_of(*address)));
             let some_lead_elsewhere = found.len() < before;
             if some_lead_elsewhere && (found.is_empty() || elsewhere == Elsewhere::Refused) {
                 return Err(NotAllowed.into());
@@ -308,9 +299,6 @@ fn is_name_of_this_machine(name: &str) -> bool {
     without_dot == "localhost" || without_dot.ends_with(".localhost")
 }
 
-const PODMAN_GIVES_A_LINK_LOCAL_ADDRESS: [&str; 2] =
-    ["host.docker.internal", "host.containers.internal"];
-
 fn look_up_here() -> LookUp {
     Arc::new(|name| Box::pin(async move { Ok(lookup_host((name, 0)).await?.collect()) }))
 }
@@ -325,7 +313,7 @@ pub struct NotAllowed;
 
 impl fmt::Display for NotAllowed {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("the name leads to a place that isn't allowed here")
+        formatter.write_str("a server's sign-in may not lead there")
     }
 }
 
