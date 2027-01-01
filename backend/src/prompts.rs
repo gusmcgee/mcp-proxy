@@ -111,7 +111,9 @@ async fn send_once(
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {
-            Err(if shows_forms {
+            Err(if needs_no_question(&error) {
+                needs_more_than_forms(login)
+            } else if shows_forms {
                 not_a_form(login)
             } else {
                 cant_show(login)
@@ -168,6 +170,21 @@ async fn ask_in_older_app(
 
 fn nobody_answered(login: &Login) -> ErrorData {
     explain(login, "asked a question that nobody answered")
+}
+
+fn needs_no_question(error: &ErrorData) -> bool {
+    let needed = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("requiredCapabilities"));
+    needed.is_some_and(|needed| needed.get("elicitation").is_none())
+}
+
+fn needs_more_than_forms(login: &Login) -> ErrorData {
+    explain(
+        login,
+        "needs an app that can do more than show forms, such as run tools as tasks. The proxy only passes on forms",
+    )
 }
 
 fn cant_show(login: &Login) -> ErrorData {
