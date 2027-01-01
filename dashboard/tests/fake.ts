@@ -24,7 +24,7 @@ type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
   logins: Login[];
-  found: Omit<Api.Checked, "url">;
+  found: Partial<Api.Checked>;
   approval?: Api.Approval;
   go: string;
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
@@ -35,11 +35,20 @@ export async function fake(page: Page, given: Partial<Backend>) {
     state: "signed_in",
     profiles: [],
     logins: [],
-    found: { needs: "nothing", tools: [] },
+    found: {},
     go: "http://localhost:4173/",
     refuse: {},
     ...structuredClone(given),
   };
+  const found = (): Omit<Api.Checked, "url"> => ({
+    needs: "nothing",
+    why_no_page: null,
+    callback: "http://localhost:4173/signed-in",
+    help: null,
+    reusable: [],
+    tools: [],
+    ...backend.found,
+  });
   const requests: { request: string; query: string; body: unknown }[] = [];
   if (backend.state === "signed_in") {
     const localStorage = [{ name: "session", value: SECRET }];
@@ -117,16 +126,18 @@ export async function fake(page: Page, given: Partial<Backend>) {
         return [201, made];
       }
       case "POST /api/logins/check":
-        return [200, { ...backend.found, url: new URL((body as Api.Address).url).href } satisfies Api.Checked];
+        return [200, { ...found(), url: new URL((body as Api.Address).url).href } satisfies Api.Checked];
       case "POST /api/logins": {
         const { name, url, note, key, profiles } = body as Api.NewLogin;
         const made: Login = {
           id: Math.max(0, ...backend.logins.map(({ id }) => id)) + 1,
           name,
           server: new URL(url).origin,
-          tools: backend.found.tools ?? [],
+          tools: found().tools ?? [],
           kind: key === undefined ? "open" : "key",
           note,
+          account: null,
+          own_client: false,
           problem: null,
         };
         backend.logins.push(made);

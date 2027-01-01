@@ -31,9 +31,20 @@ export type ChangedLogin = {
 };
 
 export type Checked = {
+  callback: string;
+  help: string | null;
   needs: Needs;
+  reusable: Array<Reusable>;
   tools: Array<Tool> | null;
   url: string;
+  why_no_page: string | null;
+};
+
+export type ClientId = {
+  from_login: number;
+} | {
+  id: string;
+  secret?: string | null;
 };
 
 export type ConnectedApp = {
@@ -47,7 +58,8 @@ export type Effect = "read" | "change" | "delete";
 
 export type Finished = {
   account: string | null;
-  keep: string;
+  is_new: boolean;
+  keep: string | null;
   name: string;
   others: Array<string>;
   tools: Array<Tool> | null;
@@ -56,10 +68,12 @@ export type Finished = {
 export type Kind = "open" | "key" | "sign_in" | "address";
 
 export type Login = {
+  account: string | null;
   id: number;
   kind: Kind;
   name: string;
   note: string;
+  own_client: boolean;
   problem: LoginProblem | null;
   server: string;
   tools: Array<Tool>;
@@ -76,7 +90,7 @@ export type LoginsOfProfile = {
   logins: Array<number>;
 };
 
-export type Needs = "nothing" | "key";
+export type Needs = "nothing" | "key" | "browser" | "own_client";
 
 export type NewLogin = {
   key?: string | null;
@@ -101,7 +115,7 @@ export type NewSignIn = {
   extra?: string;
   name: string;
   note: string;
-  own_client?: OwnClient | null;
+  own_client?: ClientId | null;
   profiles: Array<string>;
   scopes?: string;
   url: string;
@@ -109,11 +123,6 @@ export type NewSignIn = {
 
 export type Next = {
   go: string;
-};
-
-export type OwnClient = {
-  id: string;
-  secret?: string | null;
 };
 
 export type Profile = {
@@ -125,6 +134,7 @@ export type Profile = {
 };
 
 export type ProfileLogin = {
+  account: string | null;
   name: string;
   problem: LoginProblem | null;
 };
@@ -133,12 +143,21 @@ export type Refusal = {
   error: string;
 };
 
+export type Reusable = {
+  login: number;
+  name: string;
+};
+
 export type Session = {
   secret: string;
 };
 
 export type SignIn = {
   password: string;
+};
+
+export type SignInAgain = {
+  own_client?: ClientId | null;
 };
 
 export type SignInPage = {
@@ -169,6 +188,7 @@ export type Requests = {
   "POST /api/logins/check": { body: Address; answer: Checked };
   "DELETE /api/logins/{id}": { path: { id: number }; answer: undefined };
   "PATCH /api/logins/{id}": { path: { id: number }; body: ChangedLogin; answer: Login };
+  "POST /api/logins/{id}/sign-in": { path: { id: number }; body: SignInAgain; answer: SignInPage };
   "POST /api/password": { body: NewPassword; answer: Session };
   "GET /api/profiles": { answer: Array<Profile> };
   "POST /api/profiles": { body: NewProfile; answer: Profile };

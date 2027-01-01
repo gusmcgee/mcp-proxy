@@ -78,7 +78,7 @@ test("logins with a problem come first, then by name, and those of one server st
 });
 
 test("accounts and problems that no login has take no column", async ({ page }) => {
-  await fake(page, oneMail(undefined, { account: undefined, problem: null }));
+  await fake(page, oneMail(undefined, { account: null, problem: null }));
   await page.goto("/");
   await expect(row(page, "mail_home")).toContainText("7 of 7");
   await expect(profile(page, "general").getByText("Server", { exact: true })).toBeVisible();
@@ -490,7 +490,7 @@ test("in a narrow window, a login takes two lines", async ({ page }) => {
 
 test("in a narrow window, a login with a long address takes two lines too", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 844 });
-  const long = { ...login("mail_work"), account: undefined, server: "http://a-server-at-home:8000" };
+  const long = { ...login("mail_work"), account: null, server: "http://a-server-at-home:8000" };
   const general = made("general", [inProfile("mail_work", ["get_draft", "reply", "trash_thread"])]);
   await fake(page, { logins: [long], profiles: [general] });
   await page.goto("/");

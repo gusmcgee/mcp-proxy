@@ -95,7 +95,7 @@ test("a profile's name leads to that profile, and a login that no profile has sa
 });
 
 test("accounts, notes and problems that no login has take no column", async ({ page }) => {
-  await fake(page, { logins: [{ ...login("mail_home"), account: undefined, problem: null, note: "" }] });
+  await fake(page, { logins: [{ ...login("mail_home"), account: null, problem: null, note: "" }] });
   await page.goto("/logins");
   await expect(row(page, "mail_home")).toContainText("mail.example");
   const main = page.getByRole("main");
@@ -352,7 +352,8 @@ for (const width of [1280, 1024, 390]) {
       server: `https://${"maps".repeat(15)}${id}.example`,
       tools: [],
       account: `${"sam".repeat(30)}@maps.example`,
-      kind: "key" as const,
+      kind: "sign_in" as const,
+      own_client: false,
       note: "note".repeat(50),
       problem: "sign_in" as const,
     }));

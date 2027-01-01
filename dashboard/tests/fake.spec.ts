@@ -33,8 +33,29 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   const url = "https://maps.example/mcp";
   const tools = [{ name: "find", description: "", effect: "read" as const }];
   backend.found = { needs: "key", tools };
-  expect(await ask("POST", "/api/logins/check", { url })).toEqual([200, { url, needs: "key", tools }]);
-  const maps = { id: 1, name: "maps", server: "https://maps.example", kind: "open", note: "", problem: null, tools };
+  expect(await ask("POST", "/api/logins/check", { url })).toEqual([
+    200,
+    {
+      url,
+      needs: "key",
+      tools,
+      why_no_page: null,
+      callback: "http://localhost:4173/signed-in",
+      help: null,
+      reusable: [],
+    },
+  ]);
+  const maps = {
+    id: 1,
+    name: "maps",
+    server: "https://maps.example",
+    kind: "open",
+    account: null,
+    own_client: false,
+    note: "",
+    problem: null,
+    tools,
+  };
   const sent = { url, name: "maps", note: "", profiles: [made.id] };
   expect(await ask("POST", "/api/logins", sent)).toEqual([201, maps]);
   backend.profiles[0]!.apps.push(app);
@@ -69,7 +90,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     says: "Codex",
     name: "Codex",
     profile: "trip",
-    logins: [{ name: "maps", problem: null }],
+    logins: [{ name: "maps", account: null, problem: null }],
     can_change: [],
     returns_to: "http://localhost:1/",
   };
