@@ -103,7 +103,7 @@ export function LoginRow({
         }
         onClose={() => setLeaving(false)}
       >
-        <p className="text-pretty">Apps lose its tools. If you add it again, only its Read tools are on.</p>
+        <p className="text-pretty">Apps here lose its tools. If you add it again, only its Read tools are on.</p>
       </Dialog>
     </li>
   );

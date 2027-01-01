@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { useSend } from "../send";
 import { Problem } from "./problem";
 
@@ -37,7 +38,15 @@ export function Switch({
         <Problem
           what={
             <>
-              <span className="font-mono text-xs">{label}</span> didn't change.
+              <span className="font-mono text-xs">
+                {label.split(/(?<=__)/).map((part) => (
+                  <Fragment key={part}>
+                    {part}
+                    <wbr />
+                  </Fragment>
+                ))}
+              </span>{" "}
+              didn't change.
             </>
           }
           error={error}

@@ -36,7 +36,7 @@ export function Dialog({
     <dialog
       ref={dialog}
       aria-labelledby={title}
-      className={`m-auto w-[calc(100%-24px)] panel text-foreground backdrop:bg-backdrop ${wide ? "max-w-2xl" : "max-w-md"}`}
+      className={`m-auto w-[calc(100%-24px)] scroll-pb-16 panel text-foreground backdrop:bg-backdrop ${wide ? "max-w-2xl" : "max-w-md"}`}
     >
       {open && <Form id={title} {...question} />}
     </dialog>
@@ -60,7 +60,7 @@ function Form({ id, title, action, ready = true, change, children }: Question & 
       </h2>
       {children}
       <Problem error={error} />
-      <div className="mt-2 flex justify-end gap-2">
+      <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end gap-2 bg-card p-4 pt-2">
         <Button variant="outline" onClick={close}>
           Cancel
         </Button>

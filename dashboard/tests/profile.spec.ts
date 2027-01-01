@@ -11,7 +11,7 @@ const SAMPLE = { logins: LOGINS, profiles: PROFILES };
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const profile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const tab = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
-const names = (page: Page) => page.locator("button[aria-expanded]");
+const menus = (page: Page) => page.getByRole("button", { name: /^More for / });
 const row = (page: Page, name: string) => page.getByRole("listitem").filter({ has: button(page, `More for ${name}`) });
 const item = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 const tool = (page: Page, name: string) => page.getByRole("switch", { name, exact: true });
@@ -70,10 +70,10 @@ test("a login shows its server, account, problem and how many tools are on, each
 test("logins with a problem come first, then by name, and those of one server stay together", async ({ page }) => {
   await fake(page, { logins: LOGINS.toReversed(), profiles: [made("general", PROFILES[0]!.logins.toReversed())] });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /^More for / })).toHaveCount(7);
-  const order = await page
-    .getByRole("button", { name: /^More for / })
-    .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")!.replace("More for ", "")));
+  await expect(menus(page)).toHaveCount(7);
+  const order = await menus(page).evaluateAll((all) =>
+    all.map((one) => one.getAttribute("aria-label")!.replace("More for ", "")),
+  );
   expect(order).toEqual(IN_ORDER);
 });
 
@@ -137,10 +137,10 @@ test("logins of one server share a list, with a column of switches each, dimmed 
 });
 
 test("logins at one address with other tools have a list of their own", async ({ page }) => {
-  const at = (id: number, name: string, tools: Login["tools"]) => ({
+  const at = (id: number, name: string, tools: Login["tools"], server = "https://tools.example") => ({
     id,
     name,
-    server: "https://tools.example",
+    server,
     tools,
   });
   const { tools } = login("mail_home");
@@ -157,6 +157,7 @@ test("logins at one address with other tools have a list of their own", async ({
       "mail_bold",
       tools.map((tool) => (tool.name === "reply" ? { ...tool, effect: "delete" as const } : tool)),
     ),
+    at(5, "mail_elsewhere", tools, "https://elsewhere.example"),
   ];
   await fake(page, {
     logins,
@@ -227,6 +228,20 @@ test("a switch that the backend refuses says so, stays as it was and shows what 
   await tool(page, "mail_home__reply").click();
   await expect(tool(page, "mail_home__reply")).toBeChecked();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a switch shows its new state before the page is loaded again, and no other switch moves", async ({ page }) => {
+  await fake(page, SAMPLE);
+  await page.goto("/");
+  await button(page, "calendar_work").click();
+  const release = await holdAnswers(page, "**/api/profiles");
+  await tool(page, "calendar_work__invite").click();
+  await expect(tool(page, "calendar_work__invite")).toBeChecked();
+  await expect(tool(page, "calendar_home__invite")).not.toBeChecked();
+  await tab(page, "work").click();
+  await button(page, "calendar_work").click();
+  await expect(tool(page, "calendar_work__invite")).not.toBeChecked();
+  release();
 });
 
 test("two switches pressed right after each other both end up as the backend has them", async ({ page }) => {
@@ -318,6 +333,7 @@ test("a login is taken out of this profile only, after a question", async ({ pag
   await button(page, "More for mail_work").click();
   await item(page, "Take out of this profile").click();
   const dialog = page.getByRole("dialog", { name: "Take mail_work out of work?" });
+  const release = await holdAnswers(page, "**/api/profiles");
   await dialog.getByRole("button", { name: "Take out" }).click();
   await expect(row(page, "mail_work")).toHaveCount(0);
   await expect(row(page, "calendar_work")).toBeVisible();
@@ -326,6 +342,7 @@ test("a login is taken out of this profile only, after a question", async ({ pag
   ]);
   await tab(page, "general").click();
   await expect(row(page, "mail_work")).toBeVisible();
+  release();
 });
 
 test("a new profile starts with the logins picked for it", async ({ page }) => {
@@ -338,13 +355,31 @@ test("a new profile starts with the logins picked for it", async ({ page }) => {
   await page.getByRole("group", { name: "Logins" }).getByRole("checkbox", { name: "calendar_home" }).check();
   await button(page, "Make profile").click();
   await expect(row(page, "calendar_home")).toContainText("5 of 5");
-  await expect(names(page)).toHaveText(["calendar_home"]);
+  await expect(menus(page)).toHaveCount(1);
   expect(sent(backend, "POST")).toEqual([
     ["POST /api/profiles", { name: "trip", logins: [login("calendar_home").id] }],
   ]);
 
   await button(page, "New profile").click();
   await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+});
+
+test("a list of logins longer than the window scrolls, and the buttons stay in sight", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await fake(page, SAMPLE);
+  await page.goto("/");
+  await button(page, "New profile").click();
+  const make = button(page, "Make profile");
+  await expect(make).toBeInViewport({ ratio: 1 });
+  const bottom = async (place: Locator) => {
+    const { y, height } = (await place.boundingBox())!;
+    return y + height;
+  };
+  expect(await bottom(make)).toBeLessThan(await bottom(page.getByRole("dialog")));
+  for (let i = 0; i < 7; i++) await page.keyboard.press("Tab");
+  await expect(box(page, IN_ORDER[6]!)).toBeFocused();
+  await expect(make).toBeInViewport({ ratio: 1 });
+  expect(await bottom(box(page, IN_ORDER[6]!))).toBeLessThan((await make.boundingBox())!.y);
 });
 
 test("logins that can't be loaded say so, and can be asked for again", async ({ page }) => {
@@ -362,7 +397,8 @@ test("a login that only the profile knows yet doesn't break the page", async ({ 
     profiles: [made("general", [inProfile("mail_home"), { login: 99, tools_on: [] }])],
   });
   await page.goto("/");
-  await expect(names(page)).toHaveText(["mail_home"]);
+  await expect(row(page, "mail_home")).toBeVisible();
+  await expect(menus(page)).toHaveCount(1);
 });
 
 async function columnsOfTools(page: Page) {
