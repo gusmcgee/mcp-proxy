@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
 import { Activity, useState } from "react";
 import { stateQuery } from "../api";
 import { Problem } from "../components/problem";
@@ -25,6 +25,7 @@ function Layout() {
             mcp-proxy
           </Link>
         </h1>
+        {signedIn && <Pages />}
         {signedIn && <SignOut />}
       </header>
       <main className="mx-auto max-w-600 px-3 pt-3 pb-6 sm:px-5">
@@ -42,6 +43,22 @@ function Layout() {
         )}
       </main>
     </>
+  );
+}
+
+function Pages() {
+  const path = useLocation({ select: ({ pathname }) => pathname });
+  const look =
+    "flex h-7 items-center rounded-control px-2.5 font-medium text-muted-foreground hover:bg-muted aria-[current]:bg-muted aria-[current]:text-foreground pointer-coarse:h-9";
+  return (
+    <nav aria-label="Pages" className="mr-auto flex gap-1 sm:ml-4">
+      <Link to="/" aria-current={/^\/(profiles\/|$)/.test(path) ? "page" : undefined} className={look}>
+        Profiles
+      </Link>
+      <Link to="/logins" aria-current={path === "/logins" ? "page" : undefined} className={look}>
+        Logins
+      </Link>
+    </nav>
   );
 }
 
