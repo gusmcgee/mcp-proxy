@@ -14,6 +14,7 @@ pub mod old_app;
 mod other_program;
 mod pages {
     mod home;
+    mod logins;
 }
 mod proxy;
 mod session;
