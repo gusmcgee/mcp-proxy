@@ -485,6 +485,8 @@ async fn new_access_is_kept_until_it_can_be_saved() {
     let (reply, third) = tokio::join!(it.search("work", "meanwhile"), meanwhile);
     assert!(reply.worked(), "{reply:?}");
     it.new_access_of(work, &third).await;
+    it.proxy.ask_to_stop();
+    it.proxy.stopped().await;
     it.proxy.start_again().await;
     it.both_wait_an_hour().await;
     assert!(it.search("work", "after").await.worked());
@@ -492,6 +494,27 @@ async fn new_access_is_kept_until_it_can_be_saved() {
     let arrived = it.server.calls().await;
     assert!(arrived.iter().all(|call| call.account.is_some()));
     assert_eq!(secrets_in(&it.proxy.logs()), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_renewal() {
+    let mut it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let before = it.access_of(work).await;
+    it.both_wait_an_hour().await;
+    it.server.hold_renewals().await;
+    tokio::select! {
+        reply = it.search("work", "cut off") => panic!("{reply:?}"),
+        () = it.renewal_number(1) => {}
+    }
+    it.proxy.ask_to_stop();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    it.server.release_renewals().await;
+    it.proxy.stopped().await;
+    assert_ne!(it.access_of(work).await, before);
+    it.proxy.start_again().await;
+    assert!(it.search("work", "after").await.worked());
+    assert_eq!(it.server.renewals().await, 1);
 }
 
 #[tokio::test]
