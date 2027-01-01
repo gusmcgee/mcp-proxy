@@ -31,12 +31,20 @@ def jobs(checks):
     return [{"name": job, "checks": shlex.join(checks)} for job, checks in names.items()]
 
 
+def jobs_on_other_machines(checks):
+    return [
+        {"name": f"{check['job']} on {machine}", "checks": shlex.join([check["name"]]), "machine": machine}
+        for check in checks
+        if (machine := check.get("by_hand_also_on"))
+    ]
+
+
 def main(before=None):
     config = json.loads((ROOT / ".github/pipeline/config.json").read_text())
     checks = json.loads((ROOT / config["checks"]).read_text())
     chosen = needed(checks, config, changed_paths(ROOT, before)) if before else checks
     print("\n".join(f"{'runs ' if check in chosen else 'not needed '} {check['name']}" for check in checks))
-    github.output("jobs", jobs(chosen))
+    github.output("jobs", jobs(chosen) + ([] if before else jobs_on_other_machines(chosen)))
 
 
 if __name__ == "__main__":
