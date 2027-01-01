@@ -5,6 +5,7 @@ import { api } from "../api";
 import type { Finished } from "../api.gen";
 import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { InNoProfile, Problem, Warning } from "../components/problem";
+import { OpenAgain } from "../home/open-again";
 import { profilesQuery } from "../home/profiles";
 import { useSend } from "../send";
 import { rootRoute } from "./root";
@@ -69,7 +70,10 @@ function Keep({ name, is_new, account, others, tools, profiles, keep }: Finished
         {is_new && (
           <>
             <dt>Profiles</dt>
-            <dd>{profiles.length === 0 ? <InNoProfile /> : chosen.map(({ name }) => name).join(", ")}</dd>
+            <dd>
+              {profiles.length === 0 ? <InNoProfile /> : <p>{chosen.map(({ name }) => name).join(", ")}</p>}
+              <OpenAgain profiles={chosen} />
+            </dd>
           </>
         )}
       </dl>

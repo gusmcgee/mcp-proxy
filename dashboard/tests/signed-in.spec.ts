@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type * as Api from "../src/api.gen";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
-import { LOGINS, login, profile } from "./sample";
+import { APP, LOGINS, login, OPEN_AGAIN, profile } from "./sample";
 
 const QUERY = "code=made-up%2Bcode&state=12345678901234567890&iss=https%3A%2F%2Fmail.example&n=1e3";
 const FINISHED: Api.Finished = {
@@ -118,6 +118,12 @@ test("before a login is kept, the page names its profiles", async ({ page }) => 
   await comeBack(page);
   await expect(page.getByRole("definition").filter({ hasText: "home" })).toHaveText("home, work");
   await expect(page.getByText("No app can use")).toHaveCount(0);
+  await expect(page.getByText(OPEN_AGAIN)).toHaveCount(0);
+});
+
+test("before a login for a profile with apps is kept, the page says to open them again", async ({ page }) => {
+  await comeBack(page, { profiles: [profile("home"), profile("work", [], [APP])] });
+  await expect(page.getByText(OPEN_AGAIN)).toBeVisible();
 });
 
 test("before a login in no profile is kept, the page says that no app can use it", async ({ page }) => {

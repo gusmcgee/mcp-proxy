@@ -3,6 +3,7 @@ import type * as Api from "../api.gen";
 import { Checkbox } from "../components/checkbox";
 import { Dialog } from "../components/dialog";
 import { Warning } from "../components/problem";
+import { OpenAgain } from "./open-again";
 import { anyAccount, inOrderByServer, type Login, PROBLEMS, putLogins, shortAddress } from "./logins";
 
 export function PickLogins({
@@ -81,6 +82,7 @@ export function AddLogins({
         <div>
           <PickLogins logins={others} picked={picked} onPicked={setPicked} />
         </div>
+        <OpenAgain profiles={[profile]} />
       </Dialog>
     </>
   );

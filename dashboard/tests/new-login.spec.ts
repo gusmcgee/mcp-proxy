@@ -2,7 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
-import { login, LOGINS, profile as made } from "./sample";
+import { APP, login, LOGINS, OPEN_AGAIN, profile as made } from "./sample";
 
 const URL_TYPED = "https://maps.example/mcp";
 const KEY = "made-up-key";
@@ -245,6 +245,17 @@ test("Cancel goes back to where it was opened, and adds nothing", async ({ page 
   await link(page, "Cancel").click();
   await expect(page).toHaveURL("/logins");
   expect(sent(backend, "POST /api/logins")).toEqual([]);
+});
+
+test("a login for a profile with apps comes with the hint to open them again", async ({ page }) => {
+  await fake(page, { profiles: [made("home"), made("work", [], [APP])] });
+  await page.goto("/new-login");
+  await check(page);
+  await box(page, "home").check();
+  await expect(page.getByText("All its tools will be on")).toBeVisible();
+  await expect(page.getByText(OPEN_AGAIN)).toBeHidden();
+  await box(page, "work").check();
+  await expect(page.getByText(OPEN_AGAIN)).toBeVisible();
 });
 
 test("while it waits for an answer, it says so and can't be sent again", async ({ page }) => {

@@ -3,7 +3,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Login } from "../src/home/logins";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
-import { inProfile, LOGINS, login, profile as made, PROFILES } from "./sample";
+import { APP, inProfile, LOGINS, login, OPEN_AGAIN, profile as made, PROFILES } from "./sample";
 
 const IN_ORDER = ["desktop", "mail_club", "mail_work", "mail_home", "calendar_home", "calendar_work", "desktop_old"];
 const SAMPLE = { logins: LOGINS, profiles: PROFILES };
@@ -318,6 +318,7 @@ test("an empty profile offers the logins you have", async ({ page }) => {
   await page.goto("/");
   await button(page, "Add one").click();
   const dialog = page.getByRole("dialog", { name: "Add logins" });
+  await expect(dialog).not.toContainText(OPEN_AGAIN);
   await box(page, "mail_home").check();
   await button(page, "Add 1 login").click();
   await expect(dialog).toBeHidden();
@@ -325,6 +326,13 @@ test("an empty profile offers the logins you have", async ({ page }) => {
   expect(sent(backend, "PUT")).toEqual([
     ["PUT /api/profiles/id-of-general/logins", { logins: [login("mail_home").id] }],
   ]);
+});
+
+test("adding logins to a profile with apps comes with the hint to open them again", async ({ page }) => {
+  await fake(page, { logins: [login("mail_home")], profiles: [made("general", [], [APP])] });
+  await page.goto("/");
+  await button(page, "Add logins").click();
+  await expect(page.getByRole("dialog", { name: "Add logins" })).toContainText(OPEN_AGAIN);
 });
 
 test("logins are added from those that aren't in the profile yet, and the others keep their switches", async ({

@@ -9,6 +9,7 @@ import { Choice } from "../components/choice";
 import { Field } from "../components/field";
 import { InNoProfile, Problem } from "../components/problem";
 import { reload } from "../home/logins";
+import { OpenAgain } from "../home/open-again";
 import { useSend } from "../send";
 import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
 import { asOwnClient, NO_CLIENT, OptionalSettings, OwnClient } from "./own-client";
@@ -211,6 +212,7 @@ function Details({
           ) : (
             <InNoProfile />
           )}
+          <OpenAgain profiles={profiles.filter(({ id }) => picked.includes(id))} />
         </div>
       </Beside>
       {way === "own_client" && <OptionalSettings {...{ typed, onTyped, readOnly }} />}
