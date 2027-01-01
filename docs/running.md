@@ -23,6 +23,10 @@ DASHBOARD_PORT=9000
 APP_PORT=9001
 ```
 
+## Servers on your own computer
+
+Add one by the address it has on your computer, such as `http://localhost:3000/mcp`. It works even if only your computer can reach it. On a Mac, the server has to listen on `127.0.0.1`, because one that listens only on `[::1]` can't be reached there.
+
 ## Your data
 
 Nothing above deletes your data. It's in three Docker volumes: `mcp-proxy_postgres` has the database, `mcp-proxy_key` the key that opens its logins, and `mcp-proxy_passwords` the database's passwords. Without the key the logins can't be opened. So if it's gone and the database isn't, the app doesn't start, and `docker compose logs secrets` says why.

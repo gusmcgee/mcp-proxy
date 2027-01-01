@@ -18,7 +18,7 @@ use backend::{
     settings::{Addresses, Settings},
     store::Store,
     tools::ToolLists,
-    upstream,
+    upstream::Clients,
 };
 use common::*;
 use secrecy::SecretBox;
@@ -38,7 +38,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
     }
     let addresses = Addresses::new(address, 8001).unwrap();
     Arc::new(App {
-        client: upstream::client().unwrap(),
+        clients: Clients::new(None).unwrap(),
         password: Password::start(&store).await.unwrap(),
         addresses,
         store,

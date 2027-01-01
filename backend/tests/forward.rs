@@ -1,52 +1,14 @@
 use crate::common;
 
 use common::*;
-use std::{
-    env, fs,
-    path::PathBuf,
-    process::{Child, Command},
-    time::Duration,
-};
+use std::{process::Command, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UnixStream},
     time::timeout,
 };
 
-struct Forwarder {
-    program: Child,
-    socket: PathBuf,
-}
-
 impl Forwarder {
-    async fn start() -> Self {
-        let name = format!("mcp-proxy-localhost-{:x}", fastrand::u64(..));
-        let socket = env::temp_dir().join(name);
-        let program = Self::run_at(&socket).await;
-        Self { program, socket }
-    }
-
-    async fn run_at(socket: &PathBuf) -> Child {
-        let program = Command::new(env!("CARGO_BIN_EXE_backend"))
-            .arg("forward")
-            .env_clear()
-            .env("LOCALHOST_SOCKET", socket)
-            .spawn()
-            .unwrap();
-        wait_for("The forwarder", async || {
-            UnixStream::connect(socket).await.ok()
-        })
-        .await;
-        program
-    }
-
-    async fn restart(&mut self) {
-        self.program.kill().unwrap();
-        self.program.wait().unwrap();
-        assert!(self.socket.exists(), "the last run's socket is gone anyway");
-        self.program = Self::run_at(&self.socket).await;
-    }
-
     async fn send(&self, request: &str) -> UnixStream {
         let mut connection = UnixStream::connect(&self.socket).await.unwrap();
         connection.write_all(request.as_bytes()).await.unwrap();
@@ -56,14 +18,6 @@ impl Forwarder {
     async fn status(&self, request: &str) -> String {
         let first_line = read_until(&mut self.send(request).await, "\r\n").await;
         first_line.split(' ').nth(1).unwrap().to_owned()
-    }
-}
-
-impl Drop for Forwarder {
-    fn drop(&mut self) {
-        self.program.kill().unwrap();
-        self.program.wait().unwrap();
-        fs::remove_file(&self.socket).unwrap();
     }
 }
 

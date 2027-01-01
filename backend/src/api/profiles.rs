@@ -99,7 +99,7 @@ async fn add_server(State(app): Shared, Body(new): Body<NewServer>) -> Result<St
     if app.store.profile(&new.profile).await?.is_none() {
         return Err(refused("This profile is gone. Reload the page."));
     }
-    let Usable { url, tools } = usable(&app.client, &new.url).await.map_err(refused)?;
+    let Usable { url, tools } = usable(&app.clients, &new.url).await.map_err(refused)?;
     let added = app.store.add_server(&new.profile, &new.name, url.as_str());
     let Some(login) = added.await? else {
         return Err(refused("There's already a server with this name."));

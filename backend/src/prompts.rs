@@ -1,8 +1,8 @@
 use crate::{
     store::{Login, Route},
     upstream::{
-        Connection, connect_for_one_call, explain_failure, failed, learn_headers, never_connected,
-        unanswered,
+        Clients, Connection, connect_for_one_call, explain_failure, failed, learn_headers,
+        never_connected, unanswered,
     },
 };
 use rmcp::{
@@ -26,7 +26,7 @@ pub fn capabilities_without_an_app() -> ClientCapabilities {
 }
 
 pub async fn call(
-    client: &reqwest::Client,
+    clients: &Clients,
     route: Route,
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
@@ -44,7 +44,7 @@ pub async fn call(
         .is_some_and(|elicitation| elicitation.supports_form());
 
     let login = &route.login;
-    let connection = connect_for_one_call(client, login).await?;
+    let connection = connect_for_one_call(clients, login).await?;
     if route.wants_headers {
         learn_headers(&connection, login).await?;
     }

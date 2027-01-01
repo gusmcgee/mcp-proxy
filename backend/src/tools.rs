@@ -90,7 +90,7 @@ fn read_in_the_background(app: &Arc<App>, login: Login) {
 }
 
 async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
-    let tools = upstream::list(&app.client, &login).await?;
+    let tools = upstream::list(&app.clients, &login).await?;
     let saved = app.store.save_tools(login.id, &tools).await;
     saved.map_err(failed_before_any_call)
 }
