@@ -251,6 +251,9 @@ async fn a_tool_list_shows_that_a_server_answers_but_not_that_a_key_is_right() {
         assert_eq!(problems(&me).await["work"], after);
     }
 
+    server.set("works", "works");
+    assert!(call(&proxy, "work").await.worked());
+    assert_eq!(problems(&me).await["work"], json!(null));
     server.set("works", "refuses");
     proxy.wait(61);
     wait_for("A refused list", async || {

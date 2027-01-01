@@ -162,10 +162,19 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
                 "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {dashboard}."
             ),
         },
-        Failure::NeedsMoreAccess => format!(
-            "The login {name:?} doesn't have enough access for this, so nothing was done. \
-             A key with more access can be entered in the dashboard, at {dashboard}."
-        ),
+        Failure::NeedsMoreAccess => {
+            let what_to_do = match login.credential {
+                Credential::SignIn(_) => {
+                    format!("Sign in again in the dashboard, at {dashboard}, to ask for more.")
+                }
+                Credential::Open | Credential::Key { .. } => format!(
+                    "A key with more access can be entered in the dashboard, at {dashboard}."
+                ),
+            };
+            format!(
+                "The login {name:?} doesn't have enough access for this, so nothing was done. {what_to_do}"
+            )
+        }
         Failure::LeadsToAnotherServer => format!(
             "The login {name:?} didn't work, because its address only leads to another one. \
              Add the other address in the dashboard, at {dashboard}."

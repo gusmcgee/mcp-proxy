@@ -233,3 +233,23 @@ async fn a_login_with_ended_access_says_to_sign_in_again() {
     let marked = "array(select label from logins where problem = 'sign_in') = '{work}'";
     assert!(it.proxy.holds(marked));
 }
+
+#[tokio::test]
+async fn a_login_that_needs_more_access_says_to_sign_in_again_and_stays_as_it_is() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("send"),
+        ..Habits::default()
+    })
+    .await;
+    it.add("work", "work").await;
+    it.proxy.tools().await;
+    it.proxy.turn_on("send");
+    let reply = it.proxy.call(&Call::new("work", "send", "a")).await;
+    let expected = format!(
+        "The login \"work\" doesn't have enough access for this, so nothing was done. \
+         Sign in again in the dashboard, at {}, to ask for more.",
+        it.proxy.dashboard()
+    );
+    assert_eq!(reply.message["error"]["message"], expected, "{reply:?}");
+    assert!(it.proxy.holds("(select problem from logins) is null"));
+}
