@@ -1,21 +1,28 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
 import type * as Api from "../api.gen";
+import { Beside } from "../components/beside";
 import { Button, LOOKS_LIKE_A_BUTTON } from "../components/button";
 import { Checkbox } from "../components/checkbox";
+import { Choice } from "../components/choice";
 import { Field } from "../components/field";
 import { Problem } from "../components/problem";
 import { reload } from "../home/logins";
 import { useSend } from "../send";
 import { HeaderField, KeyField, UrlField } from "./fields";
+import { asOwnClient, NO_CLIENT, OptionalSettings, OwnClient } from "./own-client";
 
 const WAYS = [
-  { way: "key", title: "With a key" },
-  { way: "nothing", title: "Not needed" },
+  { value: "browser", title: "On the server's page", at: ["browser"] },
+  { value: "own_client", title: "With your own client ID", at: ["browser", "own_client"] },
+  { value: "key", title: "With a key" },
+  { value: "nothing", title: "Not needed" },
 ] as const;
 
-const EMPTY = { way: "nothing" as Api.Checked["needs"], key: "", header: "", name: "", note: "" };
+const waysFor = ({ needs }: Api.Checked) => WAYS.filter((way) => !("at" in way) || way.at.some((one) => one === needs));
+
+const EMPTY = { ...NO_CLIENT, way: "nothing" as Api.Checked["needs"], key: "", header: "", name: "", note: "" };
 
 const mayHoldAKey = (url: string) => [...new URL(url).searchParams.values()].some((value) => value.length >= 16);
 
@@ -32,18 +39,25 @@ export function NewLogin({ profiles, from }: { profiles: Api.Profile[]; from?: s
     (found) => {
       setUrl(found.url);
       setChecked(found);
-      setTyped({ ...typed, way: found.needs, key: "", header: "" });
+      const { name, note } = typed;
+      setTyped({ ...EMPTY, name, note, way: found.needs, from: found.reusable[0]?.login });
     },
   );
   const add = useSend(
     async () => {
-      const { way, key, header, name, note } = typed;
-      const signIn = way === "key" && { key, ...(header && { key_header: header }) };
-      await api("POST /api/logins", { body: { url, name, note, profiles: picked, ...signIn } });
+      const { way, key, header, name, note, scopes, extra } = typed;
+      const login = { url, name, note, profiles: picked };
+      if (signsInThere) {
+        const own = way === "own_client" && { own_client: asOwnClient(typed), scopes, extra };
+        return (await api("POST /api/sign-ins", { body: { ...login, ...own } })).go;
+      }
+      const withKey = way === "key" && { key, ...(header && { key_header: header }) };
+      await api("POST /api/logins", { body: { ...login, ...withKey } });
       await reload();
     },
-    () => navigate(back),
+    (go) => (go ? location.assign(go) : navigate(back)),
   );
+  const signsInThere = typed.way === "browser" || typed.way === "own_client";
   const isChecked = checked?.url === url;
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.querySelector("input")?.focus(), []);
@@ -102,7 +116,7 @@ export function NewLogin({ profiles, from }: { profiles: Api.Profile[]; from?: s
           </Link>
           {isChecked ? (
             <Button key="add" type="submit" className="min-w-22" disabled={add.isPending}>
-              {add.isPending ? "Adding…" : "Add login"}
+              {signsInThere ? (add.isPending ? "Opening…" : "Sign in") : add.isPending ? "Adding…" : "Add login"}
             </Button>
           ) : (
             <Button key="check" type="submit" className="min-w-22" disabled={check.isPending}>
@@ -142,22 +156,13 @@ function Details({
 
   return (
     <div ref={details} className="contents">
-      <Beside id={`${id}-ways`} label="Sign in">
-        <div role="radiogroup" aria-labelledby={`${id}-ways`} className="flex flex-wrap gap-x-5">
-          {WAYS.map((one) => (
-            <label key={one.way} className="flex min-h-7 cursor-pointer items-center gap-2 pointer-coarse:min-h-10">
-              <input
-                type="radio"
-                name={`${id}-way`}
-                checked={way === one.way}
-                onChange={() => onTyped({ way: one.way })}
-                className="size-3.5 shrink-0 cursor-pointer appearance-none rounded-full border border-control bg-field checked:border-4 checked:border-live pointer-coarse:size-5 pointer-coarse:checked:border-6"
-              />
-              {one.title}
-            </label>
-          ))}
+      <Choice label="Sign in" options={waysFor(checked)} value={way} onValue={(way) => onTyped({ way })} />
+      {checked.why_no_page && way !== "nothing" && (
+        <div className="-mt-2 sm:pl-30">
+          <Problem error={new Error(checked.why_no_page)} />
         </div>
-      </Beside>
+      )}
+      {way === "own_client" && <OwnClient {...{ checked, typed, onTyped, readOnly }} />}
       {way === "key" && (
         <>
           <KeyField labelBeside label="Key" value={key} onValue={(key) => onTyped({ key })} readOnly={readOnly} />
@@ -211,17 +216,7 @@ function Details({
           )}
         </Beside>
       )}
-    </div>
-  );
-}
-
-function Beside({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-x-4 gap-y-1 sm:grid-cols-[104px_minmax(0,1fr)]">
-      <span id={id} className="text-muted-foreground sm:leading-7">
-        {label}
-      </span>
-      <div className="grid min-w-0 gap-1">{children}</div>
+      {way === "own_client" && <OptionalSettings {...{ typed, onTyped, readOnly }} />}
     </div>
   );
 }

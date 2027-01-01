@@ -1,15 +1,3 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-examples::i_sign_in_on_the_servers_page
-examples::two_accounts_on_one_server
-examples::the_wrong_account_is_refused
-examples::an_unknown_account_asks_me
-examples::the_same_account_twice_is_noticed
-examples::my_own_client_id_signs_me_in
-examples::leaving_the_sign_in_saves_nothing
-examples::access_renews_itself
-examples::a_restart_keeps_me_signed_in
-examples::an_ended_login_says_so
-examples::a_server_elsewhere_cant_reach_my_computer
-examples::no_call_ever_uses_another_account
 examples::nothing_secret_is_left_lying_around

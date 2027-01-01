@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
-import { Warning } from "../components/problem";
+import { Problem, Warning } from "../components/problem";
 import { columnsFor, inOrderByServer, type Login, PROBLEMS, shortAddress } from "../home/logins";
-import { ACCESS, Actions, type Question } from "./actions";
+import { useSend } from "../send";
+import { ACCESS, Actions, type Question, signInAgain } from "./actions";
 
 const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-6 xl:gap-x-10";
 
@@ -52,9 +53,15 @@ function Row({
   columns: { account: boolean; note: boolean; problem: boolean };
   profiles: Api.Profile[];
 }) {
-  const { name, server, account, kind, note, problem } = login;
-  const access = ACCESS[kind];
+  const { id, name, server, account, kind, own_client, note, problem } = login;
   const [asking, setAsking] = useState<Question>();
+  const again = useSend(
+    () => signInAgain(id, {}),
+    ({ go }) => location.assign(go),
+  );
+  const signsIn = kind === "sign_in";
+  const isSolvedByAccess = signsIn ? problem === "client_id" && own_client : problem === "sign_in";
+  const isSolvedBySignIn = signsIn && !isSolvedByAccess && (problem === "sign_in" || problem === "client_id");
   return (
     <section
       aria-label={name}
@@ -73,9 +80,14 @@ function Row({
       {columns.problem && (
         <p className="-my-px flex items-baseline gap-3 max-lg:col-span-2 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-self-end">
           {problem && <Warning>{PROBLEMS[problem]}</Warning>}
-          {problem === "sign_in" && access && (
+          {isSolvedByAccess && (
             <Button small className="max-lg:mb-1" onClick={() => setAsking("access")}>
-              {access.action}
+              {ACCESS[kind].action}
+            </Button>
+          )}
+          {isSolvedBySignIn && (
+            <Button small className="max-lg:mb-1" disabled={again.isPending} onClick={() => again.send()}>
+              Sign in again
             </Button>
           )}
         </p>
@@ -92,7 +104,10 @@ function Row({
         ))}
       </p>
       <div className="relative -my-px self-center justify-self-end lg:self-start max-lg:col-start-4 max-lg:row-span-2 max-lg:row-start-1">
-        <Actions {...{ login, profiles, asking }} onAsk={setAsking} />
+        <Actions {...{ login, profiles, asking }} onAsk={setAsking} onSignIn={() => again.send()} />
+      </div>
+      <div className="col-span-full empty:hidden">
+        <Problem error={again.error} />
       </div>
     </section>
   );

@@ -1,8 +1,7 @@
-import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type * as Api from "../api.gen";
-import { Button } from "../components/button";
+import { useCopy } from "../components/copy";
 import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
@@ -105,20 +104,8 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-const COPIED_SHOWS_FOR = 2000;
-
 function CopyUrl({ url }: { url: string }) {
-  const { mutate, error, isSuccess, reset } = useMutation({
-    mutationFn: () =>
-      navigator.clipboard.writeText(url).catch(() => {
-        throw new Error("Your browser didn't allow that. Copy it by hand.");
-      }),
-  });
-  useEffect(() => {
-    if (!isSuccess) return;
-    const timer = setTimeout(reset, COPIED_SHOWS_FOR);
-    return () => clearTimeout(timer);
-  }, [isSuccess, reset]);
+  const { button, error } = useCopy(url, "Copy URL");
   const path = url.indexOf("/p/");
   return (
     <div className="flex min-w-0 items-center gap-x-3 gap-y-1 max-sm:w-full max-sm:justify-between sm:ml-auto sm:flex-wrap sm:justify-end">
@@ -128,9 +115,7 @@ function CopyUrl({ url }: { url: string }) {
         <wbr />
         {url.slice(path)}
       </p>
-      <Button variant="outline" className="min-w-19" onClick={() => mutate()}>
-        {isSuccess ? "Copied" : "Copy URL"}
-      </Button>
+      {button}
     </div>
   );
 }

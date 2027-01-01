@@ -17,7 +17,7 @@ Claude Code, Codex and other AI apps each keep their own list of MCP servers. Wi
 </p>
 
 > [!NOTE]
-> This is an early version for one user. For now it works with servers that have a URL and need no login, or take a key. See [what works](#what-works).
+> This is an early version for one user. For now it works with servers that have a URL. See [what works](#what-works).
 
 ## Quick start
 
@@ -33,7 +33,7 @@ docker compose up -d
 The third line picks the newest [release](https://github.com/gusmcgee/mcp-proxy/releases), whose notes say what works and what to know first. The first start takes a few minutes. Then `docker compose logs backend` shows a one-time code.
 
 1. Open `http://localhost:8800` and set a password with that code.
-2. Make a profile, press "New login" and paste a server's URL. If you don't have a server that needs no login or takes a key, [try it with test servers](docs/running.md#trying-it-with-test-servers). Tools that the server calls read-only start on. Switch on any others that your apps may use.
+2. Make a profile, press "New login" and paste a server's URL. If it needs a login, you sign in on the server's own page or enter a key. If you don't have a server, [try it with test servers](docs/running.md#trying-it-with-test-servers). Tools that the server calls read-only start on. Switch on any others that your apps may use.
 3. Copy the profile's URL and add it to your app.
 
    Claude Code, where you then run `/mcp` to sign in:
@@ -74,10 +74,10 @@ The backend is written in Rust, the dashboard in React, and the data is in Postg
 
 ## What works
 
-- [x] Profiles, and servers that need no login or take a key
+- [x] Profiles, and servers that need no login, take a key or have a sign-in page
 - [x] Browser sign-in for apps, and removing one app without touching the others
 - [x] Approval prompts from servers on the newest MCP version, also in older apps
-- [ ] Logins to servers, with several accounts on one server
+- [x] Logins to servers, with several accounts on one server
 - [x] A switch for every tool
 - [x] Servers on `localhost`
 - [ ] Approval prompts from servers on older MCP versions

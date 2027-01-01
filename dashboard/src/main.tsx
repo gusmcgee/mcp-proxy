@@ -9,6 +9,7 @@ import { homeRoute, profileRoute } from "./routes/home";
 import { loginsRoute } from "./routes/logins";
 import { newLoginForProfileRoute, newLoginRoute } from "./routes/new-login";
 import { rootRoute } from "./routes/root";
+import { signedInRoute } from "./routes/signed-in";
 
 const router = createRouter({
   routeTree: rootRoute.addChildren([
@@ -18,6 +19,7 @@ const router = createRouter({
     loginsRoute,
     newLoginRoute,
     approveRoute,
+    signedInRoute,
   ]),
   // TanStack Router would write `1e3` in an address back as `1000`.
   parseSearch: (text) => ({ text }),

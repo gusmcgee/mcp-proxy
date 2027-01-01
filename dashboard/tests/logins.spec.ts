@@ -252,16 +252,16 @@ test("a key for a login that had none can go in another header, and a changed ke
 });
 
 for (const { kind, offers } of [
-  { kind: "key", offers: ["Change note", "Change key", "Delete"] },
-  { kind: "address", offers: ["Change note", "Change address", "Delete"] },
-  { kind: "open", offers: ["Change note", "Delete"] },
-  { kind: "sign_in", offers: ["Change note", "Delete"] },
-] as const) {
+  { kind: "key" as const, offers: ["Change note", "Change key", "Delete"] },
+  { kind: "address" as const, offers: ["Change note", "Change address", "Delete"] },
+  { kind: "open" as const, offers: ["Change note", "Delete"] },
+  { kind: "sign_in" as const, offers: ["Change note", "Sign in again", "Change client ID", "Delete"] },
+]) {
   test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
     await fake(page, { logins: [{ ...login("mail_home"), kind }] });
     await page.goto("/logins");
     await button(page, "More for mail_home").click();
-    await expect(page.getByRole("menuitem")).toHaveText([...offers]);
+    await expect(page.getByRole("menuitem")).toHaveText(offers);
   });
 }
 

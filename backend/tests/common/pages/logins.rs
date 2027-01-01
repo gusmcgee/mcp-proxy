@@ -96,7 +96,7 @@ impl Browser {
 
     pub fn sign_in_again(&mut self, login: &str) {
         self.go("/logins");
-        self.tell(json!({ "do": "press", "section": login, "name": "Sign in again" }));
+        self.tell(json!({ "do": "pick", "section": login, "name": "Sign in again" }));
         self.see("Test server");
     }
 
