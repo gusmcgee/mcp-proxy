@@ -249,7 +249,9 @@ async fn a_call_doesnt_wait_until_its_saved_but_a_stop_does() {
     let server = ScriptedServer::start().await;
     let mut proxy = server.proxy().await;
     let lock = proxy.lock("calls").await;
-    let answer = proxy.call(&send(&done())).await;
+    let answer = timeout(Duration::from_secs(10), proxy.call(&send(&done())))
+        .await
+        .expect("the call waited for the database");
     assert!(answer.worked(), "{answer:?}");
     proxy.ask_to_stop();
     sleep(Duration::from_millis(300)).await;
