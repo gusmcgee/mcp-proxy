@@ -4,7 +4,7 @@ What the app does, why, and how it is tested. Code is judged against this file.
 
 - The app is built one milestone at a time. The last one with [examples](#examples) is the one being built, and later ones aren't built yet. Something described here that isn't built yet is not a problem. Something built that isn't described here is.
 - To change what the app does, change this file first, in its own pull request. The maintainer approves it.
-- Progress isn't recorded here. It's in the [milestones](https://github.com/gusmcgee/mcp-proxy/milestones), in the order of the [roadmap](#roadmap).
+- Progress isn't recorded here. It's in the [milestones](https://github.com/gusmcgee/mcp-trunk/milestones), in the order of the [roadmap](#roadmap).
 
 ## Purpose
 
