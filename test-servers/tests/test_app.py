@@ -182,6 +182,9 @@ class TheApp(unittest.TestCase):
         for address, family in {
             "127.0.0.1": socket.AF_INET,
             **({"::1": socket.AF_INET6} if has_ipv6() else {}),
+            docker(
+                "network", "inspect", "--format={{(index .IPAM.Config 0).Gateway}}", "bridge"
+            ).strip(): socket.AF_INET,
         }.items():
             with self.subTest(address), socket.create_server((address, 0), family=family) as server:
                 asked = []

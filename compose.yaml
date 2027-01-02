@@ -141,6 +141,8 @@ services:
     volumes:
       - localhost:/run/localhost
     network_mode: host
+    extra_hosts:
+      - host.docker.internal:host-gateway
 
   dashboard:
     build: dashboard
