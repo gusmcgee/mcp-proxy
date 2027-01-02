@@ -104,6 +104,7 @@ async fn a_new_login_works_in_its_profiles_and_shows_no_key() {
         "kind": "key",
         "account": null,
         "own_client": false,
+        "permissions": [],
         "note": "For work",
         "problem": null,
         "reason": null,

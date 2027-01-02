@@ -368,7 +368,10 @@ for (const { kind, offers } of [
   { kind: "key" as const, offers: ["Change note", "Change key", "Delete"] },
   { kind: "address" as const, offers: ["Change note", "Change address", "Delete"] },
   { kind: "open" as const, offers: ["Change note", "Delete"] },
-  { kind: "sign_in" as const, offers: ["Change note", "Sign in again", "Change client ID", "Delete"] },
+  {
+    kind: "sign_in" as const,
+    offers: ["Change note", "Sign in again", "Change client ID", "Change permissions", "Delete"],
+  },
 ]) {
   test(`the menu of a login of the kind "${kind}" has ${offers.join(", ")}`, async ({ page }) => {
     await fake(page, { logins: [{ ...login("mail_home"), kind }] });
@@ -468,6 +471,7 @@ for (const width of [1280, 1024, 390]) {
       account: `${"sam".repeat(30)}@maps.example`,
       kind: "sign_in" as const,
       own_client: false,
+      permissions: [],
       note: "note".repeat(50),
       problem: "sign_in" as const,
       reason: null,

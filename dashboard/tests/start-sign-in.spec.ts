@@ -232,6 +232,39 @@ test("a refused client ID can be corrected", async ({ page }) => {
   expect(sent()).toEqual([[again, { own_client: { id: "mine", secret: SECRET } }]]);
 });
 
+test("the permissions of a login can be changed", async ({ page }) => {
+  const permissions = ["read", "write"];
+  const sent = await start(page, { logins: [signsIn({ problem: null, permissions })] });
+  await page.goto("/logins");
+  const change = async () => {
+    await button(page, "More for mail_work").click();
+    await page.getByRole("menuitem", { name: "Change permissions" }).click();
+  };
+  await change();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Change the permissions of mail_work");
+  await expect(field(page, "Permissions")).toHaveValue("read write");
+  await field(page, "Permissions").fill("something else");
+  await button(page, "Cancel").click();
+  await change();
+  await expect(field(page, "Permissions")).toHaveValue("read write");
+  await field(page, "Permissions").fill("read");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await leads(page);
+  expect(sent()).toEqual([[again, { scopes: "read" }]]);
+});
+
+test("a login can go back to the server's usual permissions", async ({ page }) => {
+  const sent = await start(page, { logins: [signsIn({ problem: null, permissions: ["read"] })] });
+  await page.goto("/logins");
+  await button(page, "More for mail_work").click();
+  await page.getByRole("menuitem", { name: "Change permissions" }).click();
+  await field(page, "Permissions").fill("");
+  await page.getByRole("dialog").getByRole("button", { name: "Sign in" }).click();
+  await leads(page);
+  expect(sent()).toEqual([[again, { scopes: "" }]]);
+});
+
 test("a sign-in that can't start again says why, beside its login", async ({ page }) => {
   const why = "This server's sign-in doesn't answer. Try again in a moment.";
   await start(page, {

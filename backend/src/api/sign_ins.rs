@@ -36,6 +36,7 @@ pub struct NewSignIn {
 #[derive(Deserialize, ToSchema)]
 pub struct SignInAgain {
     own_client: Option<ClientId>,
+    scopes: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -101,7 +102,7 @@ async fn start(
     Body(new): Body<NewSignIn>,
 ) -> Result<Json<SignInPage>, Problem> {
     let asked = Asked {
-        scopes: new.scopes.split_whitespace().map(Into::into).collect(),
+        scopes: each(&new.scopes),
         extra: form_urlencoded::parse(new.extra.trim().as_bytes())
             .into_owned()
             .collect(),
@@ -133,10 +134,21 @@ async fn start_again(
 ) -> Result<Json<SignInPage>, Problem> {
     let login = app.store.saved_login(id).await?.ok_or_else(logins::gone)?;
     let asked = login.sign_in().map(|sign_in| sign_in.asked.clone());
-    let asked = asked.ok_or_else(|| {
+    let mut asked = asked.ok_or_else(|| {
         refused("This login doesn't sign in on a page, so change its key or address instead.")
     })?;
+    if let Some(scopes) = again.scopes {
+        asked = Asked {
+            scopes: each(&scopes),
+            extra: asked.extra,
+            ..Asked::default()
+        };
+    }
     go(&app, &headers, Goal::Again(login), again.own_client, asked).await
+}
+
+fn each(scopes: &str) -> Vec<String> {
+    scopes.split_whitespace().map(Into::into).collect()
 }
 
 async fn go(

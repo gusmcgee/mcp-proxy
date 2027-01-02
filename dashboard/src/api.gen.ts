@@ -76,6 +76,7 @@ export type Login = {
   name: string;
   note: string;
   own_client: boolean;
+  permissions: Array<string>;
   problem: LoginProblem | null;
   reason: Reason | null;
   server: string;
@@ -164,6 +165,7 @@ export type SignIn = {
 
 export type SignInAgain = {
   own_client?: ClientId | null;
+  scopes?: string | null;
 };
 
 export type SignInPage = {

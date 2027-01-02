@@ -54,6 +54,12 @@ impl SignInServer {
     }
 }
 
+async fn replace(store: &Store, login: i64, new: &SignIn) {
+    let (_, version) = store.sign_in(login).await.unwrap().unwrap();
+    let replaced = store.replace_sign_in(login, version, new).await.unwrap();
+    assert!(replaced.is_some());
+}
+
 async fn saved(store: &Store, login: i64) -> SignIn {
     store.sign_in(login).await.unwrap().unwrap().0
 }
@@ -452,7 +458,7 @@ async fn an_ended_login_asks_for_new_access_once_a_minute() {
     assert_eq!(it.server.renewals().await, 3);
 
     let again = it.server.signed_in("work").await;
-    it.store.replace_sign_in(work, &again).await.unwrap();
+    replace(&it.store, work, &again).await;
     it.server.wait(3601).await;
     assert!(it.search("work", "again").await.worked());
     assert_eq!(it.server.renewals().await, 4);
@@ -749,7 +755,7 @@ async fn an_answer_never_goes_out_with_another_accounts_access() {
     let asked = new_app(&it.proxy, &call, json!({})).await;
 
     let home = it.server.signed_in("home").await;
-    it.store.replace_sign_in(work, &home).await.unwrap();
+    replace(&it.store, work, &home).await;
     it.server.end_access("work").await;
 
     app.answer(&question, "accept").await;
@@ -760,6 +766,20 @@ async fn an_answer_never_goes_out_with_another_accounts_access() {
         assert!(why.contains("was changed or replaced"), "{end}");
     }
     assert_eq!(it.server.mcp.deleted().await, [""; 0]);
+}
+
+#[tokio::test]
+async fn a_sign_in_replaces_only_the_one_that_was_read() {
+    let it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let again = it.server.signed_in("work").await;
+    let (mut now, version) = it.store.sign_in(work).await.unwrap().unwrap();
+    now.asked.untried.push("send-messages".into());
+    assert!(it.store.save_sign_in(work, version, &now).await.unwrap());
+    let replaced = it.store.replace_sign_in(work, version, &again).await;
+    assert_eq!(replaced.unwrap(), None);
+    let now = saved(&it.store, work).await;
+    assert_eq!(now.asked.untried, ["send-messages"]);
 }
 
 #[tokio::test]
@@ -853,7 +873,7 @@ async fn a_refused_client_id_says_so_until_it_is_corrected() {
         assert_eq!(it.server.renewals().await, 1);
     }
     assert_eq!(it.problem_of("work").await, "client_id");
-    it.store.replace_sign_in(work, &corrected).await.unwrap();
+    replace(&it.store, work, &corrected).await;
     assert!(it.search("work", "corrected").await.worked());
 }
 

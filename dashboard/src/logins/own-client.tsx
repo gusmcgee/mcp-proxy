@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import type * as Api from "../api.gen";
 import { Beside } from "../components/beside";
 import { Choice } from "../components/choice";
@@ -58,18 +59,20 @@ export function OwnClient({
   );
 }
 
+export const PermissionsField = (props: Omit<ComponentProps<typeof Field>, "label">) => (
+  <Field
+    {...PLAIN}
+    label="Permissions"
+    hint="Optional, with spaces between them. Without any, the server's usual ones are asked for."
+    {...props}
+  />
+);
+
 export function OptionalSettings({ typed, onTyped, readOnly }: Props) {
   const beside = { labelBeside: true, readOnly };
   return (
     <>
-      <Field
-        {...PLAIN}
-        {...beside}
-        label="Permissions"
-        hint="Optional, with spaces between them. Without any, the server's usual ones are asked for."
-        value={typed.scopes}
-        onValue={(scopes) => onTyped({ scopes })}
-      />
+      <PermissionsField {...beside} value={typed.scopes} onValue={(scopes) => onTyped({ scopes })} />
       <Field
         {...PLAIN}
         {...beside}

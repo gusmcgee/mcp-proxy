@@ -55,7 +55,7 @@ pub struct Asked {
 }
 
 impl Asked {
-    pub(super) fn scopes_at<'a>(&'a self, server: &'a AuthServer) -> Vec<&'a str> {
+    fn permissions_at<'a>(&'a self, server: &'a AuthServer) -> Vec<&'a str> {
         let Self {
             scopes,
             more,
@@ -67,21 +67,25 @@ impl Asked {
         } else {
             scopes
         };
-        let mut all: Vec<&str> = Vec::new();
-        for (scopes, goes_alone) in [
-            (first, true),
-            (more, true),
-            (untried, true),
-            (&server.also, false),
-        ] {
-            let fits = goes_alone || !all.is_empty();
-            for scope in scopes.iter().filter(|_| fits) {
-                if !all.contains(&scope.as_str()) {
-                    all.push(scope);
-                }
-            }
+        let mut all = Vec::new();
+        add_new(&mut all, [first, more, untried].into_iter().flatten());
+        all
+    }
+
+    pub(super) fn scopes_at<'a>(&'a self, server: &'a AuthServer) -> Vec<&'a str> {
+        let mut all = self.permissions_at(server);
+        if !all.is_empty() {
+            add_new(&mut all, server.also.iter());
         }
         all
+    }
+}
+
+fn add_new<'a>(all: &mut Vec<&'a str>, scopes: impl Iterator<Item = &'a String>) {
+    for scope in scopes {
+        if !all.contains(&scope.as_str()) {
+            all.push(scope);
+        }
     }
 }
 
@@ -104,6 +108,13 @@ pub struct SignIn {
     pub account: Option<Account>,
 }
 
+impl SignIn {
+    pub fn permissions(&self) -> Vec<String> {
+        let all = self.asked.permissions_at(&self.server);
+        all.into_iter().map(Into::into).collect()
+    }
+}
+
 pub struct Answer {
     pub code: Option<String>,
     pub error: Option<String>,
@@ -113,7 +124,7 @@ pub struct Answer {
 pub struct Once {
     pub(super) server: AuthServer,
     pub(super) client: Client,
-    asked: Asked,
+    pub asked: Asked,
     back: Url,
     state: String,
     verifier: String,

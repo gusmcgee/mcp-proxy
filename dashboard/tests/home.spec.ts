@@ -255,6 +255,7 @@ for (const width of [1280, 390]) {
       account: `${"sam".repeat(30)}@maps.example`,
       kind: "sign_in" as const,
       own_client: false,
+      permissions: [],
       note: "",
       problem: "client_id" as const,
       reason: null,

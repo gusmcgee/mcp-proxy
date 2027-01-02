@@ -382,6 +382,7 @@ impl Store {
                 },
                 account: account.map(|account| account.shown.clone()),
                 own_client: login.own_client().is_some(),
+                permissions: login.sign_in().map(SignIn::permissions).unwrap_or_default(),
                 name: login.label,
                 note: login.note,
                 problem,

@@ -1,4 +1,4 @@
-use super::access::stop_asking_for;
+use super::access::{keep_what_was_needed_meanwhile, stop_asking_for};
 use super::oauth::{
     Account, Answer, Asked, AuthServer, Client, Once, SignIn, Wrong, discover, exchange, register,
 };
@@ -209,14 +209,16 @@ pub async fn finish(
     app.sign_ins.started.use_up(&state)?;
     let goal = started.goal.clone();
     let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
-    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal)
-        && let Some(SignIn { asked, .. }) = login.sign_in()
-        && stop_asking_for(&app.store, login.id, &asked.untried).await?
-    {
-        return Err(refused(
+    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal) {
+        let untried = &started.once.asked.untried;
+        let why = if stop_asking_for(&app.store, login.id, untried).await? {
             "This server refuses a permission, so nothing was saved. The ones that tools needed since the last sign-in \
-             aren't asked for anymore. Sign in again.",
-        ));
+             aren't asked for anymore. Sign in again."
+        } else {
+            "This server refuses a permission that was asked for, so nothing was saved. Change the login's \
+             permissions, then sign in again."
+        };
+        return Err(refused(why));
     }
     let sign_in = sign_in.map_err(refuse)?;
     let tools = tools(app, &goal, &sign_in).await?;
@@ -399,8 +401,18 @@ async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
             logins::save_new(app, &new, tools).await
         }
         Goal::Again(login) => {
-            let replaced = app.store.replace_sign_in(login.id, &finished.sign_in).await;
-            let access_version = replaced?.ok_or_else(logins::gone)?;
+            let access_version = loop {
+                let now = app.store.sign_in(login.id).await?;
+                let (now, version) = now.ok_or_else(logins::gone)?;
+                let mut new = finished.sign_in.clone();
+                if let Some(at_the_start) = login.sign_in() {
+                    keep_what_was_needed_meanwhile(&mut new, &at_the_start.asked, &now.asked);
+                }
+                let replaced = app.store.replace_sign_in(login.id, version, &new).await?;
+                if let Some(access_version) = replaced {
+                    break access_version;
+                }
+            };
             if let Some(tools) = tools {
                 logins::save_tools(app, login.id, access_version, tools).await;
             }

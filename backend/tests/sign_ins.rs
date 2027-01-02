@@ -195,6 +195,7 @@ async fn a_new_login_is_saved_only_after_keep() {
         "kind": "sign_in",
         "account": "work@example.com",
         "own_client": false,
+        "permissions": ["read"],
         "note": "For work",
         "problem": null,
         "reason": null,
@@ -814,6 +815,110 @@ async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
     assert_ne!(asked(&again, "state"), asked(&page, "state"));
 }
 
+#[tokio::test]
+async fn new_permissions_replace_the_old_ones_only_after_a_sign_in() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("write"),
+        ..Habits::default()
+    })
+    .await;
+    it.server
+        .lie(json!({ "resource": { "scopes_supported": ["write", "read"] } }))
+        .await;
+    let set = json!({ "scopes": "read", "extra": "tenant=a" });
+    let page = go(&it.start_at(&it.server, "mail", set).await);
+    let finished = it.finish(&press(&page, "work").await).await;
+    let mail = it.keep(&finished).await.message;
+    it.proxy.call(&Call::new("mail", "send", "hello")).await;
+    let permissions = async || it.logins().await["mail"]["permissions"].clone();
+    let asks_with = async |permissions: &str| {
+        let changed = it.start_again(&mail, json!({ "scopes": permissions }));
+        let page = go(&changed.await);
+        assert_eq!(asked(&page, "tenant"), Some("a".into()));
+        (asked(&page, "scope").unwrap(), page)
+    };
+    assert_eq!(permissions().await, json!(["read", "write"]));
+
+    let (scope, page) = asks_with(" admin\n read").await;
+    assert_eq!(scope, "admin read openid email offline_access");
+    let refused = it.finish(&press(&page, "work").await).await;
+    assert_refused(
+        &refused,
+        "Change the login's permissions, then sign in again",
+    );
+    let no = it
+        .finish(&press(&asks_with("read").await.1, "no").await)
+        .await;
+    assert_refused(&no, "said no");
+    assert_eq!(permissions().await, json!(["read", "write"]));
+
+    for (typed, asks, then) in [
+        ("read", "read openid email offline_access", json!(["read"])),
+        (
+            " ",
+            "write read openid email offline_access",
+            json!(["write", "read"]),
+        ),
+    ] {
+        let (scope, page) = asks_with(typed).await;
+        assert_eq!(scope, asks);
+        let finished = it.finish(&press(&page, "work").await).await;
+        assert_eq!(finished.status, 200, "{finished:?}");
+        assert_eq!(permissions().await, then);
+        let again = go(&it.start_again(&mail, json!({})).await);
+        assert_eq!(asked(&again, "scope"), Some(asks.into()));
+    }
+}
+
+#[tokio::test]
+async fn what_a_tool_needs_while_the_page_is_open_is_asked_for_next() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("write"),
+        who: Who::Nobody,
+        ..Habits::default()
+    })
+    .await;
+    let mail = it.add("mail", "work").await;
+    let send = Call::new("mail", "send", "hello");
+    let needed = async |page: &str| {
+        let finished = it.finish(&press(page, "work").await).await;
+        assert!(!it.proxy.call(&send).await.worked());
+        assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+        it.logins().await["mail"]["permissions"].clone()
+    };
+    let again = async |body: Value| go(&it.start_again(&mail, body).await);
+
+    let page = again(json!({})).await;
+    assert_eq!(needed(&page).await, json!(["read", "write"]));
+    let page = again(json!({})).await;
+    let finished = it.finish(&press(&page, "work").await).await;
+    assert_eq!(it.keep(&finished).await.status, 201);
+    assert!(it.proxy.call(&send).await.worked());
+
+    it.server.lie(json!({ "scopeForSend": "audit" })).await;
+    let page = again(json!({ "scopes": "read" })).await;
+    assert_eq!(needed(&page).await, json!(["read", "audit"]));
+}
+
+#[tokio::test]
+async fn what_another_sign_in_got_meanwhile_is_still_asked_for() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("write"),
+        ..Habits::default()
+    })
+    .await;
+    let mail = it.add("mail", "work").await;
+    let first = go(&it.start_again(&mail, json!({})).await);
+    it.proxy.call(&Call::new("mail", "send", "hello")).await;
+    assert_eq!(it.sign_in_again(&mail, "work").await.status, 200);
+    let finished = it.finish(&press(&first, "work").await).await;
+    assert_eq!(finished.status, 200, "{finished:?}");
+    assert_eq!(
+        it.logins().await["mail"]["permissions"],
+        json!(["read", "write"])
+    );
+}
+
 async fn signs_in_renews_and_gets_more(habits: Habits, registrations: usize) {
     let it = Setup::start(Habits {
         scope_for_send: Some("write"),
@@ -911,7 +1016,7 @@ async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
     works(&page).await;
 
     it.server.lie(json!({ "refusedScope": "write" })).await;
-    refused_with(&same_page, "A new login can ask for others").await;
+    refused_with(&same_page, "Change the login's permissions").await;
     it.server.lie(json!({ "refusedScope": "read" })).await;
     refused_with(&new, "A new login can ask for others").await;
     assert_eq!(scope_of(&again().await), with_write);
