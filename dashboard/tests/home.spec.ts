@@ -260,7 +260,7 @@ for (const width of [1280, 390]) {
       reason: null,
       tools_from: null,
     }));
-    const inside = logins.map(({ id }) => ({ login: id, tools_on: [tools[0]!.name] }));
+    const inside = logins.map(({ id }) => ({ login: id, tools_off: tools.slice(1).map(({ name }) => name) }));
     const apps = [connected("X".repeat(200)), connected("Codex")];
     const others = Array.from({ length: 12 }, (_, i) => made(`profile number ${i}`));
     await fake(page, { logins, profiles: [{ ...made(long), logins: inside, apps }, ...others] });

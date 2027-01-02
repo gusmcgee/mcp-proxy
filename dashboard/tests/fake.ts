@@ -58,10 +58,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
     await page.context().setStorageState({ cookies: [], origins: [{ origin: "http://localhost:4173", localStorage }] });
   }
 
-  function start(id: number): Api.LoginInProfile {
-    const { tools } = backend.logins.find((login) => login.id === id)!;
-    return { login: id, tools_on: tools.map(({ name }) => name) };
-  }
+  const start = (id: number): Api.LoginInProfile => ({ login: id, tools_off: [] });
 
   function answer(request: string, body: any, authorization?: string): [status: number, answer?: unknown] {
     const {
@@ -113,7 +110,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
       case "PUT /api/profiles/{id}/logins/{login}/tools": {
         const { on, off } = body as Api.Switches;
         const changed = profile!.logins.find((one) => one.login === Number(login))!;
-        changed.tools_on = [...new Set([...changed.tools_on, ...on])].filter((tool) => !off.includes(tool)).sort();
+        changed.tools_off = [...new Set([...changed.tools_off, ...off])].filter((tool) => !on.includes(tool)).sort();
         return [204];
       }
       case "POST /api/profiles": {

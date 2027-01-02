@@ -62,7 +62,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   const sent = { url, name: "maps", note: "", profiles: [made.id] };
   expect(await ask("POST", "/api/logins", sent)).toEqual([201, maps]);
   backend.profiles[0]!.apps.push(app);
-  const logins = [{ login: 1, tools_on: ["find"] }];
+  const logins = [{ login: 1, tools_off: [] }];
   expect(await ask("GET", "/api/profiles")).toEqual([200, [{ ...made, name: "trip", logins, apps: [app] }]]);
   expect(await ask("GET", "/api/logins")).toEqual([200, [maps]]);
   const noted = { ...maps, note: "Trips" };
@@ -78,7 +78,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   const all = login("calendar_home").tools.map(({ name }) => name);
   expect(await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_home] })).toEqual([
     200,
-    { ...made, logins: [{ login: calendar_home, tools_on: all }] },
+    { ...made, logins: [{ login: calendar_home, tools_off: [] }] },
   ]);
   const switchTools = (switches: Api.Switches) =>
     ask("PUT", `/api/profiles/trip/logins/${calendar_home}/tools`, switches);
@@ -86,8 +86,8 @@ test("the stand-in behaves like the backend", async ({ page }) => {
   expect(await switchTools({ on: ["invite"], off: [] })).toEqual([204, ""]);
   await ask("PUT", "/api/profiles/trip/logins", { logins: [calendar_work, calendar_home] });
   expect(backend.profiles[0]!.logins).toEqual([
-    { login: calendar_work, tools_on: all },
-    { login: calendar_home, tools_on: ["find_free_time", "invite"] },
+    { login: calendar_work, tools_off: [] },
+    { login: calendar_home, tools_off: all.filter((name) => name !== "find_free_time" && name !== "invite").sort() },
   ]);
 
   expect((await ask("GET", "/api/approval?state=x"))[0]).toBe(422);

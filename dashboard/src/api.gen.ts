@@ -84,7 +84,7 @@ export type Login = {
 
 export type LoginInProfile = {
   login: number;
-  tools_on: Array<string>;
+  tools_off: Array<string>;
 };
 
 export type LoginProblem = "sign_in" | "client_id" | "no_answer" | "unusable" | "old_list";
