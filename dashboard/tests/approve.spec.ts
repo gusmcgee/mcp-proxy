@@ -247,19 +247,14 @@ test("a name that's taken can be changed", async ({ page }) => {
 test("the second click of a double click on another page can't approve, because Approve waits for a moment", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    const seen = ((window as any).seen = {} as Record<string, number>);
-    const look = () => {
-      const approve = [...document.querySelectorAll("button")].find((button) => button.textContent === "Approve");
-      if (approve) seen[approve.matches(":disabled, [aria-disabled=true]") ? "waits" : "works"] ??= performance.now();
-      requestAnimationFrame(look);
-    };
-    look();
-  });
   await openAsAnApp(page);
-  await expect(button(page, "Approve")).toBeEnabled();
-  const { waits, works } = await page.evaluate(() => (window as any).seen);
-  expect(works - waits).toBeGreaterThan(900);
+  const waited = await page.waitForFunction(() => {
+    const approve = [...document.querySelectorAll("button")].find((button) => button.textContent === "Approve");
+    if (!approve || approve.matches(":disabled, [aria-disabled=true]")) return;
+    const requests = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+    return performance.now() - requests.find(({ name }) => name.includes("/api/approval"))!.responseEnd;
+  });
+  expect(await waited.jsonValue()).toBeGreaterThan(900);
 });
 
 for (const [name, away, back] of [
