@@ -1,4 +1,4 @@
-import { queryOptions, useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery, type UseBaseQueryResult, type UseQueryOptions } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api, TEN_SECONDS } from "../api";
 import type * as Api from "../api.gen";
@@ -26,7 +26,22 @@ export function Loaded<Data, Key extends readonly unknown[]>({
   what: string;
   children: (data: Data) => ReactNode;
 }) {
-  const { data, failureReason, error, refetch } = useQuery(query);
+  return (
+    <Answered query={useQuery(query)} what={what}>
+      {children}
+    </Answered>
+  );
+}
+
+export function Answered<Data>({
+  query: { data, failureReason, error, refetch },
+  what,
+  children,
+}: {
+  query: UseBaseQueryResult<Data>;
+  what: string;
+  children: (data: Data) => ReactNode;
+}) {
   const problem = failureReason ?? error;
   return (
     <>

@@ -1,4 +1,5 @@
 pub mod apps;
+mod calls;
 pub mod logins;
 pub mod password;
 mod profiles;
@@ -111,7 +112,8 @@ fn routes(protect: impl FnOnce(Routes) -> Routes) -> Routes {
         .merge(tools::routes())
         .merge(logins::routes())
         .merge(sign_ins::routes())
-        .merge(apps::routes());
+        .merge(apps::routes())
+        .merge(calls::routes());
     password::routes().merge(protect(behind_the_password))
 }
 

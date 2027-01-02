@@ -1,5 +1,6 @@
 use crate::{callers::Caller, clock, proxy::OWN_PROBLEM, store::Store};
 use rmcp::{ErrorData, model::CallToolResponse};
+use serde::Serialize;
 use std::{
     sync::{
         Arc, OnceLock,
@@ -13,6 +14,7 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::{MissedTickBehavior, interval, timeout},
 };
+use utoipa::ToSchema;
 
 const WAITING_TO_BE_SAVED: usize = 1000;
 const LONGEST_WAIT_AT_A_STOP: Duration = Duration::from_secs(1);
@@ -29,7 +31,21 @@ pub enum Outcome {
     NotKnown(Reason),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum OutcomeWord {
+    Worked,
+    Asked,
+    ToolError,
+    Stopped,
+    NotDone,
+    NotKnown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = CallReason)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum Reason {
     Silent,
@@ -56,14 +72,14 @@ impl Outcome {
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn word(self) -> OutcomeWord {
         match self {
-            Self::Worked => "worked",
-            Self::Asked => "asked",
-            Self::ToolError => "tool_error",
-            Self::Stopped => "stopped",
-            Self::NotDone(_) => "not_done",
-            Self::NotKnown(_) => "not_known",
+            Self::Worked => OutcomeWord::Worked,
+            Self::Asked => OutcomeWord::Asked,
+            Self::ToolError => OutcomeWord::ToolError,
+            Self::Stopped => OutcomeWord::Stopped,
+            Self::NotDone(_) => OutcomeWord::NotDone,
+            Self::NotKnown(_) => OutcomeWord::NotKnown,
         }
     }
 
@@ -210,6 +226,10 @@ impl Calls {
             began,
             place_for_the_end: Some((place_for_the_end, saved_as)),
         }
+    }
+
+    pub fn missing(&self) -> u64 {
+        self.missing.0.load(Relaxed)
     }
 
     pub async fn finish(&self) {
