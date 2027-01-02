@@ -2,8 +2,6 @@
 # Lines only ever leave this file, except when new examples are approved.
 examples::an_old_servers_question_reaches_me
 examples::two_apps_never_get_each_others_questions
-examples::a_stopped_call_stops_at_the_server
-examples::a_long_call_can_take_its_time
 examples::a_restart_lets_calls_finish
 examples::a_login_refused_for_a_moment_comes_back
 examples::a_failed_call_is_on_the_dashboard

@@ -315,11 +315,14 @@ impl Proxy {
         parameters: Value,
     ) -> Reply {
         let mut parameters = parameters;
-        parameters["_meta"] = json!({
+        let about_the_app = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
             "io.modelcontextprotocol/clientCapabilities": { "elicitation": {} },
         });
+        for (name, value) in about_the_app.as_object().unwrap() {
+            parameters["_meta"][name] = value.clone();
+        }
         let mut request = CLIENT_FOR_CALLS_AT_ONCE
             .post(url)
             .header("accept", "application/json, text/event-stream")
