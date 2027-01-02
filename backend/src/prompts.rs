@@ -68,16 +68,18 @@ pub async fn call(
         if context.ct.is_cancelled() {
             return Err(explain(login, "isn't needed anymore"));
         }
-        let asker = asker(access.login());
-        if asked_by.as_ref().is_some_and(|before| *before != asker) {
-            return Err(asked_by_another(login));
-        }
         let sent = async {
             let connection = match &connection {
                 Some(connection) => connection,
                 None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
             };
-            check_it_is_still_allowed(app, login, &request.name, &context).await?;
+            let now = still_allowed(app, login, &request.name, &context).await?;
+            if asked_by
+                .as_ref()
+                .is_some_and(|before| *before != asker(&now))
+            {
+                return Err(asked_by_another(login).into());
+            }
             send_once(app, connection, login, call.clone(), shows_forms).await
         };
         let answer = match sent.await {
@@ -101,6 +103,7 @@ pub async fn call(
         if !forms.is_empty() && !shows_forms {
             return Err(cant_show(login));
         }
+        let asker = asker(access.login());
         if app_asks_and_calls_again {
             wanted.request_state = Some(with_asker(&asker, wanted.request_state));
             return Ok(wanted.into());
@@ -138,12 +141,12 @@ fn without_asker(state: &str) -> (String, Option<String>) {
     }
 }
 
-async fn check_it_is_still_allowed(
+async fn still_allowed(
     app: &Arc<App>,
     login: &Login,
     tool: &str,
     context: &RequestContext<RoleServer>,
-) -> Result<(), NoResult> {
+) -> Result<Login, NoResult> {
     let lets_in = app.store.still_lets_in(found_by_the_check(context)?).await;
     if !lets_in.map_err(failed_before_any_call)? {
         let message = "This app was disconnected, so nothing was done.";
@@ -151,7 +154,7 @@ async fn check_it_is_still_allowed(
     }
     let now = tools::find(app, profile(context)?, tool).await?;
     if now.login.id == login.id {
-        Ok(())
+        Ok(now.login)
     } else {
         Err(Failure::Deleted.into())
     }

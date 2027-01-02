@@ -302,12 +302,26 @@ async fn a_yes_only_reaches_the_login_that_asked() {
     let saved = me.api("GET", "/api/logins", &Value::Null).await.message;
     let saved = saved.as_array().unwrap();
     random.shuffle(&mut calls);
+    let older_app = OldApp::open(&proxy, APP_KEY).await;
 
     join_all(calls.iter().map(async |(change, questions, call)| {
         let mut asked = new_app(&proxy, call, json!({})).await;
         for _ in 1..*questions {
             asked = new_app(&proxy, call, answer_to(&asked, "accept")).await;
         }
+        let text = format!("older {}", call.text);
+        let mut older = older_app
+            .begin(&Call {
+                text,
+                ..call.clone()
+            })
+            .await;
+        let mut question = older.question().await;
+        for _ in 1..*questions {
+            older_app.answer(&question, "accept").await;
+            question = older.question().await;
+        }
+
         let login = saved.iter().find(|login| login["name"] == *call.login);
         let id = &login.unwrap()["id"];
         let edit = match *change {
@@ -326,18 +340,29 @@ async fn a_yes_only_reaches_the_login_that_asked() {
                  update logins set label = '{label}' where label = 'spare-{label}'"
             ));
         }
+
         let mut end = new_app(&proxy, call, answer_to(&asked, "accept")).await;
+        older_app.answer(&question, "accept").await;
+        let mut older_end = older.next().await.unwrap();
         if *change == "new note" {
             if end.message["result"]["resultType"] == "input_required" {
                 end = new_app(&proxy, call, answer_to(&end, "accept")).await;
+                older_app.answer(&older_end, "accept").await;
+                older_end = older.next().await.unwrap();
             }
             assert!(deleted(&end.message), "{call:?}: {end:?}");
+            assert!(deleted(&older_end), "{call:?}: {older_end}");
         } else {
             let expected = format!(
                 "The login {:?} was changed or replaced after it asked, so nothing was done. Call the tool again.",
                 call.login
             );
             assert_eq!(end.message["error"]["message"], expected, "{change}: {end:?}");
+            let expected = match *change {
+                "replaced" => format!("The login {:?} was deleted, so nothing was done.", call.login),
+                _ => expected,
+            };
+            assert_eq!(older_end["error"]["message"], expected, "{change}: {older_end}");
         }
     }))
     .await;
@@ -345,7 +370,7 @@ async fn a_yes_only_reaches_the_login_that_asked() {
     let mut allowed: Vec<_> = calls
         .iter()
         .filter(|(change, ..)| *change == "new note")
-        .map(|(.., call)| call.text.clone())
+        .flat_map(|(.., call)| [call.text.clone(), format!("older {}", call.text)])
         .collect();
     allowed.sort();
     let mut done = server.deleted().await;
