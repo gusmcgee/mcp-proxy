@@ -80,13 +80,17 @@ flowchart LR
 | Your own client ID | It needs a client ID made by hand, often with a secret |
 
 - Your password goes only to the server's own page, never to the proxy.
-- If you leave that page or say no there, nothing is saved. After a no, the dashboard says so.
+- If you leave that page, say no there or take longer than ten minutes, nothing is saved. After a no, the dashboard says so.
+- If a server that needed no key starts to want a sign-in on its own page, the login can sign in there with "Sign in" in its menu. It keeps its name, its profiles and its switches.
 - A fixed key is tried before it's saved. If the server refuses it, the page says so and nothing is saved.
 - A login with your own client ID has two optional settings: extra sign-in parameters and starting permissions. It can reuse another login's client ID and secret. The setup screen shows the callback address to copy and links to the server's own instructions.
+- **Permissions can be changed later,** with "Change permissions" in the login's menu, for any login that signs in on a page. The field holds the ones that you typed and those that tools needed since. What you enter takes their place once that sign-in has worked. The ones that say who you are and renew the access are always asked for. So a permission that the server refuses doesn't cost you the login.
+- **A shared client ID is corrected once.** After a sign-in with a corrected secret has worked, every other login with the same client ID at the same sign-in server gets that secret too. Another client ID changes only its own login.
 - **Account check:** if the server's sign-in can report who signed in (OpenID), you see that account before a new login is saved, by its email address if there is one. Signing in again with the same account saves it at once. With a different one it's refused, the message names that one, and the login keeps working as before.
+- **Sometimes two accounts can't be compared,** because a server moved to another sign-in server, or numbers its accounts anew for each client ID. Then a different number doesn't mean a different account. The proxy shows you both and saves nothing until you confirm that it's the same one. It never goes by the email address, because a server can give one to somebody else.
 - **One account can't be two logins on a server.** A browser that is still signed in there hands over the same account again without asking, so this happens easily. The proxy asks the server to let you pick an account, if the server can do that. If the same one still comes back, it says which login already has it. An open server or a fixed key doesn't say whose it is, so nothing is compared there.
 - **When there's no way to check,** the proxy shows "account not confirmed", names the logins you already have on that server, and saves nothing until you confirm.
-- **Refreshes** run when a login's access has run out or the server refuses it, one at a time per login. They always finish and save, even if the call that started them is cancelled. A call that the server refused for its access is sent once more after the refresh. The login needs a new sign-in only if the refresh or that second try is refused too.
+- **Refreshes** run when a login's access has run out or the server refuses it, one at a time per login. They always finish and save, even if the call that started them is cancelled. A call that the server refused for its access is sent once more after the refresh. The login needs a new sign-in only if the refresh or that second try is refused too. If the address for refreshes has moved, the proxy finds the new one in what the server publishes, as long as it's the same sign-in server. After the server has refused a refresh for good, calls say so without asking it again, and one call a minute tries once more.
 - **Automatic sign-in** uses MCP's older registration method. The newest one needs a public web page about the proxy, so a server that accepts only that needs your own client ID.
 - **Deleting a login** removes its credentials and takes it out of every profile. Its past activity stays under the old login, also when a new one gets the same label. A new login starts from nothing: in no profile, and with none of the old one's switches.
 
@@ -128,12 +132,13 @@ sequenceDiagram
 - Each profile has a switch per tool, checked on every call. The answer to a call of a tool that's off says that it's switched off.
 - Every tool starts on, whatever its server's labels say. That goes for all tools of a login you add to a profile, and for a tool that the server adds later.
 - Only you turn a tool off or on. It stays as you left it, also when the server changes it, or removes it and brings it back. Taking a login out of a profile forgets its switches there.
-- New tools and changed descriptions are flagged from the milestone "Keep working when servers change or fail" on.
-- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background, with one such request per login at a time.
+- What a server says about its tools is passed on as it is, also after a change. Nothing is marked or held back.
+- The last good tool list is saved, and apps get that one at once. So one slow server can't stall a profile. One that never gave a list is left out until it does, and only the first request waits for it, at most ten seconds. Others that come meanwhile wait two at most. When an app or the dashboard asks for a list that is over a minute old, the server is asked for changes in the background, with one such request per login at a time.
 - A server's list of tools can have up to 2 MB, on up to 64 pages. A longer one is refused with a message that says so, and is never cut. A login that already has a good list keeps it.
-- Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions.
+- An answer may have up to 16 MiB, a larger one ends only its own call.
+- Each profile gives apps a short list of its accounts and notes, because Claude Code reads that before tool descriptions. It cuts after 2048 bytes, so with many logins the proxy shortens long notes. Put what matters first.
 - The proxy never repeats a call whose result is unknown. It says so instead.
-- It passes on progress messages and cancellations. After four minutes with no reply or progress it gives up with a clear message, before the apps' own five-minute limit. Waiting for you to answer a prompt doesn't count.
+- It passes on progress messages and cancellations. After four minutes with no reply or progress for a call, it ends the call, before the apps' own five-minute limit, and says that the result isn't known. Waiting for you to answer a prompt doesn't count. A silent tool says nothing about its login, so the proxy asks the server for its list, and only if that fails too does the login show "Can't reach".
 - An app that is already open may show a tool you turned on, or a login you added, only in its next session. So when you put a login in a profile that has apps, the page says to open them again. A tool you turn off is refused at once.
 
 ### Approval prompts
@@ -158,10 +163,14 @@ sequenceDiagram
 ```
 
 - The proxy uses the newest MCP version each server has, whatever the app speaks. "Old" means 2025-11-25 and before, "new" means 2026-07-28.
+- It finds out which one a server has, also if an old server answers a question in the new version with an error, an empty answer or nothing at all. A new server that's slow or down for a moment doesn't count as old.
 - New-style prompts are translated for older apps.
-- A profile with an old-only server offers apps only the old version. That server's prompts then pass straight through.
+- A profile with an old-only server offers apps only the old version. That server's prompts then go to the app in the same way. An app that was open before such a server came keeps working with the tools it had.
 - An old-only server can't prompt an app that speaks only the new version. Put that server in its own profile. A project can use several profiles.
 - On old-version servers, each login gets one connection per app session, because two apps sharing one could receive each other's prompts.
+- An old server often doesn't say which call its prompt belongs to. If several calls of one app session wait for it, the oldest one shows the prompt, and your yes counts only while the tools of all of them are still switched on. If the tool's result arrives while its prompt is still open, the app gets it only after you answered, or after two minutes, because the prompt would end with its call.
+- Your answer counts only for the login that asked. If that login was changed or replaced meanwhile, the app hears that, and the next call asks again.
+- If a prompt can't be shown or nobody answers it, the server hears that, never a no.
 
 ### When something breaks
 
@@ -173,22 +182,48 @@ A login with a problem shows which one it is, why, and what to do. Only its own 
 | Client ID rejected | The client ID or secret is wrong | "The server refused its client ID or secret." |
 | Can't reach | The server is down, or the computer it runs on is asleep | "Its server doesn't answer. The login works again when its server does." |
 | Can't reach | The server answers with an error of its own, such as 503 | "Its server answers with an error. The login works again when its server does." |
+| Can't reach | The separate server that gives out its access doesn't answer | "The server that gives out its access doesn't answer. The login works again when it does." |
 | Can't reach | Nothing runs at a `localhost` address | "Nothing answers at localhost:3000.", and what to check |
+| Can't reach | The proxy's own part for `localhost` doesn't run | "The proxy's part for localhost isn't running. `docker compose ps --all` shows it." |
 | Can't reach | The server's certificate isn't valid | "The certificate of its server isn't valid, so nothing is sent to it." |
 | Can't reach | The address leads to the proxy's own computer, or is one that no server should have | "Its address can't be used here. Add the server again by another address, such as its localhost one." |
 | Doesn't work | The server answers, but not like an MCP server, such as with a web page | "Its server gives answers that can't be used. Check that it works." |
 | Doesn't work | The address only leads to another one | "Its address only leads to another one. Add that one instead." |
-| Old tool list | The server's list is too long, or seeing it needs more access than the login has. The tools from before stay | "Its server's list of tools is too long, so these are from 12:03." or "Its server's list of tools needs more access than this login has, so these are from 12:03." |
+| Old tool list | The server's list is too long, or seeing it needs more access than the login has. The tools from before stay | "Its server's list of tools is too long, so its tools are from 12:03." or "Its server's list of tools needs more access than this login has, so its tools are from 12:03." |
 
 - If there's no list from before, that last one is "Doesn't work" too.
-- "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
+- "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. If the server only refused the login when it was asked for its list, a list that works is enough too. After a refused call it isn't, because some servers list their tools to anyone. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
 - A login shows one problem. The first two go before the others, and of the others the newest counts.
-- A failed call says which login it is and what to do, with the address of the dashboard. It says that the server didn't answer only if that's so.
+- A failed call says which login it is and what to do, with the address of the dashboard if that's where you solve it. It says that the server didn't answer only if that's so.
 - If only the answer to one call can't be used, the app is told and the login stays as it is, because its other calls may work.
 - If a tool needs more access than the login has, the call says so and the login stays as it is. The next sign-in asks for that access.
 - Listing tools doesn't prove that a login works, because some servers list them without one. So a refused login can stay unnoticed until the first call.
 - When you add a login, the page tells a server that can't be reached from one that says nothing for ten seconds, and from one that answers with an error, which it names.
 - No error ever deletes a login.
+
+A call that went wrong is over, so it isn't shown at the login but on "Activity". The word says what matters most, which is whether it happened. **Not done** means that nothing was sent or that the server refused it, so it's safe to try again. **Not known** means that it may have gone through.
+
+| What happened to the call | Result | The page says |
+|---|---|---|
+| Four minutes of silence | Not known | "The server said nothing for four minutes." |
+| The connection broke off, or the server restarted | Not known | "The connection to the server broke off before its answer came." |
+| The server answered with an error of its own, such as 503 | Not known | "The server answered with an error instead of a result." |
+| The answer can't be used | Not known | "The server's answer couldn't be used." |
+| The answer is larger than 16 MiB | Not known | "The server's answer was larger than 16 MB. Ask for less at once." |
+| You stopped or updated the app | Not known, or Not done if a new server was only waiting for your answer | "The app was stopped before the answer came." |
+| The app ended without warning, such as in a power cut | Not known | "The app ended without warning before the answer came." |
+| The server can't be reached, or refuses the login | Not done | "The server couldn't be reached." or "The server refused this login.", with a link to the login |
+| The server's first answers can't be used, or its address only leads to another one | Not done | "The server couldn't be used.", with a link to the login |
+| The login may not do this | Not done | "The login doesn't have enough access for this tool. Sign in again to ask for more." |
+| The app can't show a new server's prompt | Not done | "The tool asked a question, and this app can't show any." |
+| A new server asks for something that isn't a form | Not done | "The tool needs something that the proxy can't pass on." |
+| Nobody answered a new server's prompt | Not done | "Nobody answered the tool's question." |
+| While the call was on its way or waited for your answer, the tool was switched off, the app or login removed, or the login changed | Not done | "It was switched off, removed or changed before the call was sent." |
+| The proxy had a problem | Not done | "The proxy had a problem of its own. Its log says more." |
+
+- These have the sign for a problem. Other calls have none: one that worked ("Worked"), one where the tool itself answers with an error, such as "file not found" ("Error from the tool"), one that you stopped ("Stopped"), and one that ended with a question, which a new app answers in a call of its own ("Asked you"). Your no to a prompt isn't a problem either.
+- An old server asks while its tool already runs. So if its prompt isn't answered, only the tool's own answer says what happened.
+- The app is told the same as the page.
 
 ### Dashboard
 
@@ -198,17 +233,16 @@ A login with a problem shows which one it is, why, and what to do. Only its own 
 | Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, take a login out of the profile, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps. A profile without logins offers the ones you have, or a new one if you have none |
 | New profile | Name it and pick its logins |
 | Add logins | Pick from the logins you have, to put them in a profile |
-| Logins | See every login with its server, account, problem and profiles. Change its note or key, sign in again, or delete it |
+| Logins | See every login with its server, account, problem and profiles. Change its note, permissions, client ID or key, or its address if the key is in there. Add a key to one without, sign in again, or delete it |
 | New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note and profiles, then sign in. It says how many tools the server has, if it tells that before you sign in. All of them will be on, and you turn off the ones you don't want on the profile's page |
 | Connect an app | Copy the setup for Claude Code, Codex or another app |
 | Sign in, then approve an app | The page an app opens in your browser |
-| New tools | Review what a server added or changed. It comes with the milestone "Keep working when servers change or fail" |
-| Activity | Filter calls by profile, login and problems. It comes later than the other screens, and nothing links to it until it works |
+| Activity | See the calls that had a problem, newest first, or all of them with "All calls". Each has its time, app, profile, login, tool, result and how long it took. Filters by profile and login, and calls that the proxy refused from the start, come with the milestone "A complete dashboard" |
 
-- **You notice a problem from every page.** "Logins" in the menu has the sign for a problem and the number of logins that have one. The tab of each profile with such a login has the sign too.
+- **You notice a problem from every page.** "Logins" in the menu has the sign for a problem and the number of logins that have one. The tab of each profile with such a login has the sign too. "Activity" has it with the number of calls that had a problem since you last looked.
 - **An open page keeps itself up to date.** While it's in view, it asks the proxy again every ten seconds.
 - **A login in no profile is of no use to an app.** The page says so when you add one without picking a profile, and again before you keep a sign-in.
-- Activity is kept for 30 days. It never stores what was sent or returned.
+- Activity is kept for 7 days. It never stores what was sent, returned or asked. Saving a call never holds it up or makes it fail. If some can't be saved, the page says how many are missing since the last start.
 - The setup command asks whether a profile should **replace** the general one in that project or be **added** beside it. Replacing is the default, because otherwise the project keeps every account in the general profile.
 
 #### Look
@@ -220,7 +254,7 @@ Technical, minimal and compact. It's made for a desktop, and on a phone it only 
 - Nothing is shown unless it helps you notice a problem or do something. No welcome text, no icon that repeats its label, no sign that all is well.
 - One profile at a time. A table that would be mostly blank cells is the wrong table.
 - Things open where they are, not in a second panel next to the list. A login opens to its tools.
-- Logins with a problem come first, then by name, in the same order on every page.
+- Logins with a problem come first, then by name. The switches of two logins on one server stay in the order of their names.
 - A login's account is always visible, most of all when the login has a problem.
 
 **How it lines up**
@@ -292,6 +326,7 @@ Two more containers do one job at every start and then end:
 - An optional `.env` file next to `compose.yaml` changes the ports.
 - The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
 - To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up. A release can need one more step, which its notes give. That step keeps the data from before until you delete it.
+- **Stopping and updating let running calls finish,** for up to seven seconds. A call that takes longer ends with a message that its result isn't known, and its server is told to stop it. When nothing runs, the app stops within two seconds, also with apps connected.
 - A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 - **Servers on this computer** work by their `localhost` address, also one that only this computer can reach. Inside a container, `localhost` means the container. So the backend hands such requests, address unchanged, to a small forwarder in the computer's own network.
   - The forwarder has no key, no password, no database and no port. The backend reaches it through a Unix socket in a volume that only those two share.
@@ -324,7 +359,7 @@ It's the same app and the same four containers. What it adds is an address that 
 
 ## Safety
 
-- The dashboard has one password, set with a one-time code from the backend's log. A command resets it.
+- The dashboard has one password, set with a one-time code from the backend's log. A command resets it. After five wrong ones within a minute, it takes none until that minute is over. A browser stays signed in until it goes unused for 30 days.
 - Stored credentials are encrypted before they reach Postgres. The key is a file outside it. If the key doesn't fit the database, the backend doesn't start and its log says so.
 - App tokens and keys are stored only as hashes.
 - Unknown web origins and host names are rejected.
@@ -372,7 +407,7 @@ The main risk is a call that goes through the wrong login while everything looks
 | 11 | A server is down | The message says it can't be reached, not that you need to sign in | A test server that stops, stalls and cuts off |
 | 12 | The machine restarts | Every login works with no new sign-in | Every container killed and restarted, once with a wrong clock |
 | 13 | Turn a tool off while an app is still open | The call is refused, even if the app still shows the tool | It never reaches the record |
-| 14 | A server adds a tool or changes what one says | A new tool works at once, one you turned off stays off, and new and changed ones are flagged | A test server that does both |
+| 14 | A server adds a tool or changes what one says | A new tool works at once, one you turned off stays off, and apps get what the server says now | A test server that does both |
 | 15 | Several apps make many calls at once | Every call uses the right login | Every call is in the record once, from the right login |
 
 Also needed before v1 is done: a restore into an empty copy, an update and rollback with data in place, and refusal of a wrong password, a removed app and another profile's token.
@@ -386,8 +421,8 @@ Each milestone ends with something you can try. They are built in this order.
 | Every call uses the right account | One test server with two accounts, and a very thin proxy: backend, Postgres, one profile with two fixed-key logins and one key for the app. Tests put the logins in the database. One command starts everything with a test server and made-up logins. It isn't part of the app | The core of 3 and 15 |
 | Add servers on a dashboard | One plain page: set the password, make a profile and add a server by its URL | 1, for open servers |
 | Sign in to any server, with several accounts | The first version for real accounts. One command that starts the app and keeps its data. App sign-in through the browser, and approval prompts from servers on the new version. Tool switches, then servers on `localhost` and fixed keys, then automatic sign-in and your own client ID, with several logins per server. The whole app gets a security review before real logins go in | 1 to 6, 8, 10 to 13 and 15, and 7 for that version |
-| Keep working when servers change or fail | Flagged tool changes, prompts of servers on old MCP versions, and cut-off or cancelled calls | 7 on every version, 9 and 14 |
-| A complete dashboard | What's left of the screens above, such as Activity and copying an app's setup | 1 to 4 and 6, start to finish |
+| Keep working when servers change or fail | Servers on old MCP versions, with their prompts. Calls that go silent, are cancelled or are cut off by a restart. Repairs for a login whose account, permissions or client ID changed. The list of calls, with a sign for each that went wrong | 7 on every version, 9 and 14 |
+| A complete dashboard | What's left of the screens above, such as Activity's filters and copying an app's setup | 1 to 4 and 6, start to finish |
 | Run it on any host, with backups | A public address over HTTPS, a practiced update and rollback, an encrypted backup and a tested restore | All 15 |
 
 Real logins come as early as they safely can, because two accounts on one server is the main use. The tool switches come before them, so you can turn off what no app should do with a real account.
@@ -494,6 +529,47 @@ All of them use made-up servers and accounts, and `work` and `home` are two acco
 | `no_call_ever_uses_another_account` | Several apps make hundreds of calls through several accounts while access runs out, logins get renewed and switches change. Every call in the record comes from the account that was named, and no call arrives twice. |
 | `nothing_secret_is_left_lying_around` | After all of this I search the logs, the pages, the answers and the database for the keys, the access and the client secrets. I find none. |
 
+### Keep working when servers change or fail
+
+All of them use made-up servers and accounts. The server's own record decides what really happened.
+
+**Old and new servers**
+
+| Test | Example |
+|---|---|
+| `an_old_server_can_be_added` | I add a server that knows only an old MCP version. It can be added and its tools work, whether it refuses the new version, says nothing or sends an empty answer. |
+| `old_and_new_servers_share_a_profile` | One profile has an old and a new server. An app that I open then uses the old version and the tools of both. An app that was open before I added the old one keeps working with the tools it had. |
+| `an_old_servers_question_reaches_me` | A tool on an old server asks for approval. The question names the login, and the tool does it only after I approve. If I decline or never answer, nothing happens. |
+| `two_apps_never_get_each_others_questions` | Two apps, and two windows of one app, call the same login on an old server at the same moment. Each one shows only the question of its own call, and my answer in one never approves the other. |
+
+**Calls that don't end well**
+
+| Test | Example |
+|---|---|
+| `a_stopped_call_stops_at_the_server` | I stop a call in my app. The server hears that, and my other calls go on. |
+| `a_long_call_can_take_its_time` | A call takes ten minutes, and the server reports its progress. The app gets the progress and the result. |
+| `a_silent_call_ends` | A tool says nothing for four minutes. The call ends and says that its result isn't known, and the record shows it once. The login isn't marked if its server still answers. The time I take to answer a question doesn't count. |
+| `a_restart_lets_calls_finish` | I stop the app while a short call is running, one to a server elsewhere and one to a `localhost` server. Both still get their answers. A call that takes longer ends with a message that its result isn't known. When nothing is running, it stops within two seconds, even with apps connected. |
+| `an_answer_over_the_limit_ends_only_its_call` | A server sends an answer that's larger than the limit. The call ends with a message that names the login and the limit. My other calls go on. |
+| `a_server_that_falls_asleep_comes_back` | A server's computer falls asleep during a call. The call ends with a message, and the login shows "Can't reach", because the server doesn't answer anything else either. My other logins keep working. When the computer wakes up, so does the login. |
+
+**Logins that need a repair**
+
+| Test | Example |
+|---|---|
+| `a_renamed_account_asks_me` | A server moves to another sign-in server, which numbers its accounts anew. When I sign in again, I see the account and am asked if it's the same one. If I leave, the login stays as it was. If I keep it, the login keeps its profiles and switches. |
+| `a_logins_permissions_can_change` | A server refuses one of the permissions that a login asks for. I take it out and sign in again, and the login keeps its profiles and switches. |
+| `a_shared_client_id_is_corrected_once` | Two logins share a client ID of my own, and its secret changes at the server. I correct the secret on one of them, and both work again. If I enter another ID instead, only that login changes. |
+
+**What went wrong is easy to see**
+
+| Test | Example |
+|---|---|
+| `a_login_refused_for_a_moment_comes_back` | A server refuses my key when it's asked for its tools. The login shows "Needs sign-in" before any app calls it. Once the server takes the key again, that goes away by itself. If a call was refused, it stays until a call works. |
+| `a_failed_call_is_on_the_dashboard` | Calls fail in each of these ways: silence, a broken connection, a server that's off, an answer that can't be used, a login with too little access, an app that can't show a new server's question, and one that never answers it. Each has a row with its time, app, login and tool, and says "Not done" or "Not known". The server's record agrees with that word. The menu shows how many there are since I last looked. |
+| `a_call_lost_in_a_restart_is_on_the_dashboard` | One call is cut short because I stop the app, and another because the app is killed. After the start, both are on the dashboard as "Not known". |
+| `ordinary_calls_arent_problems` | A call works, one answers with an error of the tool, I stop one, and I decline one. None has a sign. I see them with "All calls". |
+
 ## Stack
 
 - **Backend:** Rust with [rmcp](https://github.com/modelcontextprotocol/rust-sdk) (the official MCP library), axum and sqlx. `rmcp` is pinned exactly.
@@ -510,9 +586,11 @@ Found by testing or by reading source in December 2026, with rmcp 3.17.1. Check 
 
 - `rmcp` replaces per-call `_meta` with the connection's own. Send each app's prompt support through the request options.
 - Relay old-style prompts inside the handler of the call that caused them. Forwarding them from the client side mixes up calls.
-- A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back.
+- A profile offering only the old version must answer `server/discover` with "method not found", or new apps won't fall back. All other requests in the new version still need their answers, or every call of an app that's already open fails.
+- A closed stream cancels a call in the new version. In an old one it doesn't, and only a message does.
+- An old server's prompt usually arrives on the separate stream, which names no call.
+- An open Codex waits five minutes for a call that a restart cut off, unless its question for the rest gets an answer. An empty one makes it ask again.
 - If a tool marks parameters with `x-mcp-header`, they must also be sent as headers. `rmcp` does that only after listing tools on the same connection.
-- Hide tools that can only run as MCP tasks.
 - Safari is reported to drop a `Secure` cookie from plain `http://localhost`.
 - Some apps only sign in if every sign-in address starts like the profile's. So the approval page has one there too, which leads on to the dashboard.
 - Advertise `iss` support, or Codex refuses an approval page on another port.

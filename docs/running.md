@@ -16,7 +16,7 @@ The dashboard is at `http://localhost:8800`, and only your own computer can reac
 
 ## Other ports
 
-Put them in a file `.env` next to `compose.yaml`, then start the app again. Your apps then need the new address.
+Put them in a file `.env` next to `compose.yaml`, then start the app again. Your apps then need the new address. Another `DASHBOARD_PORT` also changes the callback address, so enter the new one wherever you made a client ID.
 
 ```sh
 DASHBOARD_PORT=9000
@@ -25,7 +25,7 @@ APP_PORT=9001
 
 ## Servers on your own computer
 
-Add one by the address it has on your computer, such as `http://localhost:3000/mcp`. It works even if only your computer can reach it. On a Mac, the server has to listen on `127.0.0.1`, because one that listens only on `[::1]` can't be reached there.
+Add one by the address it has on your computer, such as `http://localhost:3000/mcp`. It works even if only your computer can reach it. On a Mac, the server has to listen on `127.0.0.1`, because one that listens only on `[::1]` can't be reached there. With rootless Docker, such servers need version 29.5 or newer.
 
 ## Your data
 
@@ -66,6 +66,8 @@ The two accounts are in a profile. This connects Claude Code to it:
 ```sh
 claude mcp add --transport http mcp-trunk-try http://localhost:8811/p/try/mcp --header "Authorization: Bearer made-up-key-app"
 ```
+
+It uses a ready-made key, so the dashboard goes on saying "No apps yet".
 
 Ask Claude Code to send one message from work and one from home. `http://localhost:8812/record` shows which account each of them really used.
 

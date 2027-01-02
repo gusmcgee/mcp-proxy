@@ -15,7 +15,15 @@ import { type Setting, signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
 
-export type Settings = { asks?: boolean; routes?: boolean; onlyLocalhost?: boolean; keyHeader?: string; old?: boolean };
+export type Settings = {
+  asks?: boolean;
+  works?: boolean;
+  routes?: boolean;
+  onlyLocalhost?: boolean;
+  keyHeader?: string;
+  old?: "refuses" | "says nothing" | "answers empty";
+};
+type Work = { report: (step: number) => Promise<void>; end: (worked: boolean) => void };
 
 function onlyTheOldVersion(newServer: McpServerFactory): Pick<ReturnType<typeof createMcpHandler>, "fetch"> {
   const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
@@ -38,25 +46,34 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   const record: { account: string | null; method?: string; tool?: string; text?: string }[] = [];
 
   const deletedAfterAYes: string[] = [];
+  const did: string[] = [];
+  const working = new Map<string, Work>();
+  const toldToStop: string[] = [];
 
   const says: Record<string, ToolAnnotations | null> = { search: { readOnlyHint: true } };
   const added = new Set<string>();
 
   let silent = false;
+  let refuses: string[] = [];
+  let answersCallsWith: string | null = null;
 
   const newServer: McpServerFactory = ({ authInfo }) => {
     const account = authInfo!.clientId;
     const server = new McpServer({ name: "test-server", version: "1.0.0" });
     const text = z.string();
     const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
+    const replyAfterDoing = (text: string, reported: string) => {
+      did.push(text);
+      return reply(reported);
+    };
     server.registerTool("send", { description: "Send a message", inputSchema: z.object({ text }) }, ({ text }) =>
-      reply(`${account} sent ${text}`),
+      replyAfterDoing(text, `${account} sent ${text}`),
     );
     if (says.search) {
       server.registerTool(
         "search",
         { description: "Search the messages", inputSchema: z.object({ text }), annotations: says.search },
-        ({ text }) => reply(`${account} found ${text}`),
+        ({ text }) => replyAfterDoing(text, `${account} found ${text}`),
       );
     }
     for (const name of added) {
@@ -73,6 +90,57 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
         "route",
         { description: "Send a message to a region", inputSchema: z.object({ text, region }) },
         ({ text, region }) => reply(`${account} sent ${text} to ${region}`),
+      );
+    }
+    if (settings.works) {
+      server.registerTool(
+        "work",
+        { description: "Work until the test ends it", inputSchema: z.object({ text }) },
+        ({ text }, { mcpReq }) => {
+          did.push(text);
+          const { promise, resolve } = Promise.withResolvers<ReturnType<typeof reply> & { isError: boolean }>();
+          mcpReq.signal.addEventListener("abort", () => {
+            if (working.delete(text)) toldToStop.push(text);
+          });
+          const progressToken = mcpReq._meta?.progressToken;
+          working.set(text, {
+            report: async (step) => {
+              if (progressToken === undefined) return;
+              await mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: step } });
+            },
+            end: (worked) => {
+              working.delete(text);
+              resolve({ ...reply(`${account} ${worked ? "finished" : "failed at"} ${text}`), isError: !worked });
+            },
+          });
+          return promise;
+        },
+      );
+    }
+    if (settings.works) {
+      server.registerTool(
+        "large",
+        { description: "Answer with as many bytes as the text says", inputSchema: z.object({ text }) },
+        ({ text }) => replyAfterDoing(text, "x".repeat(Number(text))),
+      );
+    }
+    if (settings.old && settings.works) {
+      server.registerTool(
+        "remove",
+        { description: "Remove a message, after asking without naming the call", inputSchema: z.object({ text }) },
+        async ({ text }) => {
+          const answer = await server.server.elicitInput(
+            {
+              message: `Remove ${text}?`,
+              requestedSchema: { type: "object", properties: { sure: { type: "boolean" } }, required: ["sure"] },
+            },
+            { timeout: 600_000 },
+          );
+          if (answer.action !== "accept" || !answer.content?.sure)
+            return { ...reply(`${account} kept ${text}`), isError: true };
+          deletedAfterAYes.push(text);
+          return reply(`${account} removed ${text}`);
+        },
       );
     }
     if (settings.asks) {
@@ -118,6 +186,9 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   return createServer(async (request, response) => {
     if (request.url === "/record") return response.end(JSON.stringify(record));
     if (request.url === "/deleted") return response.end(JSON.stringify(deletedAfterAYes));
+    if (request.url === "/did") return response.end(JSON.stringify(did));
+    if (request.url === "/working") return response.end(JSON.stringify([...working.keys()]));
+    if (request.url === "/told-to-stop") return response.end(JSON.stringify(toldToStop));
     if (settings.onlyLocalhost && request.url === "/mcp" && !request.headers.host!.startsWith("localhost:")) {
       return response.writeHead(403).end();
     }
@@ -136,6 +207,21 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       silent = message;
       return response.end();
     }
+    if (request.url === "/refuse-methods") {
+      refuses = message;
+      return response.end();
+    }
+    if (request.url === "/answer-calls-with") {
+      answersCallsWith = message;
+      return response.end();
+    }
+    if (request.url === "/report" || request.url === "/end-work") {
+      const work = working.get(message.text);
+      if (!work) return response.writeHead(404).end();
+      if (request.url === "/report") await work.report(message.step);
+      else work.end(message.worked);
+      return response.end();
+    }
     const change = signIn?.changes[request.url!];
     if (change) {
       change(message);
@@ -150,6 +236,14 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     const tool = message.params?.name;
     record.push({ account, method: message.method, tool, text: message.params?.arguments?.text });
     if (silent) return;
+    if (message.method === "server/discover") {
+      if (settings.old === "says nothing") return;
+      if (settings.old === "answers empty") return response.writeHead(202).end();
+    }
+    if (refuses.includes(message.method)) return response.writeHead(401).end();
+    if (answersCallsWith && message.method === "tools/call") {
+      return response.setHeader("content-type", "text/html").end(answersCallsWith);
+    }
     const status = signIn?.status();
     if (status) return response.writeHead(status, signIn!.challenge("more")).end();
     const openToAnyone = signIn?.anyoneListsTools && message.method !== "tools/call";
@@ -157,7 +251,14 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     const missing = found && signIn!.missing(found, tool);
     if (missing) return response.writeHead(403, signIn!.challenge(missing)).end();
     const { method, headers } = request as { method: string; headers: Record<string, string> };
-    const asked = new Request(`http://${headers.host}${request.url}`, { method, headers, body: body || undefined });
+    const gone = new AbortController();
+    response.on("close", () => gone.abort());
+    const asked = new Request(`http://${headers.host}${request.url}`, {
+      method,
+      headers,
+      body: body || undefined,
+      signal: gone.signal,
+    });
     const answer = await mcp.fetch(asked, {
       authInfo: { token: key, clientId: account ?? "anyone", scopes: [] },
       parsedBody: message,

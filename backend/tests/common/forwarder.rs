@@ -1,4 +1,4 @@
-use super::wait_for;
+use super::{run, wait_for};
 use std::{
     env, fs,
     path::PathBuf,
@@ -41,7 +41,23 @@ impl Forwarder {
     pub async fn restart(&mut self) {
         self.stop();
         assert!(self.socket.exists(), "the last run's socket is gone anyway");
+        self.start_again().await;
+    }
+
+    pub(super) async fn start_again(&mut self) {
         self.program = Self::run_at(&self.socket).await;
+    }
+
+    pub(super) fn ask_to_stop(&self) {
+        let pid = self.program.id().to_string();
+        run(Command::new("kill").args(["-TERM", &pid]));
+    }
+
+    pub(super) async fn stopped(&mut self) {
+        wait_for("The end of the forwarder", async || {
+            self.program.try_wait().unwrap()
+        })
+        .await;
     }
 
     fn stop(&mut self) {

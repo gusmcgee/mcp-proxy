@@ -76,6 +76,16 @@ const actions: Record<string, (instruction: Instruction) => Promise<unknown>> = 
     await Promise.any([alert().waitFor(), page.waitForURL((url) => url.href !== before)]);
     return page.url() === before ? alert().innerText() : null;
   },
+  menu: ({ name }) =>
+    page
+      .getByRole("navigation", { name: "Pages" })
+      .getByRole("link", { name: new RegExp(`^${name}`) })
+      .innerText(),
+  calls: () =>
+    page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell") })
+      .allInnerTexts(),
   loaded: () => page.waitForLoadState("networkidle"),
   ask: ({ value }) =>
     page.evaluate(async (seconds) => {

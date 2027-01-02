@@ -179,6 +179,23 @@ impl App {
         wait_for("The prompt", async || self.prompts().pop()).await
     }
 
+    pub async fn prompt_of(&self, call: &mut Running) -> String {
+        wait_for("The prompt", async || {
+            let prompt = self.prompts().pop();
+            let ended = call.call.try_wait().unwrap();
+            assert!(
+                prompt.is_some() || ended.is_none(),
+                "the call ended without a prompt"
+            );
+            prompt
+        })
+        .await
+    }
+
+    pub fn forget_prompts(&self) {
+        self.run(&["rm", "/tmp/prompts"]);
+    }
+
     pub fn answer(&self, answer: &str) {
         let appear_whole = format!("printf {answer} > /tmp/half && mv /tmp/half /tmp/answer");
         self.run(&["sh", "-c", &appear_whole]);

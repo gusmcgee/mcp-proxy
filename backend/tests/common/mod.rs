@@ -15,6 +15,7 @@ mod oauth;
 pub mod old_app;
 mod other_program;
 mod pages {
+    mod activity;
     mod home;
     mod logins;
 }

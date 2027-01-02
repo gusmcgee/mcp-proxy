@@ -152,10 +152,25 @@ impl SignInServer {
     }
 
     pub async fn enter_app_by_hand(&self, callback: &str) -> (String, String) {
-        let app = ("made-by-hand".to_owned(), key_of("client-secret"));
+        self.enter_app("made-by-hand", callback).await
+    }
+
+    pub async fn enter_app(&self, id: &str, callback: &str) -> (String, String) {
+        let app = (id.to_owned(), key_of("client-secret"));
         let entered = json!({ "id": app.0, "secret": app.1, "callback": callback });
         self.mcp.set("enter-app", &entered).await;
         app
+    }
+
+    pub async fn change_client_secret(&self, id: &str) -> String {
+        let secret = key_of("another-client-secret");
+        let change = json!({ "id": id, "secret": secret });
+        self.mcp.set("change-client-secret", &change).await;
+        secret
+    }
+
+    pub async fn name_accounts_anew(&self) {
+        self.mcp.set("name-accounts-anew", &json!(null)).await;
     }
 
     pub async fn wait(&self, seconds: u64) {

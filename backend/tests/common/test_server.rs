@@ -97,8 +97,18 @@ impl TestServer {
     pub async fn old(accounts: &[&str]) -> Self {
         let accounts = accounts.iter();
         let accounts = accounts.map(|account| (key_of(account), json!(account)));
-        let settings = json!({ "asks": true, "old": true });
+        let settings = json!({ "asks": true, "old": "refuses" });
         Self::start_outside(accounts.collect(), settings).await
+    }
+
+    pub async fn open_and_working() -> Self {
+        let settings = json!({ "asks": true, "works": true });
+        Self::start_outside(json!({ NO_KEY: "open" }), settings).await
+    }
+
+    pub async fn old_that(turns_down_the_new_version: &str) -> Self {
+        let settings = json!({ "asks": true, "works": true, "old": turns_down_the_new_version });
+        Self::start_outside(json!({ NO_KEY: "open" }), settings).await
     }
 
     pub async fn routing() -> Self {
@@ -117,6 +127,15 @@ impl TestServer {
             json!({ NO_KEY: "open" })
         };
         let settings = json!({ "onlyLocalhost": true });
+        Self::start_on_localhost(accounts, settings).await
+    }
+
+    pub async fn open_and_working_on_this_computer() -> Self {
+        let settings = json!({ "onlyLocalhost": true, "works": true });
+        Self::start_on_localhost(json!({ NO_KEY: "open" }), settings).await
+    }
+
+    async fn start_on_localhost(accounts: Value, settings: Value) -> Self {
         let mut server = Self::start_at("127.0.0.1", accounts, settings).await;
         server.address = server.address.replace("127.0.0.1", "localhost");
         server
@@ -183,6 +202,54 @@ impl TestServer {
 
     pub async fn answer_again(&self) {
         self.set("silent", &json!(false)).await;
+    }
+
+    pub async fn refuse(&self, methods: &[&str]) {
+        self.set("refuse-methods", &json!(methods)).await;
+    }
+
+    pub async fn answer_calls_with(&self, page: &str) {
+        self.set("answer-calls-with", &json!(page)).await;
+    }
+
+    pub async fn works_on(&self, texts: &[&str]) {
+        wait_for("The work", async || {
+            let working: Vec<String> = self.read("working").await;
+            let all_arrived = texts.iter().all(|text| working.iter().any(|it| it == text));
+            all_arrived.then_some(())
+        })
+        .await;
+    }
+
+    pub async fn report(&self, text: &str, step: u32) {
+        self.set("report", &json!({ "text": text, "step": step }))
+            .await;
+    }
+
+    pub async fn finish(&self, text: &str) {
+        self.set("end-work", &json!({ "text": text, "worked": true }))
+            .await;
+    }
+
+    pub async fn fail(&self, text: &str) {
+        self.set("end-work", &json!({ "text": text, "worked": false }))
+            .await;
+    }
+
+    pub async fn did(&self) -> Vec<String> {
+        self.read("did").await
+    }
+
+    pub async fn told_to_stop(&self) -> Vec<String> {
+        self.read("told-to-stop").await
+    }
+
+    pub async fn lists_asked_for(&self) -> usize {
+        let record = self.record().await;
+        let lists = record
+            .iter()
+            .filter(|request| request.method.as_deref() == Some("tools/list"));
+        lists.count()
     }
 
     pub async fn set(&self, what: &str, value: &Value) {

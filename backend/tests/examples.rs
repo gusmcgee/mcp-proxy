@@ -1,7 +1,8 @@
 use crate::common;
 
-use common::*;
-use serde_json::json;
+use common::{old_app::OldApp, *};
+use reqwest::Method;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -1737,5 +1738,809 @@ async fn nothing_secret_is_left_lying_around() {
     me.make_profile("made-up-key-planted");
     for text in [proxy.stored(), me.received()] {
         assert_ne!(secrets_in(&text), [""; 0]);
+    }
+}
+
+fn result_text(answer: &Value) -> &str {
+    answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("not a result: {answer}"))
+}
+
+fn why_it_failed(answer: &Value) -> &str {
+    answer["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("not an error: {answer}"))
+}
+
+async fn the_proxy_looks_at_the_clock() {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn an_old_server_can_be_added() {
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    let key = proxy.key_for(&url);
+    for (login, turns_down_the_new_version) in [
+        ("refuses", "refuses"),
+        ("silent", "says nothing"),
+        ("empty", "answers empty"),
+    ] {
+        let server = TestServer::old_that(turns_down_the_new_version).await;
+        me.go("/");
+        me.add_server(&server.url(), login, "Garden");
+        me.see_in("Garden", login);
+
+        let tools = Proxy::tools_of(&url, &key).await;
+        assert!(tools.contains(&format!("{login}__search")), "{tools:?}");
+        let (new, old) = (format!("{login} new"), format!("{login} old"));
+        let reply = Proxy::call_at(&url, &key, &Call::new(login, "search", &new)).await;
+        assert!(reply.worked(), "{reply:?}");
+        let app = OldApp::open_at(&url, &key).await;
+        let (worked, reply) = app.try_call(&Call::new(login, "search", &old)).await;
+        assert!(worked, "{reply}");
+        assert_eq!(server.did().await, [new, old]);
+    }
+}
+
+#[tokio::test]
+async fn old_and_new_servers_share_a_profile() {
+    let new = TestServer::open().await;
+    let old = TestServer::old_that("refuses").await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&new.url(), "recent", "Garden");
+    me.see_in("Garden", "recent");
+    let key = proxy.key_for(&url);
+    let authorization = format!("Bearer {key}");
+    let discover = async || {
+        let headers = [("authorization", &*authorization)];
+        let reply = Proxy::send_to(&url, &headers, "server/discover", json!({})).await;
+        reply.message
+    };
+    let an_open_app_calls = async |text: &str| {
+        let reply = Proxy::call_at(&url, &key, &Call::new("recent", "search", text)).await;
+        assert!(reply.worked(), "{reply:?}");
+    };
+    assert!(discover().await["result"].is_object());
+    an_open_app_calls("before").await;
+
+    me.add_server(&old.url(), "former", "Garden");
+    me.see_in("Garden", "former");
+    an_open_app_calls("after").await;
+    let method_not_found = -32601;
+    let answer = discover().await;
+    assert_eq!(answer["error"]["code"], method_not_found, "{answer}");
+
+    let app = App::signed_in(Kind::ClaudeCode, &url, &mut me).await;
+    for login in ["recent", "former"] {
+        let outcome = app.call(&Call::new(login, "search", "opened later"));
+        assert!(outcome.worked, "{outcome:?}\n{}", proxy.logs());
+    }
+    assert_eq!(new.did().await, ["before", "after", "opened later"]);
+    assert_eq!(old.did().await, ["opened later"]);
+}
+
+#[tokio::test]
+async fn an_old_servers_question_reaches_me() {
+    let server = TestServer::old_that("refuses").await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+
+    let (names_its_call, names_no_call) = (("delete", "Delete"), ("remove", "Remove"));
+    let mut approved = Vec::new();
+    for kind in [Kind::ClaudeCode, Kind::Codex] {
+        let app = App::signed_in(kind, &url, &mut me).await;
+        for (tool, asks) in [names_no_call, names_its_call] {
+            let text = format!("{tool} by {}", app.name());
+            for answer in ["decline", "accept"] {
+                let mut call = app.begin(&Call::new("notes", tool, &text));
+                let question = app.prompt_of(&mut call).await;
+                assert_eq!(question, format!("[notes] {asks} {text}?"));
+                assert!(call.waits());
+                assert_eq!(server.deleted().await, approved, "it didn't wait");
+
+                app.answer(answer);
+                let outcome = call.outcome();
+                if answer == "accept" {
+                    assert!(outcome.worked, "{outcome:?}\n{}", proxy.logs());
+                    approved.push(text.clone());
+                }
+                assert_eq!(server.deleted().await, approved, "{answer}: {outcome:?}");
+                app.forget_prompts();
+            }
+        }
+        let mut call = app.begin(&Call::new("notes", "remove", "never answered"));
+        app.prompt_of(&mut call).await;
+        app.leave(call);
+    }
+    assert_eq!(server.deleted().await, approved);
+}
+
+#[tokio::test]
+async fn two_apps_never_get_each_others_questions() {
+    let server = TestServer::old_that("refuses").await;
+    let setup = json!({
+        "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+        "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+    });
+    let proxy = Proxy::start_with(&setup).await;
+    let another_app = proxy.key_for(&proxy.url());
+    let windows = [
+        OldApp::open(&proxy, APP_KEY).await,
+        OldApp::open(&proxy, APP_KEY).await,
+        OldApp::open(&proxy, &another_app).await,
+    ];
+
+    let mut random = random();
+    let mut approved = Vec::new();
+    for round in 0..8 {
+        let texts = [0, 1, 2].map(|window| format!("{round} in window {window}"));
+        let tool = random.choice(["remove", "delete"]).unwrap();
+        let calls = [0, 1, 2].map(|window| Call::new("notes", tool, &texts[window]));
+        let (mut first, mut second, mut third) = tokio::join!(
+            windows[0].begin(&calls[0]),
+            windows[1].begin(&calls[1]),
+            windows[2].begin(&calls[2]),
+        );
+        let (one, two, three) = tokio::join!(first.question(), second.question(), third.question());
+        let verb = if tool == "remove" { "Remove" } else { "Delete" };
+        for (question, text) in [&one, &two, &three].into_iter().zip(&texts) {
+            let message = &question["params"]["message"];
+            assert_eq!(*message, format!("[notes] {verb} {text}?"));
+        }
+
+        let mut waiting = [(first, one), (second, two), (third, three)]
+            .into_iter()
+            .enumerate()
+            .collect::<Vec<_>>();
+        random.shuffle(&mut waiting);
+        for (window, (mut call, question)) in waiting {
+            let says = random.choice(["accept", "decline"]).unwrap();
+            windows[window].answer(&question, says).await;
+            let answer = call.end().await;
+            assert!(result_text(&answer).ends_with(&*texts[window]), "{answer}");
+            if says == "accept" {
+                approved.push(texts[window].clone());
+            }
+            assert_eq!(server.deleted().await, approved);
+        }
+    }
+    assert!(!approved.is_empty());
+
+    let _older_call = windows[0].begin(&Call::new("notes", "work", "older")).await;
+    server.works_on(&["older"]).await;
+    let mut call = windows[1]
+        .begin(&Call::new("notes", "remove", "newer"))
+        .await;
+    let question = call.question().await;
+    assert_eq!(question["params"]["message"], "[notes] Remove newer?");
+}
+
+#[tokio::test]
+async fn a_stopped_call_stops_at_the_server() {
+    for server in [
+        TestServer::open_and_working().await,
+        TestServer::old_that("refuses").await,
+    ] {
+        let setup = json!({
+            "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+            "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+        });
+        let proxy = Proxy::start_with(&setup).await;
+        let work = |text: &str| Call::new("notes", "work", text);
+        let app = OldApp::open(&proxy, APP_KEY).await;
+        let mut first = app.begin(&work("first")).await;
+        let stopped = app.begin(&work("stopped")).await;
+        let mut last = app.begin(&work("last")).await;
+        let (url, call) = (proxy.url(), work("stopped by a new app"));
+        let in_a_new_app = tokio::spawn(async move { Proxy::call_at(&url, APP_KEY, &call).await });
+        let all = ["first", "stopped", "last", "stopped by a new app"];
+        server.works_on(&all).await;
+
+        app.cancel(&stopped).await;
+        let told = async |texts: &[&str]| {
+            wait_for("The server hears it", async || {
+                (server.told_to_stop().await == texts).then_some(())
+            })
+            .await;
+        };
+        told(&["stopped"]).await;
+        in_a_new_app.abort();
+        told(&["stopped", "stopped by a new app"]).await;
+
+        for (text, call) in [("last", &mut last), ("first", &mut first)] {
+            server.finish(text).await;
+            let answer = call.end().await;
+            assert_eq!(result_text(&answer), format!("open finished {text}"));
+        }
+        assert_eq!(server.told_to_stop().await.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_long_call_can_take_its_time() {
+    for server in [
+        TestServer::open_and_working().await,
+        TestServer::old_that("refuses").await,
+    ] {
+        let setup = json!({
+            "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+            "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+        });
+        let proxy = Proxy::start_with(&setup).await;
+        let app = OldApp::open(&proxy, APP_KEY).await;
+        let mut call = app
+            .begin_with_progress(&Call::new("notes", "work", "a long one"))
+            .await;
+        server.works_on(&["a long one"]).await;
+
+        for step in 1..=6 {
+            server.report("a long one", step).await;
+            let heard = call.hear().await;
+            assert_eq!(heard["method"], "notifications/progress", "{heard}");
+            assert_eq!(heard["params"]["progressToken"], "a long one", "{heard}");
+            assert_eq!(heard["params"]["progress"].as_f64(), Some(step.into()));
+            proxy.be_silent_for(100);
+        }
+        the_proxy_looks_at_the_clock().await;
+        server.finish("a long one").await;
+        let answer = call.end().await;
+        assert_eq!(result_text(&answer), "open finished a long one");
+    }
+}
+
+#[tokio::test]
+async fn a_silent_call_ends() {
+    let server = TestServer::open_and_working().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    let app = OldApp::with_forms_at(&url, &proxy.key_for(&url)).await;
+
+    let mut asks = app
+        .begin(&Call::new("notes", "delete", "answered late"))
+        .await;
+    let question = asks.question().await;
+    proxy.be_silent_for(600);
+    the_proxy_looks_at_the_clock().await;
+    app.answer(&question, "accept").await;
+    assert_eq!(result_text(&asks.end().await), "open deleted answered late");
+
+    let mut silent = app.begin(&Call::new("notes", "work", "silent")).await;
+    server.works_on(&["silent"]).await;
+    me.go("about:blank");
+    let lists = server.lists_asked_for().await;
+    proxy.be_silent_for(241);
+    let answer = silent.end().await;
+    let why = why_it_failed(&answer);
+    assert!(
+        why.contains("notes") && why.contains("isn't known"),
+        "{why}"
+    );
+
+    wait_for("The look at the server", async || {
+        (server.lists_asked_for().await > lists).then_some(())
+    })
+    .await;
+    assert!(!me.login("notes").contains("Can't reach"));
+    let (worked, reply) = app.try_call(&Call::new("notes", "search", "after")).await;
+    assert!(worked, "{reply}");
+    let calls = server.calls().await.into_iter();
+    let silent = calls.filter(|call| call.text.as_deref() == Some("silent"));
+    assert_eq!(silent.count(), 1);
+}
+
+#[tokio::test]
+async fn a_restart_lets_calls_finish() {
+    let elsewhere = TestServer::old_that("refuses").await;
+    let here = TestServer::open_and_working_on_this_computer().await;
+    let setup = json!({
+        "logins": [
+            { "label": "elsewhere", "url": elsewhere.url(), "key": "" },
+            { "label": "here", "url": here.url(), "key": "" },
+        ],
+        "profiles": [{ "id": PROFILE, "logins": ["elsewhere", "here"], "key": APP_KEY }],
+    });
+    let mut proxy = Proxy::start_with(&setup).await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut short = app.begin(&Call::new("elsewhere", "work", "short")).await;
+    let mut short_here = app.begin(&Call::new("here", "work", "short here")).await;
+    let mut long = app.begin(&Call::new("elsewhere", "work", "long")).await;
+    elsewhere.works_on(&["short", "long"]).await;
+    here.works_on(&["short here"]).await;
+
+    let calls = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        elsewhere.finish("short").await;
+        here.finish("short here").await;
+        assert_eq!(result_text(&short.end().await), "open finished short");
+        let answer = short_here.end().await;
+        assert_eq!(result_text(&answer), "open finished short here");
+        let answer = long.end().await;
+        let why = why_it_failed(&answer);
+        assert!(
+            why.contains("elsewhere") && why.contains("isn't known"),
+            "{why}"
+        );
+    };
+    let (took, ()) = tokio::join!(proxy.stop_like_docker(), calls);
+    assert!(
+        took < Duration::from_secs(10),
+        "Docker would have killed it"
+    );
+    assert_eq!(elsewhere.told_to_stop().await, ["long"]);
+
+    proxy.start_all_again().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let (worked, reply) = app.try_call(&Call::new("here", "search", "after")).await;
+    assert!(worked, "{reply}");
+    let _listens = app.send(Method::GET, None).await;
+    let took = proxy.stop_like_docker().await;
+    assert!(
+        took < Duration::from_secs(2),
+        "nothing ran, but it took {took:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_over_the_limit_ends_only_its_call() {
+    for server in [
+        TestServer::open_and_working().await,
+        TestServer::old_that("refuses").await,
+    ] {
+        let setup = json!({
+            "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+            "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+        });
+        let proxy = Proxy::start_with(&setup).await;
+        let app = OldApp::open(&proxy, APP_KEY).await;
+        let mut meanwhile = app.begin(&Call::new("notes", "work", "meanwhile")).await;
+        server.works_on(&["meanwhile"]).await;
+
+        let (fits, too_large) = ("16000000", "17000000");
+        let answer = app.call(&Call::new("notes", "large", fits)).await;
+        assert_eq!(result_text(&answer).len(), 16_000_000);
+        let answer = app.call(&Call::new("notes", "large", too_large)).await;
+        assert!(answer["result"].is_null(), "17 MB came through");
+        let why = why_it_failed(&answer);
+        assert!(why.contains("notes") && why.contains("16 MB"), "{why}");
+
+        server.finish("meanwhile").await;
+        let answer = meanwhile.end().await;
+        assert_eq!(result_text(&answer), "open finished meanwhile");
+        assert_eq!(server.did().await, ["meanwhile", fits, too_large]);
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_falls_asleep_comes_back() {
+    let sleeps = TestServer::open_and_working().await;
+    let stays_awake = TestServer::open_and_working().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    for (server, login) in [(&sleeps, "asleep"), (&stays_awake, "awake")] {
+        me.add_server(&server.url(), login, "Garden");
+        me.see_in("Garden", login);
+    }
+    let app = OldApp::open_at(&url, &proxy.key_for(&url)).await;
+    let mut call = app.begin(&Call::new("asleep", "work", "goodnight")).await;
+    sleeps.works_on(&["goodnight"]).await;
+
+    sleeps.stop_answering().await;
+    proxy.be_silent_for(241);
+    let answer = call.end().await;
+    let why = why_it_failed(&answer);
+    assert!(
+        why.contains("asleep") && why.contains("isn't known"),
+        "{why}"
+    );
+    wait_for("The problem", async || {
+        me.login("asleep").contains("Can't reach").then_some(())
+    })
+    .await;
+    assert!(!me.login("awake").contains("Can't reach"));
+    let (worked, reply) = app
+        .try_call(&Call::new("awake", "search", "meanwhile"))
+        .await;
+    assert!(worked, "{reply}");
+
+    sleeps.answer_again().await;
+    proxy.wait(61);
+    wait_for("The end of the problem", async || {
+        (!me.login("asleep").contains("Can't reach")).then_some(())
+    })
+    .await;
+    let (worked, reply) = app
+        .try_call(&Call::new("asleep", "search", "morning"))
+        .await;
+    assert!(worked, "{reply}");
+    assert_eq!(sleeps.did().await, ["goodnight", "morning"]);
+}
+
+fn state_of(switches: &[(String, bool)], tool: &str) -> Option<bool> {
+    let found = switches.iter().find(|(name, _)| name == tool);
+    found.map(|(_, on)| *on)
+}
+
+#[tokio::test]
+async fn a_renamed_account_asks_me() {
+    let server = SignInServer::start(Habits::default()).await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.sign_in_to(&server, "work", "Garden");
+    me.turn_off("Garden", "work", "send");
+    let app = proxy.key_for(&url);
+    let call = async |text: &str| {
+        let call = Call::new("work", "search", text);
+        let reply = Proxy::call_at(&url, &app, &call).await;
+        assert!(reply.worked(), "{reply:?}\n{}", proxy.logs());
+        call
+    };
+    server.name_accounts_anew().await;
+
+    let mut calls = Vec::new();
+    for answer in ["leave", "keep"] {
+        me.sign_in_again("work");
+        me.pick_account("work");
+        assert_eq!(me.error_instead_of_keep(), None);
+        assert!(me.text().contains("work@example.com"), "{}", me.text());
+        if answer == "leave" {
+            me.leave_it_as_it_was();
+        } else {
+            me.keep_login();
+        }
+        assert!(me.login("work").contains("work@example.com"));
+        calls.push(call(answer).await);
+        assert_eq!(
+            state_of(&me.switches("Garden", "work"), "send"),
+            Some(false)
+        );
+    }
+
+    me.sign_in_again("work");
+    me.pick_account("home");
+    let error = me.error();
+    assert!(error.contains("home@example.com"), "{error}");
+    calls.push(call("after another account").await);
+    assert_eq!(mistakes(&calls, &server.calls().await), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_logins_permissions_can_change() {
+    let server = SignInServer::start(Habits {
+        apps_register_themselves: false,
+        scope_for_send: Some("write"),
+        ..Habits::default()
+    })
+    .await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    let callback = me.callback_to_enter(&server.url());
+    let (id, secret) = server.enter_app_by_hand(&callback).await;
+    me.fill("Permissions", "read write");
+    me.start_with_client(&id, &secret, "work", "Garden");
+    me.pick_account("work");
+    me.keep_login();
+    me.turn_off("Garden", "work", "send");
+
+    server.lie(json!({ "refusedScope": "write" })).await;
+    me.start_to_sign_in_again("work");
+    let error = me.error();
+    assert!(error.contains("permission"), "{error}");
+
+    me.change_permissions("work", "read");
+    me.pick_account("work");
+    me.back_at_the_logins();
+    assert!(me.login("work").contains("work@example.com"));
+    assert_eq!(
+        state_of(&me.switches("Garden", "work"), "send"),
+        Some(false)
+    );
+    let app = proxy.key_for(&url);
+    let call = Call::new("work", "search", "invoice");
+    let reply = Proxy::call_at(&url, &app, &call).await;
+    assert!(reply.worked(), "{reply:?}\n{}", proxy.logs());
+    assert_eq!(mistakes(&[call], &server.calls().await), [""; 0]);
+
+    me.start_to_sign_in_again("work");
+    me.pick_account("work");
+    me.back_at_the_logins();
+}
+
+#[tokio::test]
+async fn a_shared_client_id_is_corrected_once() {
+    let server = SignInServer::start(Habits {
+        apps_register_themselves: false,
+        ..Habits::default()
+    })
+    .await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    let callback = me.callback_to_enter(&server.url());
+    let (id, secret) = server.enter_app_by_hand(&callback).await;
+    me.start_with_client(&id, &secret, "work", "Garden");
+    me.pick_account("work");
+    me.keep_login();
+    me.sign_in_to(&server, "home", "Garden");
+    let app = proxy.key_for(&url);
+    let call = async |login: &str, text: &str| {
+        Proxy::call_at(&url, &app, &Call::new(login, "search", text)).await
+    };
+    let an_hour_later = async || {
+        server.wait(3601).await;
+        proxy.wait(3601);
+    };
+
+    let corrected = server.change_client_secret(&id).await;
+    an_hour_later().await;
+    for login in ["work", "home"] {
+        let reply = call(login, "with the old secret").await;
+        assert!(!reply.worked(), "{reply:?}");
+        assert!(me.login(login).contains("Client ID rejected"));
+    }
+    me.change_client("work", &id, &corrected);
+    me.pick_account("work");
+    me.back_at_the_logins();
+    for login in ["work", "home"] {
+        let reply = call(login, "with the new secret").await;
+        assert!(reply.worked(), "{login}: {reply:?}\n{}", proxy.logs());
+        assert!(!me.login(login).contains("Client ID rejected"));
+    }
+
+    let (another, secret) = server.enter_app("another-by-hand", &callback).await;
+    me.change_client("work", &another, &secret);
+    me.pick_account("work");
+    me.back_at_the_logins();
+    an_hour_later().await;
+    for login in ["work", "home"] {
+        let reply = call(login, "with two client IDs").await;
+        assert!(reply.worked(), "{login}: {reply:?}\n{}", proxy.logs());
+    }
+}
+
+#[tokio::test]
+async fn a_login_refused_for_a_moment_comes_back() {
+    let server = TestServer::locked().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    let error = me.add_key(&server.url(), &key_of("work"), "mail", "Garden");
+    assert_eq!(error, None);
+    let app = proxy.key_for(&url);
+    let call =
+        async |text: &str| Proxy::call_at(&url, &app, &Call::new("mail", "search", text)).await;
+
+    server.refuse(&["tools/list"]).await;
+    proxy.wait(61);
+    wait_for("The problem", async || {
+        me.login("mail").contains("Needs sign-in").then_some(())
+    })
+    .await;
+    assert!(me.login("mail").contains("The server refused its key."));
+    server.refuse(&[]).await;
+    proxy.wait(61);
+    wait_for("The end of the problem", async || {
+        (!me.login("mail").contains("Needs sign-in")).then_some(())
+    })
+    .await;
+    assert_eq!(server.calls().await.len(), 0);
+
+    server.refuse(&["tools/call"]).await;
+    assert!(!call("refused").await.worked());
+    for _the_first_is_saved_before_the_second_starts in 0..2 {
+        let lists = server.lists_asked_for().await;
+        proxy.wait(61);
+        wait_for("A list that works", async || {
+            me.go("/logins");
+            (server.lists_asked_for().await > lists).then_some(())
+        })
+        .await;
+    }
+    assert!(me.login("mail").contains("Needs sign-in"));
+    server.refuse(&[]).await;
+    let reply = call("works again").await;
+    assert!(reply.worked(), "{reply:?}");
+    assert!(!me.login("mail").contains("Needs sign-in"));
+}
+
+const NOT_DONE: &str = "Not done";
+const NOT_KNOWN: &str = "Not known";
+
+#[tokio::test]
+async fn a_failed_call_is_on_the_dashboard() {
+    let works = TestServer::open_and_working().await;
+    let goes_down = TestServer::open_and_working().await;
+    let talks_nonsense = TestServer::open_and_working().await;
+    let needs_more = SignInServer::start(Habits {
+        scope_for_send: Some("write"),
+        ..Habits::default()
+    })
+    .await;
+    let proxy = Proxy::start_empty().await;
+    let session = proxy.signed_in().await;
+    let mut me = Browser::signed_in(&proxy);
+    let url = me.make_profile("Garden");
+    for (server, login) in [
+        (&works, "silent"),
+        (&works, "blind"),
+        (&works, "ignored"),
+        (&goes_down, "broken"),
+        (&goes_down, "down"),
+        (&talks_nonsense, "nonsense"),
+    ] {
+        me.add_server(&server.url(), login, "Garden");
+        me.see_in("Garden", login);
+    }
+    me.sign_in_as(&needs_more, "work", "limited", "Garden");
+    let (_, access) = SmallApp::signed_in(&proxy, &session, "Laptop", &url).await;
+    let app = OldApp::with_forms_at(&url, &access.access).await;
+    let shows_no_forms = OldApp::open_at(&url, &access.access).await;
+
+    let mut silent = app.begin(&Call::new("silent", "work", "silent")).await;
+    works.works_on(&["silent"]).await;
+    proxy.be_silent_for(241);
+    why_it_failed(&silent.end().await);
+
+    let mut broken = app.begin(&Call::new("broken", "work", "broken")).await;
+    goes_down.works_on(&["broken"]).await;
+    goes_down.go_down();
+    why_it_failed(&broken.end().await);
+    let down = Call::new("down", "search", "down");
+    assert!(!app.try_call(&down).await.0);
+
+    talks_nonsense.answer_calls_with("<h1>Hello</h1>").await;
+    assert!(
+        !app.try_call(&Call::new("nonsense", "search", "nonsense"))
+            .await
+            .0
+    );
+    assert!(
+        !app.try_call(&Call::new("limited", "send", "limited"))
+            .await
+            .0
+    );
+    assert!(
+        !shows_no_forms
+            .try_call(&Call::new("blind", "delete", "blind"))
+            .await
+            .0
+    );
+    let mut ignored = app.begin(&Call::new("ignored", "delete", "ignored")).await;
+    let question = ignored.question().await;
+    app.answer_with_an_error(&question).await;
+    why_it_failed(&ignored.end().await);
+
+    me.go("/");
+    wait_for("The sign for all of them", async || {
+        (me.in_the_menu("Activity") == "Activity 7 with a problem").then_some(())
+    })
+    .await;
+    let shown = me.calls_with_a_problem();
+    let newest_first = [
+        ("ignored", "delete", NOT_DONE),
+        ("blind", "delete", NOT_DONE),
+        ("limited", "send", NOT_DONE),
+        ("nonsense", "search", NOT_KNOWN),
+        ("down", "search", NOT_DONE),
+        ("broken", "work", NOT_KNOWN),
+        ("silent", "work", NOT_KNOWN),
+    ];
+    assert_eq!(shown.len(), newest_first.len(), "{shown:#?}");
+    for (row, (login, tool, word)) in shown.iter().zip(newest_first) {
+        let between_hours_and_minutes = ":";
+        for part in [
+            login,
+            tool,
+            word,
+            "Laptop",
+            "Garden",
+            between_hours_and_minutes,
+        ] {
+            assert!(row.contains(part), "{login} without {part:?}: {row}");
+        }
+    }
+    goes_down.come_back();
+    let mut done = works.deleted().await;
+    for server in [&works, &goes_down, &talks_nonsense, &needs_more.mcp] {
+        done.extend(server.did().await);
+    }
+    assert_eq!(done, ["silent", "broken"]);
+
+    me.go("/");
+    assert_eq!(me.in_the_menu("Activity"), "Activity");
+    goes_down.go_down();
+    assert!(!app.try_call(&down).await.0);
+    wait_for("The sign on a page that is open", async || {
+        (me.in_the_menu("Activity") == "Activity 1 with a problem").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_call_lost_in_a_restart_is_on_the_dashboard() {
+    let server = TestServer::open_and_working().await;
+    let mut proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    let key = proxy.key_for(&url);
+    for login in ["stopped", "killed"] {
+        me.add_server(&server.url(), login, "Garden");
+        me.see_in("Garden", login);
+        let app = OldApp::open_at(&url, &key).await;
+        let _call = app.begin(&Call::new(login, "work", login)).await;
+        server.works_on(&[login]).await;
+        if login == "stopped" {
+            proxy.stop_like_docker().await;
+            proxy.start_all_again().await;
+        } else {
+            let time_to_save_it = Duration::from_secs(1);
+            tokio::time::sleep(time_to_save_it).await;
+            proxy.kill_and_start_again().await;
+        }
+        me.go("/");
+        me.see_in("Garden", login);
+    }
+
+    let shown = me.calls_with_a_problem();
+    assert_eq!(shown.len(), 2, "{shown:#?}");
+    for (row, login) in shown.iter().zip(["killed", "stopped"]) {
+        assert!(row.contains(login) && row.contains(NOT_KNOWN), "{row}");
+    }
+}
+
+#[tokio::test]
+async fn ordinary_calls_arent_problems() {
+    let server = TestServer::open_and_working().await;
+    let proxy = Proxy::start_empty().await;
+    let mut me = Browser::first_visit(&proxy);
+    let url = me.make_profile("Garden");
+    me.add_server(&server.url(), "notes", "Garden");
+    me.see_in("Garden", "notes");
+    let app = OldApp::with_forms_at(&url, &proxy.key_for(&url)).await;
+
+    let (worked, reply) = app.try_call(&Call::new("notes", "search", "works")).await;
+    assert!(worked, "{reply}");
+    let mut fails = app.begin(&Call::new("notes", "work", "fails")).await;
+    server.works_on(&["fails"]).await;
+    server.fail("fails").await;
+    assert_eq!(result_text(&fails.end().await), "open failed at fails");
+    let stopped = app.begin(&Call::new("notes", "work", "stopped")).await;
+    server.works_on(&["stopped"]).await;
+    app.cancel(&stopped).await;
+    wait_for("The end of the call", async || {
+        (!server.told_to_stop().await.is_empty()).then_some(())
+    })
+    .await;
+    let mut declined = app.begin(&Call::new("notes", "delete", "declined")).await;
+    let question = declined.question().await;
+    app.answer(&question, "decline").await;
+    assert_eq!(result_text(&declined.end().await), "open kept declined");
+
+    me.go("/");
+    assert_eq!(me.in_the_menu("Activity"), "Activity");
+    assert_eq!(me.calls_with_a_problem(), [""; 0]);
+    let shown = me.all_calls();
+    let newest_first = [
+        ("delete", "Error from the tool"),
+        ("work", "Stopped"),
+        ("work", "Error from the tool"),
+        ("search", "Worked"),
+    ];
+    assert_eq!(shown.len(), newest_first.len(), "{shown:#?}");
+    for (row, (tool, word)) in shown.iter().zip(newest_first) {
+        assert!(row.contains(tool) && row.contains(word), "{row}");
     }
 }
