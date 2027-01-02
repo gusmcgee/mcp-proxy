@@ -11,6 +11,7 @@ use axum::{
     serve::{IncomingStream, Listener},
 };
 use common::*;
+use futures_util::future::join_all;
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, KeyPair, date_time_ymd,
 };
@@ -365,11 +366,35 @@ async fn an_old_list_is_read_again_once_while_apps_get_the_last_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_that_never_answered_holds_up_one_request() {
+async fn apps_that_start_together_all_get_the_tools_of_a_new_server() {
+    let servers = [
+        TestServer::start(&["home"]).await,
+        TestServer::start(&["work"]).await,
+    ];
+    for server in &servers {
+        server.answer_after(Duration::from_millis(300)).await;
+    }
+    let logins = [("home", &*servers[0].url()), ("work", &*servers[1].url())];
+    let proxy = Proxy::start_with(&setup(&logins)).await;
+    for tools in join_all((0..3).map(|_| proxy.tools())).await {
+        let expected = ["home__search", "home__send", "work__search", "work__send"];
+        assert_eq!(tools, expected);
+    }
+    for server in &servers {
+        assert_eq!(lists_read_from(server).await, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_never_answered_holds_up_only_the_first_requests() {
     let good = TestServer::start(&["good"]).await;
-    let silent = TestServer::start(&["silent"]).await;
+    let silent = TestServer::start(&["silent", "quiet"]).await;
     silent.stop_answering().await;
-    let logins = [("good", &*good.url()), ("silent", &*silent.url())];
+    let logins = [
+        ("good", &*good.url()),
+        ("quiet", &*silent.url()),
+        ("silent", &*silent.url()),
+    ];
     let proxy = Arc::new(Proxy::start_with(&setup(&logins)).await);
     let known = ["good__search", "good__send"];
     let first = tokio::spawn({
@@ -387,7 +412,6 @@ async fn a_server_that_never_answered_holds_up_one_request() {
         reply.worked().then_some(())
     });
     works.await;
-    assert_eq!(proxy.tools().await, known);
     let mistyped = proxy.call(&Call::new("good", "sned", "hello")).await;
     assert_eq!(
         error(&mistyped),
@@ -395,14 +419,33 @@ async fn a_server_that_never_answered_holds_up_one_request() {
     );
     let time = start.elapsed();
     assert!(time < Duration::from_secs(3), "it took {time:?}");
+
+    let start = Instant::now();
+    assert_eq!(proxy.tools().await, known);
+    let time = start.elapsed();
+    let two_seconds = Duration::from_millis(1900)..Duration::from_secs(4);
+    assert!(two_seconds.contains(&time), "it took {time:?}");
     assert!(!first.is_finished());
     assert_eq!(first.await.unwrap(), known);
 
+    proxy.wait(61);
+    for _ in 0..2 {
+        let start = Instant::now();
+        assert_eq!(proxy.tools().await, known);
+        let time = start.elapsed();
+        assert!(time < two_seconds.start, "it took {time:?}");
+    }
+
     silent.answer_again().await;
     proxy.wait(61);
+    let all = [
+        known,
+        ["quiet__search", "quiet__send"],
+        ["silent__search", "silent__send"],
+    ];
     wait_for("The list that was missing", async || {
         let tools = proxy.tools().await;
-        (tools == [known, ["silent__search", "silent__send"]].concat()).then_some(())
+        (tools == all.concat()).then_some(())
     })
     .await;
 }

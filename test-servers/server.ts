@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { pipeline } from "node:stream/promises";
+import { setTimeout } from "node:timers/promises";
 import {
   acceptedContent,
   createMcpHandler,
@@ -54,6 +55,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   const added = new Set<string>();
 
   let silent = false;
+  let answersAfter = 0;
   let refuses: string[] = [];
   let answersCallsWith: string | null = null;
 
@@ -211,6 +213,10 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       silent = message;
       return response.end();
     }
+    if (request.url === "/answer-after") {
+      answersAfter = message;
+      return response.end();
+    }
     if (request.url === "/refuse-methods") {
       refuses = message;
       return response.end();
@@ -240,6 +246,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     const tool = message.params?.name;
     record.push({ account, method: message.method, tool, text: message.params?.arguments?.text });
     if (silent) return;
+    if (answersAfter) await setTimeout(answersAfter);
     if (message.method === "server/discover") {
       if (settings.old === "says nothing") return;
       if (settings.old === "answers empty") return response.writeHead(202).end();
