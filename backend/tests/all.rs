@@ -8,6 +8,7 @@ mod callers;
 mod calls;
 mod check;
 mod common;
+mod conformance;
 mod examples;
 mod forward;
 mod hard;

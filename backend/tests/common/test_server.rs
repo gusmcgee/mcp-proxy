@@ -111,6 +111,11 @@ impl TestServer {
         Self::start_outside(json!({ NO_KEY: "open" }), settings).await
     }
 
+    pub async fn for_the_official_tests(old: Option<&str>) -> Self {
+        let settings = json!({ "official": true, "old": old });
+        Self::start_outside(json!({ NO_KEY: "open" }), settings).await
+    }
+
     pub async fn routing() -> Self {
         Self::routing_by(None).await
     }
