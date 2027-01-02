@@ -1,8 +1,8 @@
 use crate::store::Credential;
 use rmcp::{
     RoleClient,
-    model::{JsonRpcMessage, ServerResult},
-    service::{RxJsonRpcMessage, TxJsonRpcMessage},
+    model::{GetExtensions, JsonRpcMessage, ServerResult},
+    service::{InboundStreamOrigin, RxJsonRpcMessage, TxJsonRpcMessage},
     transport::Transport,
 };
 use secrecy::ExposeSecret;
@@ -115,9 +115,20 @@ impl<T: Transport<RoleClient>> Transport<RoleClient> for HidesSecrets<T> {
         if secrets.is_empty() || !may_contain(&message, secrets) {
             return Some(message);
         }
+        let came_in = match &message {
+            JsonRpcMessage::Request(message) => message.request.extensions().get().cloned(),
+            _ => None,
+        };
         let mut message = serde_json::to_value(message).ok()?;
         hide(&mut message, secrets);
-        serde_json::from_value(message).ok()
+        let mut message: RxJsonRpcMessage<RoleClient> = serde_json::from_value(message).ok()?;
+        if let JsonRpcMessage::Request(message) = &mut message
+            && let Some(came_in) = came_in
+        {
+            let extensions = message.request.extensions_mut();
+            extensions.insert::<InboundStreamOrigin>(came_in);
+        }
+        Some(message)
     }
 
     async fn close(&mut self) -> Result<(), Self::Error> {

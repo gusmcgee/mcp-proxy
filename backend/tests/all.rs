@@ -19,6 +19,7 @@ mod localhost;
 mod logins;
 mod long_lists;
 mod oauth;
+mod old_questions;
 mod password;
 mod problems;
 mod profiles;

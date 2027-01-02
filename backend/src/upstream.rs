@@ -45,7 +45,7 @@ pub use failure::{
     unanswered, unusable,
 };
 pub use kept::{KeptConnections, Place};
-pub use listener::{Heard, Sent};
+pub use listener::{Heard, Question, Sent, cancel};
 
 const MAX_LIST: usize = 2 * 1024 * 1024;
 
@@ -98,7 +98,10 @@ pub async fn tools(
     let config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
         .max_json_response_size(MAX_LIST)
         .max_sse_event_size(MAX_LIST);
-    let open = |version| open(clients, url, credential, config.clone(), version, deadline);
+    let open = |version| {
+        let config = config.clone();
+        open(clients, url, credential, config, false, version, deadline)
+    };
     let list = async {
         let (connection, speaks) = open_in_either(Speaks::New, known, open).await?;
         let listed = timeout_at(deadline, whole_list(&connection)).await;
@@ -146,11 +149,19 @@ pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
     }
 }
 
-pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Connection, Failure> {
+pub async fn connect(
+    clients: &Clients,
+    login: &Login,
+    shows_forms: bool,
+) -> Result<Connection, Failure> {
     let deadline = Instant::now() + PATIENCE;
     let (url, credential) = (&login.url, &login.credential);
     let config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
-    let open = |version| open(clients, url, credential, config.clone(), version, deadline);
+    let open = |version| {
+        let shows = shows_forms && version == Speaks::Old;
+        let config = config.clone();
+        open(clients, url, credential, config, shows, version, deadline)
+    };
     let first = login.speaks.unwrap_or(Speaks::New);
     match open_in_either(first, Some(first), open).await {
         Ok((connection, _)) => Ok(connection),
@@ -174,6 +185,7 @@ async fn open(
     url: &Url,
     credential: &Credential,
     config: StreamableHttpClientTransportConfig,
+    shows_forms: bool,
     version: Speaks,
     deadline: Instant,
 ) -> Result<Connection, NotOpened> {
@@ -219,7 +231,7 @@ async fn open(
         },
         Speaks::Old => ClientLifecycleMode::Initialize,
     };
-    let opening = Listener::default().serve_with_lifecycle(transport, mode);
+    let opening = Listener::new(shows_forms).serve_with_lifecycle(transport, mode);
     match timeout_at(deadline, opening).await {
         Ok(opened) => Ok(Connection {
             running: opened?,
