@@ -155,6 +155,16 @@ test("an app shows when it was last used: the time if that's today, and the year
   ]);
 });
 
+test("on a page left open past midnight, yesterday's time becomes a date", async ({ page }) => {
+  await page.clock.install({ time: "2027-01-02T04:50:00Z" });
+  const apps = [connected("Codex", "2027-01-02T04:00:00Z")];
+  await fake(page, { profiles: [{ ...made("general"), apps }] });
+  await page.goto("/");
+  await expect(app(page, "Codex")).toHaveText(/used 11:00\sPM/);
+  await page.clock.runFor(11 * 60_000);
+  await expect(app(page, "Codex")).toHaveText(/used Jan 1/);
+});
+
 test("removing an app asks first, and takes away only that one", async ({ page }) => {
   const backend = await fake(page, {
     profiles: [{ ...made("general"), apps: [connected("Claude Code"), connected("Codex")] }],
