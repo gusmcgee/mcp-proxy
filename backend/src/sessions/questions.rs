@@ -1,3 +1,4 @@
+use crate::clock;
 use futures_util::{Stream, StreamExt, stream};
 use rmcp::{
     ErrorData, RoleServer,
@@ -19,14 +20,27 @@ use url::form_urlencoded;
 
 type Inner = LocalSessionManager;
 
+const PROXY_ENDED: &str = "The proxy ended without warning before the answer came, so it isn't known whether the call \
+                           went through. Check that before you try again.";
+
 const ANSWER_IS_GONE: &str = "The connection to the proxy broke off before the answer came, so it isn't known \
                               whether the call went through. Check that before you try again.";
 
-#[derive(Default)]
 pub struct Sessions {
     inner: Inner,
+    run_began_at: i128,
     // rmcp numbers a session's events and questions from 0, and again from 0 when it restores the session.
     lives: RwLock<HashMap<SessionId, i64>>,
+}
+
+impl Sessions {
+    pub fn new() -> Self {
+        Self {
+            inner: Inner::default(),
+            run_began_at: clock::now().unix_timestamp_nanos(),
+            lives: RwLock::default(),
+        }
+    }
 }
 
 impl SessionManager for Sessions {
@@ -90,7 +104,10 @@ impl SessionManager for Sessions {
         };
         let events = self.inner.create_stream(id, message).await?;
         Ok(match request {
-            Some(request) => Origin { life, request }.marks(events).left_stream(),
+            Some(request) => {
+                let run = self.run_began_at;
+                Origin { run, life, request }.marks(events).left_stream()
+            }
             None => events.right_stream(),
         })
     }
@@ -123,7 +140,12 @@ impl SessionManager for Sessions {
         {
             return Ok(origin.marks(events).left_stream().right_stream());
         }
-        let error = ErrorData::internal_error(ANSWER_IS_GONE, None);
+        let why = if origin.run == self.run_began_at {
+            ANSWER_IS_GONE
+        } else {
+            PROXY_ENDED
+        };
+        let error = ErrorData::internal_error(why, None);
         let answer = ServerJsonRpcMessage::error(error, Some(origin.request));
         let answer = stream::iter([ServerSseMessage::from_message(answer)]);
         Ok(answer.right_stream().right_stream())
@@ -131,6 +153,7 @@ impl SessionManager for Sessions {
 }
 
 struct Origin {
+    run: i128,
     life: i64,
     request: RequestId,
 }
@@ -142,7 +165,7 @@ impl Origin {
     ) -> impl Stream<Item = ServerSseMessage> + Send + Sync + 'static {
         let request = serde_json::to_string(&self.request).unwrap_or_default();
         let request: String = form_urlencoded::byte_serialize(request.as_bytes()).collect();
-        let mark = format!("/{}/{request}", self.life);
+        let mark = format!("/{}/{}/{request}", self.run, self.life);
         events.map(move |mut event| {
             if let Some(id) = &mut event.event_id {
                 id.push_str(&mark);
@@ -153,9 +176,11 @@ impl Origin {
 
     fn split_off(event_id: &str) -> Option<(&str, Self)> {
         let (rest, request) = event_id.rsplit_once('/')?;
-        let (number, life) = rest.rsplit_once('/')?;
+        let (rest, life) = rest.rsplit_once('/')?;
+        let (number, run) = rest.rsplit_once('/')?;
         let (request, _) = form_urlencoded::parse(request.as_bytes()).next()?;
         let origin = Self {
+            run: run.parse().ok()?,
             life: life.parse().ok()?,
             request: serde_json::from_str(&request).ok()?,
         };
@@ -224,7 +249,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_ended_session_is_known_to_be_gone() {
-        let sessions = Sessions::default();
+        let sessions = Sessions::new();
         let ended = sessions.create_standalone_stream(&"ended".into()).await;
         assert!(sessions.is_session_gone(&ended.err().unwrap()));
     }

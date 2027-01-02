@@ -3,8 +3,8 @@ use crate::common;
 use common::{old_app::OldApp, *};
 use serde_json::json;
 
-const NOT_KNOWN: &str = "The connection to the proxy broke off before the answer came, so it isn't known \
-                         whether the call went through. Check that before you try again.";
+const NOT_KNOWN: &str = "The proxy ended without warning before the answer came, so it isn't known whether the call \
+                         went through. Check that before you try again.";
 
 async fn proxy_for(server: &TestServer) -> Proxy {
     let setup = json!({

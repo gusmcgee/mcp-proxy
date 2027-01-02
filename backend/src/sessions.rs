@@ -41,7 +41,7 @@ where
     Handler: ServerHandler,
     S: Clone + Send + Sync + 'static,
 {
-    let sessions = Arc::new(Sessions::default());
+    let sessions = Arc::new(Sessions::new());
     let mcp = StreamableHttpService::new(move || Ok(handler()), sessions, config);
     Router::new().route_service("/p/{profile}/mcp", mcp)
 }
@@ -196,7 +196,9 @@ mod tests {
         send("POST", None, list(2)).await;
         let rest = send("GET", number, String::new()).await;
         assert!(
-            rest.contains(r#""id":1,"error""#) && !rest.contains(r#""id":2"#),
+            rest.contains(r#""id":1,"error""#)
+                && rest.contains("broke off")
+                && !rest.contains(r#""id":2"#),
             "{rest}"
         );
     }
