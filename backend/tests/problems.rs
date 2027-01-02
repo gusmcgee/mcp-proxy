@@ -445,7 +445,8 @@ async fn a_failed_list_says_why_until_a_good_one_comes() {
     for (everything_else, with_a_list, without_one) in [
         ("talks nonsense", ["unusable", "bad_answers"], "unusable"),
         ("isn't there", ["unusable", "bad_answers"], "unusable"),
-        ("says no", ["no_answer", "server_error"], "no_answer"),
+        ("says no", ["unusable", "bad_answers"], "unusable"),
+        ("says no to nobody", ["unusable", "bad_answers"], "unusable"),
         (
             "leads elsewhere",
             ["unusable", "leads_elsewhere"],

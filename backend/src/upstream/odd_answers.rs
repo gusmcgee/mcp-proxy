@@ -4,9 +4,10 @@ use reqwest::{
     header::{HeaderName, HeaderValue},
 };
 use rmcp::{
+    ErrorData,
     model::{
-        ClientJsonRpcMessage, ClientNotification, ClientRequest, JsonRpcMessage,
-        JsonRpcNotification, JsonRpcRequest, RequestId, ServerJsonRpcMessage,
+        ClientJsonRpcMessage, ClientNotification, ClientRequest, JsonRpcError, JsonRpcMessage,
+        JsonRpcNotification, JsonRpcRequest, RequestId,
     },
     transport::{
         common::client_side_sse::BoxedSseResponse,
@@ -162,7 +163,7 @@ fn has_forgotten(error: &reqwest::Error) -> bool {
 }
 
 #[derive(Debug)]
-pub struct ErrorForNoRequest;
+pub struct ErrorForNoRequest(pub ErrorData);
 
 impl fmt::Display for ErrorForNoRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -184,10 +185,7 @@ fn is_initialized(sent: &JsonRpcNotification<ClientNotification>) -> bool {
     )
 }
 
-fn is_error_without(asked: &RequestId, answer: &ServerJsonRpcMessage) -> bool {
-    let JsonRpcMessage::Error(error) = answer else {
-        return false;
-    };
+fn doesnt_name(asked: &RequestId, error: &JsonRpcError) -> bool {
     let named = error.id.as_ref().map(ToString::to_string);
     named != Some(asked.to_string())
 }
@@ -236,10 +234,10 @@ impl StreamableHttpClient for CatchesOddAnswers {
         match answer {
             // rmcp loses the reason when this message fails. The next one gets the same answer.
             _ if says_it_started => Ok(StreamableHttpPostResponse::Accepted),
-            Ok(StreamableHttpPostResponse::Json(answer, _))
-                if asked.is_some_and(|asked| is_error_without(&asked, &answer)) =>
+            Ok(StreamableHttpPostResponse::Json(JsonRpcMessage::Error(error), _))
+                if asked.is_some_and(|asked| doesnt_name(&asked, &error)) =>
             {
-                Err(io::Error::other(ErrorForNoRequest).into())
+                Err(io::Error::other(ErrorForNoRequest(error.error)).into())
             }
             Ok(StreamableHttpPostResponse::Sse(events, session)) => {
                 let events = events.take_until(self.in_use.clone().ends()).boxed();

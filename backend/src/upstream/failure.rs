@@ -64,7 +64,13 @@ impl From<ServiceError> for Failure {
 impl From<ErrorData> for Failure {
     fn from(error: ErrorData) -> Self {
         match error.code {
-            ErrorCode::METHOD_NOT_FOUND => Self::Unusable,
+            ErrorCode::PARSE_ERROR
+            | ErrorCode::INVALID_REQUEST
+            | ErrorCode::METHOD_NOT_FOUND
+            | ErrorCode::INVALID_PARAMS
+            | ErrorCode::HEADER_MISMATCH
+            | ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY
+            | ErrorCode::UNSUPPORTED_PROTOCOL_VERSION => Self::Unusable,
             _ => Self::ServerError(None),
         }
     }
@@ -86,10 +92,11 @@ impl From<DynamicTransportError> for Failure {
             StreamableHttpError::HttpStatus(error) if error.status == 504 => Self::Unreachable,
             // rmcp uses `HttpStatus` only for 429 and from 500 on.
             StreamableHttpError::HttpStatus(error) => Self::ServerError(Some(error.status)),
-            StreamableHttpError::Io(error)
-                if (error.get_ref()).is_some_and(|error| error.is::<ErrorForNoRequest>()) =>
-            {
-                Self::ServerError(None)
+            StreamableHttpError::Io(error) => {
+                let error = error.get_ref().and_then(|error| error.downcast_ref());
+                error.map_or(Self::Unusable, |ErrorForNoRequest(error)| {
+                    error.clone().into()
+                })
             }
             StreamableHttpError::Client(_) => Self::Unreachable,
             StreamableHttpError::AuthRequired(_) => Self::SignIn,
@@ -373,4 +380,23 @@ pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> Failed {
 fn explain(message: String) -> ErrorData {
     tracing::warn!("{message}");
     ErrorData::internal_error(message, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_error_that_blames_the_request_shows_that_waiting_wont_help() {
+        let blames_the_request = [-32700, -32600, -32601, -32602, -32022, -32021, -32020];
+        for code in blames_the_request {
+            let failure = Failure::from(ErrorData::new(ErrorCode(code), "", None));
+            assert!(matches!(failure, Failure::Unusable), "{code}: {failure:?}");
+        }
+        for code in [-32603, -32000, -32001, -32099, 1, 503] {
+            let failure = Failure::from(ErrorData::new(ErrorCode(code), "", None));
+            let is_the_servers = matches!(failure, Failure::ServerError(None));
+            assert!(is_the_servers, "{code}: {failure:?}");
+        }
+    }
 }

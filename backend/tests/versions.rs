@@ -96,10 +96,11 @@ impl Scripted {
                 _ => &mut script.everything_else,
             })
         };
-        let error = |id: Value| {
-            let error = json!({ "code": -32000, "message": "Not today." });
+        let error_with = |code: i32, id: Value| {
+            let error = json!({ "code": code, "message": "Not today." });
             Json(json!({ "jsonrpc": "2.0", "id": id, "error": error }))
         };
+        let error = |id: Value| error_with(-32000, id);
         let (status, kind) = how.split_once(' ').unwrap_or((how, ""));
         match (status.parse(), kind) {
             (Ok(307), _) => return Redirect::temporary("http://nowhere.invalid").into_response(),
@@ -108,6 +109,9 @@ impl Scripted {
                 return match kind {
                     "" => status.into_response(),
                     "with an error" => (status, error(message["id"].clone())).into_response(),
+                    "blaming the request" => {
+                        (status, error_with(-32602, message["id"].clone())).into_response()
+                    }
                     "with its id as text" => {
                         (status, error(json!(message["id"].to_string()))).into_response()
                     }
@@ -337,6 +341,8 @@ async fn the_reason_is_the_old_versions_unless_that_got_no_answer() {
             "400 with an error",
             "answers with an error of its own. Try",
         ),
+        ("404", "400 blaming the request", "isn't an MCP server"),
+        ("404", "200 blaming the request", "isn't an MCP server"),
         (
             "404",
             "400 with its id as text",
