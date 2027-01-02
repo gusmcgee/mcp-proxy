@@ -37,10 +37,12 @@ export function loginsOf(profile: Api.Profile, logins: Login[]): LoginHere[] {
   });
 }
 
+export const byName = (a: Login, b: Login) => (a.name < b.name ? -1 : 1);
+
 export function inOrderByServer<One extends Login>(logins: One[]) {
   const problemsFirst = (a: One, b: One) => Number(!a.problem) - Number(!b.problem);
   const groups: One[][] = [];
-  for (const login of logins.toSorted((a, b) => problemsFirst(a, b) || (a.name < b.name ? -1 : 1))) {
+  for (const login of logins.toSorted((a, b) => problemsFirst(a, b) || byName(a, b))) {
     const names = new Set(login.tools.map(({ name }) => name));
     const shared = groups.find(
       ([first]) => first!.server === login.server && first!.tools.some(({ name }) => names.has(name)),
