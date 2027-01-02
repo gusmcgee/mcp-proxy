@@ -407,9 +407,14 @@ async fn a_server_that_never_answered_holds_up_only_the_first_requests() {
 
     silent.answer_again().await;
     proxy.wait(61);
+    let all = [
+        known,
+        ["quiet__search", "quiet__send"],
+        ["silent__search", "silent__send"],
+    ];
     wait_for("The list that was missing", async || {
         let tools = proxy.tools().await;
-        (tools.len() == 6).then_some(())
+        (tools == all.concat()).then_some(())
     })
     .await;
 }
