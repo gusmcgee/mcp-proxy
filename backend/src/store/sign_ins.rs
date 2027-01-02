@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Login, Store};
 use crate::signin::oauth::{Client, SignIn};
 use anyhow::anyhow;
 use secrecy::ExposeSecret;
@@ -36,7 +36,7 @@ impl Store {
 
     pub async fn replace_sign_in(
         &self,
-        login: i64,
+        login: &Login,
         version_it_replaces: i64,
         new: &SignIn,
     ) -> anyhow::Result<Option<i32>> {
@@ -45,11 +45,13 @@ impl Store {
              set sign_in_encrypted = $3, sign_in_version = sign_in_version + 1,
                  access_version = access_version + 1, problem = null,
                  reason = null
-             where id = $1 and sign_in_version = $2 returning access_version",
+             where id = $1 and sign_in_version = $2 and access_version = $4
+             returning access_version",
         )
-        .bind(login)
+        .bind(login.id)
         .bind(version_it_replaces)
-        .bind(self.seal_sign_in(login, new)?)
+        .bind(self.seal_sign_in(login.id, new)?)
+        .bind(login.access_version)
         .fetch_optional(&self.pool)
         .await?;
         Ok(access_version)

@@ -5,9 +5,9 @@ import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
 import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
-import { asOwnClient, Callback, ClientFields, NO_CLIENT, PermissionsField } from "./own-client";
+import { asOwnClient, Callback, ClientFields, NO_CLIENT, OptionalSettings, PermissionsField } from "./own-client";
 
-export type Question = "note" | "access" | "permissions" | "delete";
+export type Question = "note" | "access" | "settings" | "permissions" | "delete";
 
 export const ACCESS = {
   key: { action: "Change key", title: "Change the key of", asks: "New key" },
@@ -40,10 +40,16 @@ export function Actions({
   const [typed, setTyped] = useState(NO_CLIENT);
   const [scopes, setScopes] = useState("");
   const access = ACCESS[kind];
+  const hasNoKeyOfItsOwn = kind === "open" || kind === "address";
   const path = { id };
   const change = (body: Api.ChangedLogin) => api("PATCH /api/logins/{id}", { path, body }).finally(reload);
 
   const signIn = async (body: Api.SignInAgain) => location.assign((await signInAgain(id, body)).go);
+
+  function signInWithSettings() {
+    const { client, secret, scopes, extra } = typed;
+    return signIn({ ...((client || secret) && { own_client: asOwnClient(typed) }), scopes, extra });
+  }
 
   async function changeAccess() {
     if (kind === "sign_in") return signIn({ own_client: asOwnClient(typed) });
@@ -68,12 +74,16 @@ export function Actions({
     onAsk();
   }
 
+  const ownClient = { typed, onTyped: (change: Partial<typeof NO_CLIENT>) => setTyped({ ...typed, ...change }) };
+  const callback = <Callback address={`${location.origin}/signed-in`} />;
+
   return (
     <>
       <Menu label={`More for ${name}`}>
         <MenuItem onPick={askForNote}>Change note</MenuItem>
-        {kind === "sign_in" && <MenuItem onPick={onSignIn}>Sign in again</MenuItem>}
-        {kind !== "open" && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
+        {kind !== "key" && <MenuItem onPick={onSignIn}>{kind === "sign_in" ? "Sign in again" : "Sign in"}</MenuItem>}
+        {hasNoKeyOfItsOwn && <MenuItem onPick={() => onAsk("settings")}>Sign in with settings</MenuItem>}
+        <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>
         {kind === "sign_in" && <MenuItem onPick={askForPermissions}>Change permissions</MenuItem>}
         <MenuItem onPick={() => onAsk("delete")}>Delete</MenuItem>
       </Menu>
@@ -95,8 +105,8 @@ export function Actions({
       >
         {kind === "sign_in" ? (
           <>
-            <Callback address={`${location.origin}/signed-in`} />
-            <ClientFields labelBeside typed={typed} onTyped={(change) => setTyped({ ...typed, ...change })} />
+            {callback}
+            <ClientFields labelBeside {...ownClient} />
           </>
         ) : kind === "address" ? (
           <UrlField label={access.asks} value={newAccess} onValue={setNewAccess} />
@@ -104,6 +114,17 @@ export function Actions({
           <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
         )}
         {kind === "open" && <HeaderField value={header} onValue={setHeader} />}
+      </Dialog>
+      <Dialog
+        open={asking === "settings"}
+        title={`Sign in to ${name} with settings`}
+        action="Sign in"
+        change={signInWithSettings}
+        onClose={forgetAccess}
+      >
+        {callback}
+        <ClientFields labelBeside optional {...ownClient} />
+        <OptionalSettings {...ownClient} />
       </Dialog>
       <Dialog
         open={asking === "permissions"}

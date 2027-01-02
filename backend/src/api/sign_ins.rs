@@ -4,9 +4,12 @@ use super::{
     password::secret_of_the_session,
     refused,
 };
-use crate::signin::{
-    flow::{self, Goal, OwnClient},
-    oauth::{Account, Asked},
+use crate::{
+    signin::{
+        flow::{self, Goal, OwnClient},
+        oauth::{Account, Asked},
+    },
+    store::Credential,
 };
 use axum::{
     Json,
@@ -37,6 +40,7 @@ pub struct NewSignIn {
 pub struct SignInAgain {
     own_client: Option<ClientId>,
     scopes: Option<String>,
+    extra: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -103,9 +107,7 @@ async fn start(
 ) -> Result<Json<SignInPage>, Problem> {
     let asked = Asked {
         scopes: each(&new.scopes),
-        extra: form_urlencoded::parse(new.extra.trim().as_bytes())
-            .into_owned()
-            .collect(),
+        extra: pairs(&new.extra),
         ..Asked::default()
     };
     let login = logins::NewLogin {
@@ -133,10 +135,13 @@ async fn start_again(
     Body(again): Body<SignInAgain>,
 ) -> Result<Json<SignInPage>, Problem> {
     let login = app.store.saved_login(id).await?.ok_or_else(logins::gone)?;
-    let asked = login.sign_in().map(|sign_in| sign_in.asked.clone());
-    let mut asked = asked.ok_or_else(|| {
-        refused("This login doesn't sign in on a page, so change its key or address instead.")
-    })?;
+    let mut asked = match &login.credential {
+        Credential::SignIn(sign_in) => sign_in.asked.clone(),
+        Credential::Open => Asked::default(),
+        Credential::Key { .. } => {
+            return Err(refused("This login has a key, so change that instead."));
+        }
+    };
     if let Some(scopes) = again.scopes {
         asked = Asked {
             scopes: each(&scopes),
@@ -144,11 +149,19 @@ async fn start_again(
             ..Asked::default()
         };
     }
+    if let Some(extra) = again.extra {
+        asked.extra = pairs(&extra);
+    }
     go(&app, &headers, Goal::Again(login), again.own_client, asked).await
 }
 
 fn each(scopes: &str) -> Vec<String> {
     scopes.split_whitespace().map(Into::into).collect()
+}
+
+fn pairs(extra: &str) -> Vec<(String, String)> {
+    let pairs = form_urlencoded::parse(extra.trim().as_bytes());
+    pairs.into_owned().collect()
 }
 
 async fn go(

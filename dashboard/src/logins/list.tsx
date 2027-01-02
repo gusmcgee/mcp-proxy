@@ -63,7 +63,9 @@ function Row({
   );
   const signsIn = kind === "sign_in";
   const isSolvedByAccess = signsIn ? problem === "client_id" && own_client : needsAccess(login);
-  const isSolvedBySignIn = signsIn && !isSolvedByAccess && (needsAccess(login) || problem === "client_id");
+  const isSolvedBySignIn = signsIn
+    ? !isSolvedByAccess && (needsAccess(login) || problem === "client_id")
+    : kind !== "key" && needsAccess(login);
   const isLinkedTo = useLocation({ select: ({ hash }) => hash === `login-${id}` });
   return (
     <section
@@ -96,14 +98,14 @@ function Row({
         <Actions {...{ login, profiles, asking }} onAsk={setAsking} onSignIn={() => again.send()} />
       </div>
       <ProblemOf login={login}>
-        {isSolvedByAccess && (
-          <Button small onClick={() => setAsking("access")}>
-            {ACCESS[kind].action}
-          </Button>
-        )}
         {isSolvedBySignIn && (
           <Button small disabled={again.isPending} onClick={() => again.send()}>
-            Sign in again
+            {signsIn ? "Sign in again" : "Sign in"}
+          </Button>
+        )}
+        {isSolvedByAccess && (
+          <Button small variant={isSolvedBySignIn ? "outline" : "default"} onClick={() => setAsking("access")}>
+            {ACCESS[kind].action}
           </Button>
         )}
       </ProblemOf>

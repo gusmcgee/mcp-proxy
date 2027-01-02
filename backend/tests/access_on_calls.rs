@@ -56,7 +56,8 @@ impl SignInServer {
 
 async fn replace(store: &Store, login: i64, new: &SignIn) {
     let (_, version) = store.sign_in(login).await.unwrap().unwrap();
-    let replaced = store.replace_sign_in(login, version, new).await.unwrap();
+    let login = store.saved_login(login).await.unwrap().unwrap();
+    let replaced = store.replace_sign_in(&login, version, new).await.unwrap();
     assert!(replaced.is_some());
 }
 
@@ -798,10 +799,28 @@ async fn a_sign_in_replaces_only_the_one_that_was_read() {
     let (mut now, version) = it.store.sign_in(work).await.unwrap().unwrap();
     now.asked.untried.push("send-messages".into());
     assert!(it.store.save_sign_in(work, version, &now).await.unwrap());
-    let replaced = it.store.replace_sign_in(work, version, &again).await;
+    let login = it.store.saved_login(work).await.unwrap().unwrap();
+    let replaced = it.store.replace_sign_in(&login, version, &again).await;
     assert_eq!(replaced.unwrap(), None);
     let now = saved(&it.store, work).await;
     assert_eq!(now.asked.untried, ["send-messages"]);
+}
+
+#[tokio::test]
+async fn a_first_sign_in_never_replaces_a_key() {
+    let it = Setup::start(Habits::default()).await;
+    let new = NewLogin {
+        credential: Credential::Open,
+        ..it.server.login("open", "work").await
+    };
+    let id = it.store.add_login(&new).await.unwrap().unwrap();
+    let open = it.store.saved_login(id).await.unwrap().unwrap();
+    let key = Some("made-up-key".into());
+    let changed = it.store.change_login(&open, None, None, key.as_ref(), None);
+    assert!(changed.await.unwrap().is_some());
+    let signed_in = it.server.signed_in("work").await;
+    let replaced = it.store.replace_sign_in(&open, 0, &signed_in).await;
+    assert_eq!(replaced.unwrap(), None);
 }
 
 #[tokio::test]
