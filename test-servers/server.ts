@@ -12,6 +12,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { addOfficialTools, signedState } from "./official-tools.ts";
 import { type Setting, signInPages, type SignInPages } from "./sign-in.ts";
 
 const theAppLeft = () => {};
@@ -19,6 +20,7 @@ const theAppLeft = () => {};
 export type Settings = {
   asks?: boolean;
   works?: boolean;
+  official?: boolean;
   routes?: boolean;
   onlyLocalhost?: boolean;
   keyHeader?: string;
@@ -61,7 +63,8 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
 
   const newServer: McpServerFactory = ({ authInfo }) => {
     const account = authInfo!.clientId;
-    const server = new McpServer({ name: "test-server", version: "1.0.0" });
+    const options = settings.official ? { requestState: signedState } : {};
+    const server = new McpServer({ name: "test-server", version: "1.0.0" }, options);
     const text = z.string();
     const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
     const replyAfterDoing = (text: string, reported: string) => {
@@ -182,6 +185,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
         }),
       );
     }
+    if (settings.official) addOfficialTools(server, !!settings.old);
     return server;
   };
   const mcp = settings.old ? onlyTheOldVersion(newServer) : createMcpHandler(newServer);

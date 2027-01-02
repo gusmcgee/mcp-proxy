@@ -106,15 +106,21 @@ pub fn make_and_remove_a_network() {
 }
 
 pub fn official_client_tests(client_answers_at: &str) {
-    docker(&[
-        "run",
-        "--rm",
-        "--network=host",
-        &TEST_SERVERS,
-        "node",
-        "conformance.ts",
-        client_answers_at,
-    ]);
+    run_a_test_script(&["conformance.ts", client_answers_at]);
+}
+
+pub fn official_server_tests(with: [&str; 4]) {
+    run_a_test_script(&[&["conformance-server.ts"], &with[..]].concat());
+}
+
+fn run_a_test_script(script: &[&str]) {
+    docker(
+        &[
+            &["run", "--rm", "--network=host", &*TEST_SERVERS, "node"],
+            script,
+        ]
+        .concat(),
+    );
 }
 
 pub(super) fn port_that_stays_free() -> u16 {
