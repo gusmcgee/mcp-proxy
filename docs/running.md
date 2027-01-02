@@ -25,7 +25,7 @@ APP_PORT=9001
 
 ## Servers on your own computer
 
-Add one by the address it has on your computer, such as `http://localhost:3000/mcp`. It works even if only your computer can reach it. On a Mac, the server has to listen on `127.0.0.1`, because one that listens only on `[::1]` can't be reached there. With rootless Docker, such servers can't be reached yet.
+Add one by the address it has on your computer, such as `http://localhost:3000/mcp`. It works even if only your computer can reach it. On a Mac, the server has to listen on `127.0.0.1`, because one that listens only on `[::1]` can't be reached there. With rootless Docker, such servers need version 29.5 or newer.
 
 ## Your data
 
