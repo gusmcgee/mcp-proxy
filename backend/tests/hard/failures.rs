@@ -14,7 +14,6 @@ use std::{
 use tokio::{select, sync::watch, task::JoinSet, time::sleep};
 
 const CALLS_AT_ONCE_PER_SESSION: usize = 2;
-const ERROR_OF_A_RESTARTED_SERVER: &str = "Bad Request: Server not initialized";
 const LONGEST_WAY_TO_A_SERVER: Duration = Duration::from_secs(1);
 const LONGEST_WAY_TO_THE_DATABASE: Duration = Duration::from_secs(1);
 
@@ -116,7 +115,7 @@ fn outcome(answer: &Value) -> &'static str {
     }
     let why = answer["error"]["message"].as_str();
     let why = why.unwrap_or_else(|| panic!("neither a result nor an error: {answer}"));
-    if why.contains("isn't known") || why == ERROR_OF_A_RESTARTED_SERVER {
+    if why.contains("isn't known") {
         "not_known"
     } else {
         "not_done"

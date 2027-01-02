@@ -3,7 +3,7 @@ mod account;
 mod challenge;
 mod finding;
 
-pub use access::{Answer, Asked, Once, SignIn, Tokens, exchange, renew};
+pub use access::{Answer, Asked, NewAccess, Once, SignIn, Tokens, exchange, renew};
 pub use account::Account;
 pub use finding::discover;
 

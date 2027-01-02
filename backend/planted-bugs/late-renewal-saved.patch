@@ -1,9 +1,9 @@
 Must fail: a_late_renewal_brings_nothing_back
 diff --git a/backend/src/signin/access.rs b/backend/src/signin/access.rs
-index 84c46cc..ac44b63 100644
+index b9cc100..e7cff8e 100644
 --- a/backend/src/signin/access.rs
 +++ b/backend/src/signin/access.rs
-@@ -234,9 +234,7 @@ async fn save(app: &App, login: i64) -> anyhow::Result<()> {
+@@ -331,9 +331,7 @@ async fn save(app: &App, login: i64) -> anyhow::Result<()> {
          let Some(new) = app.access.unsaved().get(&login).cloned() else {
              return Ok(());
          };
@@ -11,6 +11,6 @@ index 84c46cc..ac44b63 100644
 -            && new.instead_of.contains(&mark(&sign_in.tokens)?)
 -        {
 +        if let Some((mut sign_in, version)) = app.store.sign_in(login).await? {
-             sign_in.tokens = new.tokens.clone();
+             new.access.clone().replaces_the_old_in(&mut sign_in);
              if !app.store.save_sign_in(login, version, &sign_in).await? {
                  continue;

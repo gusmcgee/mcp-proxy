@@ -67,6 +67,7 @@ export function signInPages(setting: Setting) {
     refusedScope?: string;
     scopeForSend?: string;
     numbersPerApp?: boolean;
+    givesAccessAt?: string;
   } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
@@ -80,7 +81,7 @@ export function signInPages(setting: Setting) {
   const says = () => ({
     issuer,
     authorization_endpoint: `${pages}/authorize`,
-    token_endpoint: `${pages}/token`,
+    token_endpoint: `${pages}${lie.givesAccessAt ?? "/token"}`,
     ...(setting.appsRegisterThemselves && { registration_endpoint: `${pages}/register` }),
     ...(knowsWho && {
       userinfo_endpoint: `${pages}/userinfo`,
@@ -271,6 +272,10 @@ export function signInPages(setting: Setting) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, pages);
     if (issuer !== pages) url.pathname = url.pathname.replace(/\/moved$/, "");
+    if (lie.givesAccessAt) {
+      if (url.pathname === "/token") return response.writeHead(404).end();
+      if (url.pathname === lie.givesAccessAt) url.pathname = "/token";
+    }
     const body = Buffer.concat(await request.toArray()).toString();
     const form = new URLSearchParams(body);
     const grant = url.pathname === "/token" ? form.get("grant_type") : null;

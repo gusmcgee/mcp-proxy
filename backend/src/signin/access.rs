@@ -1,4 +1,4 @@
-use super::oauth::{Asked, SignIn, Tokens, Wrong, renew};
+use super::oauth::{Asked, NewAccess, SignIn, Tokens, Wrong, renew};
 use crate::{
     api::App,
     clock,
@@ -16,6 +16,7 @@ use tokio::{
     sync::{RwLock, watch},
     time::{sleep, timeout},
 };
+use url::Url;
 
 const MOST_SCOPES: usize = 50;
 const PAUSE_WHEN_IT_CANT_BE_SAVED: Duration = Duration::from_secs(1);
@@ -52,7 +53,7 @@ impl Renewal {
 #[derive(Clone)]
 struct Unsaved {
     instead_of: [Mark; 2],
-    tokens: Tokens,
+    access: NewAccess,
 }
 
 struct Refusal {
@@ -91,7 +92,7 @@ impl ServerAccess {
         if let Some(newer) = self.unsaved().get(&login)
             && newer.instead_of.contains(&mark(&saved.tokens)?)
         {
-            saved.tokens = newer.tokens.clone();
+            newer.access.clone().replaces_the_old_in(saved);
         }
         Ok(())
     }
@@ -218,9 +219,10 @@ async fn renewed(app: &Arc<App>, refused: &Login) -> Result<(Login, Newer), Fail
     let Credential::SignIn(old) = &refused.credential else {
         return Err(Failure::SignIn);
     };
+    let too_late = no_new_access_from(old, &refused.url);
     let old = mark(&old.tokens).map_err(own_problem)?;
     let answer = timeout(PATIENCE, answer_to_renewal_of(app, refused.id, &old)).await;
-    let answer = answer.unwrap_or(Err(Failure::Unreachable));
+    let answer = answer.unwrap_or(Err(too_late));
     let login = app.store.saved_login(refused.id).await;
     let mut login = login.map_err(own_problem)?.ok_or(Failure::Deleted)?;
     let Credential::SignIn(now) = &mut login.credential else {
@@ -304,7 +306,11 @@ async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
     if let Some(failure) = app.access.refused_lately(id, &asks_with) {
         return Err(failure);
     }
-    let answer = renew(&app.clients, &url, &now).await.map_err(Failure::from);
+    let answer = renew(&app.clients, &url, &now).await;
+    let answer = answer.map_err(|wrong| match wrong {
+        Wrong::NoAnswer => no_new_access_from(&now, &url),
+        wrong => wrong.into(),
+    });
     if let Err(failure @ (Failure::SignIn | Failure::ClientId)) = &answer {
         let refusal = Refusal {
             of: asks_with,
@@ -313,9 +319,9 @@ async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
         };
         app.access.refusals().insert(id, refusal);
     }
-    let tokens = answer?;
+    let access = answer?;
     let instead_of = [saved, old.clone()];
-    let new = Unsaved { instead_of, tokens };
+    let new = Unsaved { instead_of, access };
     app.access.unsaved().insert(id, new);
     Ok(Newer::CameFromTheServer)
 }
@@ -328,19 +334,27 @@ async fn save(app: &App, login: i64) -> anyhow::Result<()> {
         if let Some((mut sign_in, version)) = app.store.sign_in(login).await?
             && new.instead_of.contains(&mark(&sign_in.tokens)?)
         {
-            sign_in.tokens = new.tokens.clone();
+            new.access.clone().replaces_the_old_in(&mut sign_in);
             if !app.store.save_sign_in(login, version, &sign_in).await? {
                 continue;
             }
         }
-        let new = mark(&new.tokens)?;
+        let new = mark(&new.access.tokens)?;
         let mut unsaved = app.access.unsaved();
         if let Some(last) = unsaved.get(&login)
-            && mark(&last.tokens)? == new
+            && mark(&last.access.tokens)? == new
         {
             unsaved.remove(&login);
         }
         return Ok(());
+    }
+}
+
+fn no_new_access_from(sign_in: &SignIn, server: &Url) -> Failure {
+    if sign_in.server.token.origin() == server.origin() {
+        Failure::Unreachable
+    } else {
+        Failure::SignInSilent
     }
 }
 

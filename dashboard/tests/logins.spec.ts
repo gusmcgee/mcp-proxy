@@ -110,6 +110,12 @@ for (const [what, broken, word, why] of [
     "The proxy's part for localhost isn't running. docker compose ps --all shows it.",
   ],
   [
+    "a silent sign-in server",
+    { problem: "no_answer", reason: "sign_in_silent" },
+    "Can't reach",
+    "The server that gives out its access doesn't answer. The login works again when it does.",
+  ],
+  [
     "a refusal only of the list",
     { problem: "sign_in", reason: "refused_list", kind: "sign_in" },
     "Needs sign-in",
