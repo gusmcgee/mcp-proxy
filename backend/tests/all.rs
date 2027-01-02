@@ -12,6 +12,7 @@ mod conformance;
 mod examples;
 mod forward;
 mod hard;
+mod kept;
 mod large_answers;
 mod localhost;
 mod logins;

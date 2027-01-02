@@ -13,7 +13,7 @@ use crate::{
     signin::flow::SignIns,
     store::{Login, LoginProblem, Reason, Store},
     tools::ToolLists,
-    upstream::{Clients, NAME},
+    upstream::{Clients, KeptConnections, NAME},
 };
 use axum::{
     Json, Router,
@@ -42,6 +42,7 @@ pub struct App {
     pub sign_ins: SignIns,
     pub access: ServerAccess,
     pub calls: Calls,
+    pub kept: KeptConnections,
 }
 
 impl App {

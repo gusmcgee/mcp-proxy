@@ -19,7 +19,7 @@ use backend::{
     signin::flow::SignIns,
     store::Store,
     tools::ToolLists,
-    upstream::Clients,
+    upstream::{Clients, KeptConnections},
 };
 use std::{
     env,
@@ -85,8 +85,10 @@ async fn serve() -> anyhow::Result<()> {
         lists: ToolLists::default(),
         sign_ins: SignIns::default(),
         access: ServerAccess::default(),
+        kept: KeptConnections::default(),
     });
     tokio::spawn(delete_expired_every_day(app.clone()));
+    tokio::spawn(close_unused_connections(app.clone()));
     tracing::info!(
         "listening on {} for apps, and on {} for the dashboard",
         apps.local_addr()?,
@@ -125,6 +127,16 @@ async fn delete_expired_every_day(app: Arc<App>) {
             if let Err(error) = done {
                 tracing::error!("Expired {what} can't be deleted: {error:#}");
             }
+        }
+    }
+}
+
+async fn close_unused_connections(app: Arc<App>) {
+    let mut pauses = interval(Duration::from_secs(10));
+    loop {
+        pauses.tick().await;
+        if let Err(error) = app.kept.close_unused(&app.store).await {
+            tracing::error!("Unused connections to servers can't be closed: {error:#}");
         }
     }
 }

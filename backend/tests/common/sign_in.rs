@@ -86,6 +86,10 @@ impl Drop for Network {
 
 impl SignInServer {
     pub async fn start(habits: Habits) -> Self {
+        Self::start_with(habits, json!({ "asks": habits.asks })).await
+    }
+
+    pub async fn start_with(habits: Habits, settings: Value) -> Self {
         let host = outside().to_string();
         let (mcp, pages) = (port_that_stays_free(), port_that_stays_free());
         let setting = habits.setting(&format!("{host}:{mcp}"), &format!("{host}:{pages}"));
@@ -93,7 +97,7 @@ impl SignInServer {
             "address": host,
             "port": mcp,
             "accounts": {},
-            "settings": { "asks": habits.asks },
+            "settings": settings,
             "signIn": { "port": pages, "setting": setting },
         });
         Self {
