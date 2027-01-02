@@ -2110,6 +2110,7 @@ async fn an_answer_over_the_limit_ends_only_its_call() {
         let answer = app.call(&Call::new("notes", "large", fits)).await;
         assert_eq!(result_text(&answer).len(), 16_000_000);
         let answer = app.call(&Call::new("notes", "large", too_large)).await;
+        assert!(answer["result"].is_null(), "17 MB came through");
         let why = why_it_failed(&answer);
         assert!(why.contains("notes") && why.contains("16 MB"), "{why}");
 
