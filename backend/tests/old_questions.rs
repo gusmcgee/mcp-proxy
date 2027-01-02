@@ -157,10 +157,12 @@ impl Asks {
     fn says(&self, text: &str, way: Asked, message: &Value) {
         let call = self.call(text).unwrap();
         let apart = self.seen.lock().unwrap().apart.get(&call.session).cloned();
-        let says = if way == Apart {
-            apart.expect("nobody listens")
+        let message = message.to_string();
+        let (says, message) = if way == Apart {
+            let as_php_writes_it = message.replace('/', r"\/");
+            (apart.expect("nobody listens"), as_php_writes_it)
         } else {
-            call.says
+            (call.says, message)
         };
         says.send(format!("data: {message}\n\n")).unwrap();
     }
@@ -688,4 +690,48 @@ async fn a_yes_reaches_the_server_although_the_access_ran_out() {
         assert!(end["result"]["isError"] != true, "{end}");
     }
     assert_eq!(it.server.mcp.deleted().await, ["delete", "remove"]);
+}
+
+#[tokio::test]
+async fn a_form_arrives_as_the_server_wrote_it() {
+    let server = Asks::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let or_nothing = json!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
+    let fields = [
+        or_nothing,
+        json!({ "$ref": "#/$defs/Color" }),
+        json!({ "type": "object", "properties": { "of": { "type": "string" } } }),
+        json!({ "type": "string", "pattern": "^a+$", "const": "aa", "new": [1, null] }),
+        json!({ "type": "integer", "exclusiveMinimum": 0 }),
+        json!({ "type": "string", "description": key_of("work") }),
+    ];
+    for way in [InTheCall, Apart] {
+        for (number, field) in fields.iter().enumerate() {
+            let question = format!("{number} {way:?}?");
+            let form = json!({
+                "_meta": { "about": number },
+                "mode": null,
+                "message": question,
+                "requestedSchema": {
+                    "$defs": { "Color": { "enum": ["red"], "type": "string" } },
+                    "type": "object",
+                    "properties": { "z": { "type": "boolean" }, "field": field },
+                    "additionalProperties": false,
+                },
+            });
+            let mut call = server.begin(&app, "one", &question).await;
+            server.asks_with(&question, way, &question, &form);
+            let asked = asked(&mut call, &question).await;
+            assert_eq!(asked["params"]["_meta"]["about"], number);
+            let fields = form["requestedSchema"].to_string();
+            let fields = fields.replace(&key_of("work"), "[hidden]");
+            assert!(fields.contains(r#""properties":{"z":"#), "{fields}");
+            assert_eq!(asked["params"]["requestedSchema"].to_string(), fields);
+            app.answer(&asked, "accept").await;
+            assert_eq!(server.told(&question).await, answer("accept"));
+            server.finish(&question);
+            did(&mut call, &question).await;
+        }
+    }
 }

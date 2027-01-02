@@ -1,16 +1,22 @@
-use super::{Connection, odd_answers::OneAnswer, own_name};
+use super::{
+    Connection,
+    odd_answers::OneAnswer,
+    own_name,
+    questions::{ASKS, is_a_form},
+};
 use crate::prompts;
 use rmcp::{
     ClientHandler, ErrorData, RoleClient,
     model::{
-        ClientConfig, ClientRequest, ElicitRequestParams, ElicitResult, ElicitationAction,
-        ProgressNotificationParam, ProgressToken, ProtocolVersion, RequestId,
+        ClientConfig, ClientRequest, CustomRequest, CustomResult, ElicitResult, ElicitationAction,
+        ErrorCode, ProgressNotificationParam, ProgressToken, ProtocolVersion, RequestId,
     },
     service::{
         InboundStreamOrigin, NotificationContext, PeerRequestOptions, RequestContext,
         RequestHandle, ServiceError,
     },
 };
+use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{Mutex, mpsc, oneshot, watch},
@@ -43,7 +49,7 @@ pub enum Heard {
 pub struct Question {
     pub names_its_call: bool,
     pub asked_by_one_of: Vec<String>,
-    form: ElicitRequestParams,
+    form: Value,
     answer: oneshot::Sender<ElicitResult>,
 }
 
@@ -80,8 +86,12 @@ pub fn cancel() -> ElicitResult {
     ElicitResult::new(ElicitationAction::Cancel)
 }
 
+fn as_result(answer: &ElicitResult) -> CustomResult {
+    CustomResult::new(json!(answer))
+}
+
 impl Question {
-    pub fn show(self) -> (ElicitRequestParams, Shown) {
+    pub fn show(self) -> (Value, Shown) {
         (self.form, Shown(Some(self.answer)))
     }
 }
@@ -185,11 +195,20 @@ impl ClientHandler for Listener {
             .with_protocol_version(ProtocolVersion::V_2025_11_25)
     }
 
-    async fn create_elicitation(
+    async fn on_custom_request(
         &self,
-        form: ElicitRequestParams,
+        asked: CustomRequest,
         context: RequestContext<RoleClient>,
-    ) -> Result<ElicitResult, ErrorData> {
+    ) -> Result<CustomResult, ErrorData> {
+        if asked.method != ASKS {
+            let what = asked.method;
+            return Err(ErrorData::new(ErrorCode::METHOD_NOT_FOUND, what, None));
+        }
+        let form = asked.params.filter(|_| self.shows_forms);
+        let Some(form) = form.filter(is_a_form) else {
+            let what = "this app doesn't show such questions";
+            return Err(ErrorData::invalid_params(what, None));
+        };
         let origin = context.extensions.get::<InboundStreamOrigin>();
         let may_have_asked = self.that_may_have_asked(origin).await;
         let _open: Vec<_> = may_have_asked.iter().map(OpenFor::new).collect();
@@ -213,11 +232,11 @@ impl ClientHandler for Listener {
                 biased;
                 () = context.ct.cancelled() => break,
                 answer = answer_if_shown => if let Some(answer) = answer {
-                    return Ok(answer);
+                    return Ok(as_result(&answer));
                 }
             }
         }
-        Ok(cancel())
+        Ok(as_result(&cancel()))
     }
 
     async fn on_progress(

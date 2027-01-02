@@ -3,12 +3,14 @@ mod failure;
 mod kept;
 mod listener;
 mod odd_answers;
+mod questions;
 mod secrets;
 mod versions;
 
 use crate::store::{Credential, Login, Store};
 use listener::Listener;
 use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, Noted, SeparateStream};
+use questions::{AsWritten, KeepsQuestions};
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
@@ -46,6 +48,7 @@ pub use failure::{
 };
 pub use kept::{KeptConnections, Place};
 pub use listener::{Heard, Question, Sent, cancel};
+pub use questions::ASKS;
 
 const MAX_LIST: usize = 2 * 1024 * 1024;
 
@@ -216,15 +219,20 @@ async fn open(
     let an_error_named_no_request = Arc::<AtomicBool>::default();
     let (separate_stream, _) = watch::channel(SeparateStream::NotOpenYet);
     let (credential, _) = watch::channel(credential.clone());
+    let as_written = AsWritten::default();
     let client = CatchesOddAnswers::new(
         client.clone(),
         noted.clone(),
         Arc::clone(&an_error_named_no_request),
         separate_stream.clone(),
         credential.subscribe(),
+        as_written.clone(),
         in_use,
     );
-    let transport = StreamableHttpClientTransport::with_client(client, config);
+    let transport = KeepsQuestions {
+        transport: StreamableHttpClientTransport::with_client(client, config),
+        as_written,
+    };
     let transport = HidesSecrets::new(transport, url, credential.subscribe());
     let mode = match version {
         Speaks::New => ClientLifecycleMode::Discover {
