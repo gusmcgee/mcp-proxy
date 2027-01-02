@@ -3,6 +3,7 @@ import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-rout
 import { Activity, useState } from "react";
 import { stateQuery, TEN_SECONDS } from "../api";
 import { Problem, Sign } from "../components/problem";
+import { newsQuery } from "../activity/calls";
 import { Button } from "../components/button";
 import { loginsQuery } from "../home/logins";
 import { SignIn, SignOut } from "../sign-in";
@@ -16,14 +17,14 @@ function Layout() {
   if (signedIn && !opened) setOpened(true);
   return (
     <>
-      <header className="flex min-h-11 items-center justify-between gap-3 border-b border-border bg-card px-3 sm:px-[max(20px,calc((100%-2360px)/2))]">
+      <header className="flex min-h-11 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-card px-3 sm:px-[max(20px,calc((100%-2360px)/2))]">
         <h1 className="text-base">
-          <Link to="/" className="flex items-center gap-2">
+          <Link to="/" aria-label="MCP Trunk" className="flex items-center gap-2">
             <svg viewBox="0 0 26 26" className="size-5.5" aria-hidden="true">
               <path d="M2 5h6l5 8M2 21h6l5-8M13 13h11" className="fill-none stroke-foreground stroke-2" />
               <circle cx="13" cy="13" r="4.5" className="fill-live" />
             </svg>
-            MCP Trunk
+            <span className={signedIn ? "max-sm:hidden" : ""}>MCP Trunk</span>
           </Link>
         </h1>
         {signedIn && <Pages />}
@@ -50,25 +51,36 @@ function Layout() {
 function Pages() {
   const path = useLocation({ select: ({ pathname }) => pathname });
   const { data: logins = [] } = useQuery({ ...loginsQuery, refetchInterval: TEN_SECONDS });
+  const { data: news } = useQuery(newsQuery);
   const broken = logins.filter(({ problem }) => problem).length;
   const look =
-    "flex h-7 items-center rounded-control px-2.5 font-medium text-muted-foreground hover:bg-muted aria-[current]:bg-muted aria-[current]:text-foreground pointer-coarse:h-9";
+    "flex h-7 items-center rounded-control px-1.5 font-medium text-muted-foreground hover:bg-muted sm:px-2.5 aria-[current]:bg-muted aria-[current]:text-foreground pointer-coarse:h-9";
   return (
-    <nav aria-label="Pages" className="mr-auto flex gap-1 sm:ml-4">
+    <nav aria-label="Pages" className="mr-auto flex sm:ml-4 sm:gap-1">
       <Link to="/" aria-current={/^\/(profiles\/|$)/.test(path) ? "page" : undefined} className={look}>
         Profiles
       </Link>
       <Link to="/logins" aria-current={/^\/(logins|new-login)$/.test(path) ? "page" : undefined} className={look}>
         Logins
-        {broken > 0 && (
-          <span className="ml-1.5 flex items-center gap-1 text-problem">
-            <Sign />
-            {broken}
-            <span className="sr-only">with a problem</span>
-          </span>
-        )}
+        <WithAProblem count={broken} />
+      </Link>
+      <Link to="/activity" aria-current={path === "/activity" ? "page" : undefined} className={look}>
+        Activity
+        <WithAProblem count={news?.problems ?? 0} />
       </Link>
     </nav>
+  );
+}
+
+function WithAProblem({ count }: { count: number }) {
+  return (
+    count > 0 && (
+      <span className="ml-1.5 flex items-center gap-1 text-problem">
+        <Sign />
+        {count}
+        <span className="sr-only">with a problem</span>
+      </span>
+    )
   );
 }
 

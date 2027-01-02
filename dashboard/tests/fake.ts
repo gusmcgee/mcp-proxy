@@ -26,6 +26,8 @@ type Backend = {
   state: Api.State["state"];
   profiles: Api.Profile[];
   logins: Login[];
+  calls: Api.SavedCall[];
+  missing: number;
   found: Partial<Api.Checked>;
   approval?: Api.Approval;
   finished?: Api.Finished;
@@ -33,11 +35,15 @@ type Backend = {
   refuse: { [request in keyof Api.Requests]?: [status: number, sentence: string] };
 };
 
+const endOf = ({ began_at, took_ms }: Api.SavedCall) => new Date(Date.parse(began_at) + (took_ms ?? 0)).toISOString();
+
 export async function fake(page: Page, given: Partial<Backend>) {
   const backend: Backend = {
     state: "signed_in",
     profiles: [],
     logins: [],
+    calls: [],
+    missing: 0,
     found: {},
     go: "http://localhost:4173/",
     refuse: {},
@@ -60,7 +66,15 @@ export async function fake(page: Page, given: Partial<Backend>) {
 
   const start = (id: number): Api.LoginInProfile => ({ login: id, tools_off: [] });
 
-  function answer(request: string, body: any, authorization?: string): [status: number, answer?: unknown] {
+  const isProblem = ({ outcome }: Api.SavedCall) => outcome === "not_done" || outcome === "not_known";
+  const newestEnd = () => backend.calls.map(endOf).sort().at(-1) ?? null;
+
+  function answer(
+    request: string,
+    query: URLSearchParams,
+    body: any,
+    authorization?: string,
+  ): [status: number, answer?: unknown] {
     const {
       name: known,
       path: [id, login],
@@ -87,6 +101,21 @@ export async function fake(page: Page, given: Partial<Backend>) {
         return [204];
       case "GET /api/profiles":
         return [200, backend.profiles];
+      case "GET /api/calls": {
+        const before = Number(query.get("before") ?? Infinity);
+        const wanted = backend.calls.filter(
+          (call) => call.id < before && (query.get("only_problems") === "false" || isProblem(call)),
+        );
+        const calls = wanted.toSorted((a, b) => b.id - a.id).slice(0, 100);
+        const { missing } = backend;
+        const has_older = wanted.length > calls.length;
+        return [200, { calls, has_older, missing, newest_end: newestEnd() } satisfies Api.Calls];
+      }
+      case "GET /api/calls/news": {
+        const since = query.get("since") ?? "";
+        const problems = backend.calls.filter((call) => isProblem(call) && endOf(call) > since).length;
+        return [200, { newest_end: newestEnd(), problems } satisfies Api.News];
+      }
       case "GET /api/logins":
         return [200, backend.logins];
       case "PATCH /api/logins/{id}": {
@@ -190,7 +219,7 @@ export async function fake(page: Page, given: Partial<Backend>) {
     const headers = route.request().headers();
     if (body && headers["content-type"] !== "application/json") return route.fulfill({ status: 415 });
     requests.push({ request, query: search, body });
-    const [status, json] = answer(request, body, headers.authorization);
+    const [status, json] = answer(request, new URLSearchParams(search), body, headers.authorization);
     await route.fulfill(json === undefined ? { status } : { status, json });
   });
   return Object.assign(backend, { requests });

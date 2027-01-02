@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api";
 import "./index.css";
+import { activityRoute } from "./routes/activity";
 import { approveRoute } from "./routes/approve";
 import { homeRoute, profileRoute } from "./routes/home";
 import { loginsRoute } from "./routes/logins";
@@ -18,6 +19,7 @@ const router = createRouter({
     newLoginForProfileRoute,
     loginsRoute,
     newLoginRoute,
+    activityRoute,
     approveRoute,
     signedInRoute,
   ]),

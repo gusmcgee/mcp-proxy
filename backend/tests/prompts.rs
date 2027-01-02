@@ -2,14 +2,16 @@ use crate::common;
 
 use axum::{
     Json, Router,
+    body::Body,
     extract::{RawQuery, State},
+    response::{IntoResponse, Response},
     routing::post,
 };
 use common::{
     old_app::{OldApp, answer},
     *,
 };
-use futures_util::future::join_all;
+use futures_util::{StreamExt, future::join_all, stream};
 use reqwest::{
     Method, StatusCode,
     header::{HeaderMap, HeaderValue},
@@ -17,6 +19,7 @@ use reqwest::{
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    convert::Infallible,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -697,6 +700,17 @@ impl ScriptedServer {
         self.held.lock().unwrap().insert(request, false);
     }
 
+    async fn wait_while_held(&self, query: &str, method: &str) {
+        let request = [query, method].map(str::to_owned);
+        let is_held = || {
+            let mut held = self.held.lock().unwrap();
+            held.get_mut(&request).map(|it| *it = true).is_some()
+        };
+        while is_held() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     pub async fn change_while_held(&self, query: &str, method: &str, change: impl FnOnce()) {
         let request = [query, method].map(str::to_owned);
         let has_arrived = || self.held.lock().unwrap()[&request];
@@ -716,19 +730,13 @@ impl ScriptedServer {
         RawQuery(query): RawQuery,
         headers: HeaderMap,
         Json(message): Json<Value>,
-    ) -> Json<Value> {
+    ) -> Response {
         if message["method"] == "server/discover" && query.as_deref() == Some("slow") {
             sleep(Duration::from_secs(1)).await;
         }
         let method = message["method"].as_str().unwrap();
-        let request = [query.unwrap_or_default(), method.to_owned()];
-        let is_held = || {
-            let mut held = server.held.lock().unwrap();
-            held.get_mut(&request).map(|it| *it = true).is_some()
-        };
-        while is_held() {
-            sleep(Duration::from_millis(10)).await;
-        }
+        let query = query.unwrap_or_default();
+        server.wait_while_held(&query, method).await;
         let result = match method {
             "server/discover" => json!({
                 "resultType": "complete",
@@ -761,7 +769,29 @@ impl ScriptedServer {
             Some(error) => ("error", error),
             None => ("result", &result),
         };
-        Json(json!({ "jsonrpc": "2.0", "id": message["id"], kind: answer }))
+        let answer = json!({ "jsonrpc": "2.0", "id": message["id"], kind: answer });
+        let Some(steps) = result["reports"].as_array() else {
+            return Json(answer).into_response();
+        };
+        let token = &message["params"]["_meta"]["progressToken"];
+        let says = &result["says"];
+        let report = |step| {
+            let progress = json!({ "progressToken": token, "progress": step, "message": says });
+            let report =
+                json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": progress });
+            (format!("report {step}"), report)
+        };
+        let mut messages: Vec<_> = steps.iter().map(report).collect();
+        messages.push(("the answer".to_owned(), answer));
+        let events = stream::iter(messages).then(move |(name, message)| {
+            let (server, query) = (server.clone(), query.clone());
+            async move {
+                server.wait_while_held(&query, &name).await;
+                Ok::<_, Infallible>(format!("data: {message}\n\n"))
+            }
+        });
+        let events = Body::from_stream(events);
+        ([("content-type", "text/event-stream")], events).into_response()
     }
 }
 
@@ -945,11 +975,15 @@ async fn a_call_cancelled_while_the_proxy_connects_isnt_sent() {
     server.url += "?slow";
     let proxy = server.proxy().await;
     let app = OldApp::open(&proxy, APP_KEY).await;
+    app.tools().await;
     let done = json!({ "resultType": "complete" }).to_string();
     let send = Call::new("work", "send", &done);
     let call = app.begin(&send).await;
     app.cancel(&call).await;
-    sleep(Duration::from_secs(3)).await;
+    wait_for("The end of the cancelled call", async || {
+        proxy.logs().contains("isn't needed anymore").then_some(())
+    })
+    .await;
     assert_eq!(take_states_and_answers(&server), []);
 
     app.call(&send).await;
