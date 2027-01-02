@@ -47,7 +47,7 @@ function SignedIn() {
   );
 }
 
-function Keep({ name, is_new, account, others, tools, profiles, keep }: Finished & { keep: string }) {
+function Keep({ name, is_new, account, before, others, tools, profiles, keep }: Finished & { keep: string }) {
   const navigate = useNavigate();
   const { data: all = [] } = useQuery(profilesQuery);
   const chosen = all.filter(({ id }) => profiles.includes(id));
@@ -63,7 +63,7 @@ function Keep({ name, is_new, account, others, tools, profiles, keep }: Finished
         <dt>Account</dt>
         <dd className="grid gap-1">
           {account ? <bdi>{account}</bdi> : <Warning>Account not confirmed</Warning>}
-          <Doubt {...{ name, is_new, account, others }} />
+          <Doubt {...{ name, is_new, account, before, others }} />
         </dd>
         <dt>Tools</dt>
         <dd>{tools ? (is_new ? `${tools.length}, switched on from the start` : tools.length) : "Not known yet"}</dd>
@@ -90,9 +90,18 @@ function Keep({ name, is_new, account, others, tools, profiles, keep }: Finished
   );
 }
 
-function Doubt({ name, is_new, account, others }: Pick<Finished, "name" | "is_new" | "account" | "others">) {
+type InDoubt = Pick<Finished, "name" | "is_new" | "account" | "before" | "others">;
+
+function Doubt({ name, is_new, account, before, others }: InDoubt) {
   const doubts: ReactNode[] = [];
-  if (!is_new)
+  if (before)
+    doubts.push(
+      <>
+        Until now <b>{name}</b> was for <bdi>{before}</bdi>. The server names its accounts differently now, so the proxy
+        can't tell if this is the same one. Keep it only if it is.
+      </>,
+    );
+  else if (!is_new)
     doubts.push(
       <>
         {account ? "Until now it wasn't known" : "The server doesn't say"} whose account this is. Keep it only if it's

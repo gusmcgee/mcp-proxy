@@ -152,6 +152,7 @@ async fn what_the_information_says_is_kept() {
         needs_secret: false,
         secret_in: SecretIn::Header,
         answered_at_home: false,
+        only_pairwise: false,
     };
     assert_eq!(plain, expected);
 
@@ -215,6 +216,22 @@ async fn a_secret_goes_where_the_server_wants_it() {
             (needs_secret, secret_in),
             "{page}"
         );
+    }
+}
+
+#[tokio::test]
+async fn numbers_are_for_one_client_id_only_if_the_server_has_no_others() {
+    let at = MadeUp::start().await;
+    for (kinds, only_pairwise) in [
+        (json!(["pairwise"]), true),
+        (json!(["pairwise", "public"]), false),
+        (json!(["public"]), false),
+        (json!([]), false),
+        (json!(null), false),
+    ] {
+        let page = with(at.about_sign_in(), "subject_types_supported", kinds);
+        at.says(OAUTH, &page);
+        assert_eq!(at.found().await.only_pairwise, only_pairwise, "{page}");
     }
 }
 

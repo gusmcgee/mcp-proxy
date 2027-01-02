@@ -6,7 +6,7 @@ use super::{
 };
 use crate::signin::{
     flow::{self, Goal, OwnClient},
-    oauth::Asked,
+    oauth::{Account, Asked},
 };
 use axum::{
     Json,
@@ -67,6 +67,8 @@ pub struct Finished {
     is_new: bool,
     #[schema(required)]
     account: Option<String>,
+    #[schema(required)]
+    before: Option<String>,
     others: Vec<String>,
     #[schema(required)]
     tools: Option<Vec<Tool>>,
@@ -156,11 +158,12 @@ async fn finish(
     Body(CameBack { query }): Body<CameBack>,
 ) -> Result<Json<Finished>, Problem> {
     let (finished, keep) = flow::finish(&app, secret_of_the_session(&headers)?, &query).await?;
-    let account = finished.sign_in.account.as_ref();
+    let shown = |account: &Option<Account>| account.as_ref().map(|account| account.shown.clone());
     Ok(Json(Finished {
         name: finished.goal.name().to_owned(),
         is_new: matches!(finished.goal, Goal::New(_)),
-        account: account.map(|account| account.shown.clone()),
+        account: shown(&finished.sign_in.account),
+        before: shown(&finished.before),
         others: finished.may_be_the_same.clone(),
         tools: finished.tools.as_deref().map(logins::shown).transpose()?,
         profiles: finished.goal.profiles().to_vec(),
