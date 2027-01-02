@@ -299,6 +299,7 @@ async fn send_once(
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
     let answer = match connection.send(request, options).await {
         Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app).await {
+            Ok(Err(_)) if sent.answer_was_too_large() => return Err(too_large(login).into()),
             Ok(answer) => answer,
             Err(GaveUp::Silence) => {
                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
@@ -526,6 +527,19 @@ fn no_answer(login: &Login, what: &str, reason: Reason) -> Failed {
          Check that before you try again.",
         login.label
     );
+    not_known(message, reason)
+}
+
+fn too_large(login: &Login) -> Failed {
+    let message = format!(
+        "The server of the login {:?} sent an answer that is too big. It can have up to 16 MB. \
+         The call may have gone through, so check that before you try again.",
+        login.label
+    );
+    not_known(message, Reason::TooLarge)
+}
+
+fn not_known(message: String, reason: Reason) -> Failed {
     tracing::warn!("{message}");
     Failed {
         told: ErrorData::internal_error(message, None),
