@@ -672,6 +672,29 @@ async fn an_answer_to_a_question_goes_out_with_new_access() {
 }
 
 #[tokio::test]
+async fn a_late_yes_works_when_newer_access_ran_out_too() {
+    let it = Setup::start(Habits {
+        asks: true,
+        ..Habits::default()
+    })
+    .await;
+    it.add("work", "work").await;
+    let app = OldApp::open(&it.proxy, APP_KEY).await;
+    let mut call = app.begin(&Call::new("work", "delete", "late")).await;
+    let question = call.question().await;
+    it.both_wait_an_hour().await;
+    assert!(it.search("work", "meanwhile").await.worked());
+    assert_eq!(it.server.renewals().await, 1);
+    it.both_wait_an_hour().await;
+    app.answer(&question, "accept").await;
+    let end = call.next().await.unwrap();
+    assert_eq!(end["result"]["isError"], Value::Null, "{end}");
+    assert_eq!(it.server.mcp.deleted().await, ["late"]);
+    assert_eq!(it.server.renewals().await, 2);
+    assert_eq!(it.problem_of("work").await, Value::Null);
+}
+
+#[tokio::test]
 async fn an_answer_never_goes_out_with_another_accounts_access() {
     let it = Setup::start(Habits {
         asks: true,

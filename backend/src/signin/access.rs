@@ -18,7 +18,13 @@ use tokio::{
 const MOST_SCOPES: usize = 50;
 const PAUSE_WHEN_IT_CANT_BE_SAVED: Duration = Duration::from_secs(1);
 
-type Renewed = Result<(), Failure>;
+type Renewed = Result<Newer, Failure>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Newer {
+    WasThere,
+    CameFromTheServer,
+}
 
 #[derive(Default)]
 pub struct ServerAccess {
@@ -97,8 +103,9 @@ impl<'a> Access<'a> {
         let has_a_sign_in = matches!(self.login.credential, Credential::SignIn(_));
         match &failure {
             Failure::SignIn if has_a_sign_in && !self.was_just_renewed => {
-                self.login = renewed(self.app, &self.login).await?;
-                self.was_just_renewed = true;
+                let (login, newer) = renewed(self.app, &self.login).await?;
+                self.login = login;
+                self.was_just_renewed = newer == Newer::CameFromTheServer;
                 Ok(())
             }
             Failure::Forbidden if has_a_sign_in => Err(Failure::NeedsMoreAccess { scope: None }),
@@ -161,13 +168,13 @@ async fn ready(app: &Arc<App>, mut login: Login) -> Result<Login, Failure> {
             refresh, ends_at, ..
         } = &now.tokens;
         if refresh.is_some() && ends_at.is_some_and(|end| end <= clock::now()) {
-            return renewed(app, &login).await;
+            return Ok(renewed(app, &login).await?.0);
         }
     }
     Ok(login)
 }
 
-async fn renewed(app: &Arc<App>, refused: &Login) -> Result<Login, Failure> {
+async fn renewed(app: &Arc<App>, refused: &Login) -> Result<(Login, Newer), Failure> {
     let Credential::SignIn(old) = &refused.credential else {
         return Err(Failure::SignIn);
     };
@@ -177,13 +184,13 @@ async fn renewed(app: &Arc<App>, refused: &Login) -> Result<Login, Failure> {
     let login = app.store.saved_login(refused.id).await;
     let mut login = login.map_err(own_problem)?.ok_or(Failure::Deleted)?;
     let Credential::SignIn(now) = &mut login.credential else {
-        return Ok(login);
+        return Ok((login, Newer::WasThere));
     };
     app.access.use_unsaved(login.id, now).map_err(own_problem)?;
     let was_signed_in_again = mark(&now.tokens).map_err(own_problem)? != old;
     match answer {
         Err(failure) if !was_signed_in_again => Err(failure),
-        _ => Ok(login),
+        answer => Ok((login, answer.unwrap_or(Newer::WasThere))),
     }
 }
 
@@ -246,12 +253,12 @@ async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
         ..
     }) = login
     else {
-        return Ok(());
+        return Ok(Newer::WasThere);
     };
     let saved = mark(&now.tokens).map_err(own_problem)?;
     app.access.use_unsaved(id, &mut now).map_err(own_problem)?;
     if mark(&now.tokens).map_err(own_problem)? != *old {
-        return Ok(());
+        return Ok(Newer::WasThere);
     }
     let tokens = renew(&app.clients, &url, &now)
         .await
@@ -259,7 +266,7 @@ async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
     let instead_of = [saved, old.clone()];
     let new = Unsaved { instead_of, tokens };
     app.access.unsaved().insert(id, new);
-    Ok(())
+    Ok(Newer::CameFromTheServer)
 }
 
 async fn save(app: &App, login: i64) -> anyhow::Result<()> {
