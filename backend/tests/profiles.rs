@@ -103,7 +103,7 @@ async fn a_taken_name_changes_nothing() {
     let logins: Vec<_> = all.into_iter().map(|it| (it.name, it.logins)).collect();
     let kept = LoginInProfile {
         login: notes,
-        tools_on: vec![],
+        tools_off: vec![],
     };
     assert_eq!(
         logins,
@@ -185,7 +185,7 @@ async fn a_server_without_a_sign_in_gets_no_key() {
     let added = add_server(&me, &server.url(), "notes", PROFILE).await;
     assert_eq!(added.status, 201, "{added:?}");
     let shown = me.api("GET", "/api/profiles", &Value::Null).await;
-    let login = json!({ "login": id_of(&me, "notes").await, "tools_on": ["delete", "delete_all", "search", "send", "visit"] });
+    let login = json!({ "login": id_of(&me, "notes").await, "tools_off": [] });
     let profile = json!({ "id": PROFILE, "name": PROFILE, "url": proxy.url(), "logins": [login], "apps": [] });
     assert_eq!(shown.message, json!([profile]));
 
@@ -443,9 +443,6 @@ async fn every_login_shows_its_tools() {
     add_login(&store, "home").await;
     let gone = tool("gone", json!({ "annotations": { "readOnlyHint": true } }));
     store.save_tools(work, 0, &[gone]).await.unwrap();
-    let made = store.make_profile("Garden", &[work]).await.unwrap();
-    let garden = made.unwrap();
-    assert_eq!(garden.logins[0].tools_on, ["gone"]);
     let says = json!({ "destructiveHint": false });
     let list = [
         tool(
@@ -456,8 +453,6 @@ async fn every_login_shows_its_tools() {
         tool("remove", json!({ "title": "Remove" })),
     ];
     store.save_tools(work, 0, &list).await.unwrap();
-    let garden = store.profile(&garden.id).await.unwrap().unwrap();
-    assert_eq!(garden.logins[0].tools_on, ["about", "remove", "send"]);
 
     let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await;
     let logins = all_logins(&proxy.signed_in().await).await;
@@ -492,7 +487,7 @@ async fn a_new_profile_has_the_logins_it_was_made_with() {
 
     let made = make(json!([work, home, work])).await;
     assert_eq!(made.status, 201, "its name isn't free: {made:?}");
-    let all_on = |login| json!({ "login": login, "tools_on": ["search", "send"] });
+    let all_on = |login| json!({ "login": login, "tools_off": [] });
     let expected = json!([all_on(home), all_on(work)]);
     assert_eq!(made.message["logins"], expected);
     let id = made.message["id"].as_str().unwrap();
@@ -502,13 +497,13 @@ async fn a_new_profile_has_the_logins_it_was_made_with() {
 #[tokio::test]
 async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
     let TwoLogins { me, work, home, .. } = &two_logins_in_no_profile().await;
-    let on = |login: &i64, tools: &[&str]| json!({ "login": login, "tools_on": tools });
+    let off = |login: &i64, tools: &[&str]| json!({ "login": login, "tools_off": tools });
     let both = set_logins(me, PROFILE, &[*work, *home]).await;
     assert_eq!(both.status, 200, "{both:?}");
     assert_eq!(both.message["id"], PROFILE);
     assert_eq!(
         both.message["logins"],
-        json!([on(home, &["search", "send"]), on(work, &["search", "send"])])
+        json!([off(home, &[]), off(work, &[])])
     );
     for login in [work, home] {
         let login = login.to_string();
@@ -517,15 +512,12 @@ async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
     }
 
     let one = set_logins(me, PROFILE, &[*work]).await;
-    assert_eq!(one.message["logins"], json!([on(work, &["send"])]));
-    let changed = json!([on(home, &["search", "send"]), on(work, &["send"])]);
+    assert_eq!(one.message["logins"], json!([off(work, &["search"])]));
+    let changed = json!([off(home, &[]), off(work, &["search"])]);
     let again = set_logins(me, PROFILE, &[*home, *work]).await;
     assert_eq!(again.message["logins"], changed, "home starts anew");
     let elsewhere = logins_of(me, "another1").await;
-    assert_eq!(
-        elsewhere,
-        json!([on(home, &["search", "send"]), on(work, &["search", "send"])])
-    );
+    assert_eq!(elsewhere, json!([off(home, &[]), off(work, &[])]));
 
     assert_gone(&set_logins(me, PROFILE, &[*work, 999]).await);
     for unknown in ["unknown", "a%00"] {
@@ -535,6 +527,31 @@ async fn a_login_that_stays_in_a_profile_keeps_its_switches() {
     let none = set_logins(me, PROFILE, &[]).await;
     assert_eq!(none.message["logins"], json!([]));
     assert_eq!(logins_of(me, "another1").await, elsewhere);
+}
+
+#[tokio::test]
+async fn a_profile_says_what_is_off_also_while_the_server_doesnt_list_it() {
+    let database = empty_database().await;
+    let store = open(&database).await;
+    let work = add_login(&store, "work").await;
+    let garden = store
+        .make_profile("Garden", &[work])
+        .await
+        .unwrap()
+        .unwrap();
+    let off_after = async |list: &[&str]| {
+        let list = list
+            .iter()
+            .map(|name| json!({ "name": name, "inputSchema": {} }));
+        let list: Vec<Tool> = serde_json::from_value(list.collect()).unwrap();
+        store.save_tools(work, 0, &list).await.unwrap();
+        let garden = store.profile(&garden.id).await.unwrap().unwrap();
+        garden.logins.into_iter().next().unwrap().tools_off
+    };
+    assert_eq!(off_after(&["search", "send", "wipe"]).await, [""; 0]);
+    let off = ["wipe", "send"].map(Into::into);
+    assert!(store.switch(&garden.id, work, &[], &off).await.unwrap());
+    assert_eq!(off_after(&["search", "new"]).await, ["send", "wipe"]);
 }
 
 #[tokio::test]
@@ -603,7 +620,7 @@ async fn many_changes_at_once_dont_block_each_other() {
                 order == found
             });
             assert!(wanted, "{found:?} mixes several of {orders:?}");
-            assert!(now.iter().all(|it| it.tools_on == ["search"]), "{now:?}");
+            assert!(now.iter().all(|it| it.tools_off.is_empty()), "{now:?}");
         }
     }
 

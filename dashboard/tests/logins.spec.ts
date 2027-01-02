@@ -473,7 +473,7 @@ for (const width of [1280, 1024, 390]) {
       reason: null,
       tools_from: null,
     }));
-    const inside = logins.map(({ id }) => ({ login: id, tools_on: [] }));
+    const inside = logins.map(({ id }) => ({ login: id, tools_off: [] }));
     const profiles = Array.from({ length: 12 }, (_, i) => made(`${i}`.padEnd(60, "W"), inside));
     await fake(page, { logins, profiles });
     await page.goto("/logins");
