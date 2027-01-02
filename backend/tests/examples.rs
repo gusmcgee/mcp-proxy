@@ -2092,6 +2092,35 @@ async fn a_restart_lets_calls_finish() {
 }
 
 #[tokio::test]
+async fn an_answer_over_the_limit_ends_only_its_call() {
+    for server in [
+        TestServer::open_and_working().await,
+        TestServer::old_that("refuses").await,
+    ] {
+        let setup = json!({
+            "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+            "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+        });
+        let proxy = Proxy::start_with(&setup).await;
+        let app = OldApp::open(&proxy, APP_KEY).await;
+        let mut meanwhile = app.begin(&Call::new("notes", "work", "meanwhile")).await;
+        server.works_on(&["meanwhile"]).await;
+
+        let (fits, too_large) = ("16000000", "17000000");
+        let answer = app.call(&Call::new("notes", "large", fits)).await;
+        assert_eq!(result_text(&answer).len(), 16_000_000);
+        let answer = app.call(&Call::new("notes", "large", too_large)).await;
+        let why = why_it_failed(&answer);
+        assert!(why.contains("notes") && why.contains("16 MB"), "{why}");
+
+        server.finish("meanwhile").await;
+        let answer = meanwhile.end().await;
+        assert_eq!(result_text(&answer), "open finished meanwhile");
+        assert_eq!(server.did().await, ["meanwhile", fits, too_large]);
+    }
+}
+
+#[tokio::test]
 async fn a_server_that_falls_asleep_comes_back() {
     let sleeps = TestServer::open_and_working().await;
     let stays_awake = TestServer::open_and_working().await;

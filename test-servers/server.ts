@@ -117,6 +117,13 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
         },
       );
     }
+    if (settings.works) {
+      server.registerTool(
+        "large",
+        { description: "Answer with as many bytes as the text says", inputSchema: z.object({ text }) },
+        ({ text }) => replyAfterDoing(text, "x".repeat(Number(text))),
+      );
+    }
     if (settings.old && settings.works) {
       server.registerTool(
         "remove",
