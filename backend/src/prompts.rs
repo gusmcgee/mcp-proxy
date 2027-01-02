@@ -8,7 +8,7 @@ use crate::{
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, Heard, LOST_THE_CONNECTION, Sent, connect_for_one_call,
+        Connection, Failure, GOT_AN_ERROR, Heard, LOST_THE_CONNECTION, Sent, connect_for_one_call,
         explain_failure, learn_headers, never_connected, unanswered, unusable,
     },
 };
@@ -329,7 +329,10 @@ async fn send_once(
             no_answer(login, LOST_THE_CONNECTION, Reason::CutOff)
         }
         Err(ServiceError::McpError(error)) if connection.an_error_named_no_request() => {
-            let mut failed = unanswered(app, login, &Failure::ServerError(None)).await;
+            let mut failed = match Failure::from(error.clone()) {
+                down @ Failure::ServerError(_) => unanswered(app, login, &down).await,
+                _ => no_answer(login, GOT_AN_ERROR, Reason::ServerError),
+            };
             failed.told.message =
                 format!("{} The server said: {}", failed.told.message, error.message).into();
             failed

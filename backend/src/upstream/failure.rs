@@ -16,6 +16,7 @@ use rmcp::{
 use std::{error::Error, io, iter::successors};
 
 pub const LOST_THE_CONNECTION: &str = "lost the connection to its server before the answer came";
+pub const GOT_AN_ERROR: &str = "got an error from its server instead of an answer";
 
 #[derive(Clone, Debug)]
 pub enum Failure {
@@ -350,7 +351,7 @@ pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> Failed {
     let (reason, what_happened) = match failure {
         Failure::ServerError(status) => {
             let status = in_brackets(*status);
-            let what = format!("got an error from its server instead of an answer{status}");
+            let what = format!("{GOT_AN_ERROR}{status}");
             (calls::Reason::ServerError, what)
         }
         _ if matches!(failure.problem(), Some((LoginProblem::NoAnswer, _))) => {

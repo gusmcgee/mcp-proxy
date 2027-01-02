@@ -36,8 +36,8 @@ use versions::{NotOpened, open_in_either};
 
 pub use clients::{Clients, NotAllowed, is_localhost};
 pub use failure::{
-    FORWARDER_GONE, Failure, LOST_THE_CONNECTION, explain_failed_list, explain_failure,
-    in_brackets, never_connected, nothing_answers, unanswered, unusable,
+    FORWARDER_GONE, Failure, GOT_AN_ERROR, LOST_THE_CONNECTION, explain_failed_list,
+    explain_failure, in_brackets, never_connected, nothing_answers, unanswered, unusable,
 };
 pub use listener::{Heard, Sent};
 

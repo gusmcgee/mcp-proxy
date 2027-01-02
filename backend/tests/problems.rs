@@ -228,6 +228,10 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         "got an error from its server instead of an answer",
         &format!(" {state} The server said: Down until noon."),
     );
+    let got_an_error_about_the_call = unknown(
+        "got an error from its server instead of an answer",
+        " The server said: What was that?",
+    );
     let got_nonsense = unknown("got an answer from its server that can't be used", "");
     let broke_off = unknown(lost, "");
     let unreachable = format!(
@@ -286,6 +290,12 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
             "says it is down and names the request",
             "works",
             Some("Down until noon."),
+            stays,
+        ),
+        (
+            "says no to nobody",
+            "works",
+            Some(&got_an_error_about_the_call),
             stays,
         ),
         ("ends early", "works", Some(&unanswered), Some(&silent)),
