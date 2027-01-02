@@ -158,8 +158,11 @@ impl Remembers {
                 if text == "fails without an id" {
                     return (StatusCode::BAD_REQUEST, error(&Value::Null)).into_response();
                 }
-                if text == "waits" {
+                if text.starts_with("waits") {
                     server.goes_on.notified().await;
+                }
+                if text == "waits and fails" {
+                    return error(&id);
                 }
                 let text = format!("{session} call {count}");
                 result(json!({ "content": [{ "type": "text", "text": text }] }))
@@ -278,6 +281,24 @@ async fn a_call_never_goes_into_a_session_that_has_ended() {
     server.goes_on.notify_one();
     let waited = waits.end().await["result"].to_string();
     assert!(waited.contains(&meanwhile), "{waited}, {meanwhile}");
+}
+
+#[tokio::test]
+async fn an_error_that_names_no_call_says_nothing_about_the_call_beside_it() {
+    let server = Remembers::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let call = |text| Call::new("work", "count", text);
+
+    let mut beside = app.begin(&call("waits and fails")).await;
+    while server.calls().is_empty() {
+        sleep(Duration::from_millis(50)).await;
+    }
+    let unnamed = app.call(&call("fails without an id")).await.to_string();
+    assert!(unnamed.contains("isn't known whether"), "{unnamed}");
+    server.goes_on.notify_one();
+    let beside = beside.end().await;
+    assert_eq!(beside["error"]["message"], "Method not found", "{beside}");
 }
 
 #[tokio::test]

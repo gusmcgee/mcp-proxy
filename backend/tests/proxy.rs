@@ -747,6 +747,7 @@ async fn a_failed_call_is_explained_and_not_repeated() {
                       so it isn't known whether the call went through.";
     let failed = "The login \"work\" got an error from its server instead of an answer (502), \
                   so it isn't known whether the call went through.";
+    let failed_without_a_status = failed.replace(" (502)", "");
     let unusable = "The login \"work\" got an answer from its server that can't be used, \
                     so it isn't known whether the call went through.";
     let refused = "The server of the login \"work\" refuses its key.";
@@ -757,7 +758,7 @@ async fn a_failed_call_is_explained_and_not_repeated() {
         ("answer 504", unanswered),
         ("ask for a sign-in", refused),
         ("repeat the key", unusable),
-        ("refuse without an ID", "Not today."),
+        ("refuse without an ID", &failed_without_a_status),
     ];
 
     for (text, expected) in cases {

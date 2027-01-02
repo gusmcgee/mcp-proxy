@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::State,
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use common::*;
@@ -12,7 +12,10 @@ use futures_util::stream;
 use serde_json::{Value, json};
 use std::{
     io,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
 };
 use tokio::{net::TcpListener, sync::Semaphore};
 
@@ -27,6 +30,7 @@ pub(crate) struct MoodyServer {
     held: Arc<Semaphore>,
     let_go: Arc<Semaphore>,
     for_work: Arc<Mutex<Mood>>,
+    lists_refused: Arc<AtomicUsize>,
 }
 
 impl MoodyServer {
@@ -41,6 +45,7 @@ impl MoodyServer {
                 calls: "works",
                 everything_else: "works",
             })),
+            lists_refused: Arc::default(),
         };
         let router = Router::new()
             .fallback(Self::answer)
@@ -82,14 +87,36 @@ impl MoodyServer {
         let challenge = |more: &str| [("www-authenticate", format!("Bearer {more}"))];
         match mood {
             "works" => {}
-            "refuses" => return (StatusCode::UNAUTHORIZED, challenge("")).into_response(),
+            "refuses" => {
+                if method != "tools/call" {
+                    server.lists_refused.fetch_add(1, SeqCst);
+                }
+                return (StatusCode::UNAUTHORIZED, challenge("")).into_response();
+            }
             "refuses with 401 only" => return StatusCode::UNAUTHORIZED.into_response(),
             "refuses with 403 only" => return StatusCode::FORBIDDEN.into_response(),
             "wants more access" => {
                 let more = challenge(r#"error="insufficient_scope", scope="send""#);
                 return (StatusCode::FORBIDDEN, more).into_response();
             }
+            "refuses in German" | "forbids in German" => {
+                let status = match mood {
+                    "refuses in German" => StatusCode::UNAUTHORIZED,
+                    _ => StatusCode::FORBIDDEN,
+                };
+                let why = HeaderValue::from_bytes(b"Bearer error_description=\"ung\xfcltig\"");
+                return (status, [("www-authenticate", why.unwrap())]).into_response();
+            }
             "is busy" => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            "says it is down" | "says it is down and names the request" => {
+                let id = match mood {
+                    "says it is down" => Value::Null,
+                    _ => message["id"].clone(),
+                };
+                let error = json!({ "code": -32000, "message": "Down until noon." });
+                let answer = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(answer)).into_response();
+            }
             "ends early" => return (events, Body::empty()).into_response(),
             "cuts off" => {
                 let cut = Err::<String, _>(io::Error::other("cut off"));
@@ -197,6 +224,14 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         "got an error from its server instead of an answer (503)",
         &format!(" {state}"),
     );
+    let got_an_unnamed_error = unknown(
+        "got an error from its server instead of an answer",
+        &format!(" {state} The server said: Down until noon."),
+    );
+    let got_an_error_about_the_call = unknown(
+        "got an error from its server instead of an answer",
+        " The server said: What was that?",
+    );
     let got_nonsense = unknown("got an answer from its server that can't be used", "");
     let broke_off = unknown(lost, "");
     let unreachable = format!(
@@ -205,6 +240,7 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
     let has_an_error = format!(
         "The server of the login \"work\" answers with an error (503). The login works again when its server does. {state}"
     );
+    let has_an_unnamed_error = has_an_error.replace(" (503)", "");
     let needs_more = format!(
         "The login \"work\" doesn't have enough access for this, so nothing was done. \
          A key with more access can be entered in the dashboard, at {dashboard}."
@@ -241,7 +277,27 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
             Some(&sign_in),
         ),
         ("wants more access", "works", Some(&needs_more), stays),
+        ("refuses in German", "works", Some(&needs_more), stays),
+        ("forbids in German", "works", Some(&needs_more), stays),
         ("is busy", "works", Some(&got_an_error), Some(&error)),
+        (
+            "says it is down",
+            "works",
+            Some(&got_an_unnamed_error),
+            Some(&error),
+        ),
+        (
+            "says it is down and names the request",
+            "works",
+            Some("Down until noon."),
+            stays,
+        ),
+        (
+            "says no to nobody",
+            "works",
+            Some(&got_an_error_about_the_call),
+            stays,
+        ),
         ("ends early", "works", Some(&unanswered), Some(&silent)),
         ("cuts off", "works", Some(&unanswered), Some(&silent)),
         ("restarts and answers 404", "works", Some(&broke_off), stays),
@@ -258,6 +314,19 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         ),
         ("works", "wants more access", Some(&needs_more), stays),
         ("works", "is busy", Some(&has_an_error), Some(&error)),
+        (
+            "works",
+            "says it is down",
+            Some(&has_an_unnamed_error),
+            Some(&error),
+        ),
+        (
+            "works",
+            "says it is down and names the request",
+            Some(&has_an_unnamed_error),
+            Some(&error),
+        ),
+        ("works", "refuses in German", Some(&needs_more), stays),
         ("works", "cuts off", Some(&unreachable), Some(&silent)),
         (
             "works",
@@ -292,6 +361,7 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         assert_eq!(problem_and_reason(&me, "home").await, works);
         assert!(call(&proxy, "home").await.worked());
     }
+    assert!(!proxy.logs().contains("Down until noon"));
     assert_eq!(secrets_in(&proxy.logs()), [""; 0]);
 }
 
@@ -331,6 +401,53 @@ async fn a_tool_list_shows_that_a_server_answers_but_not_that_a_key_is_right() {
 }
 
 #[tokio::test]
+async fn a_good_list_ends_only_what_a_refused_list_said() {
+    let server = MoodyServer::start().await;
+    let (proxy, me) = server.proxy().await;
+    let by_a_list = json!(["sign_in", "refused_list"]);
+    let by_a_call = json!(["sign_in", null]);
+    let works = json!([null, null]);
+    let next_list = async || {
+        proxy.wait(61);
+        proxy.sql("update logins set tools_read_at = 'epoch' where label = 'work'");
+        logins(&me).await;
+        let read = "not exists (select from logins where tools_read_at = 'epoch')";
+        wait_for("A good list", async || proxy.holds(read).then_some(())).await;
+    };
+    let refused_list = async || {
+        let before = server.lists_refused.load(SeqCst);
+        for number in 1..=2 {
+            proxy.wait(61);
+            wait_for("A refused list", async || {
+                logins(&me).await;
+                (server.lists_refused.load(SeqCst) >= before + number).then_some(())
+            })
+            .await;
+        }
+    };
+
+    server.set("works", "refuses");
+    refused_list().await;
+    assert_eq!(problem_and_reason(&me, "work").await, by_a_list);
+    server.set("works", "works");
+    next_list().await;
+    assert_eq!(problem_and_reason(&me, "work").await, works);
+
+    server.set("refuses", "refuses");
+    refused_list().await;
+    assert_eq!(problem_and_reason(&me, "work").await, by_a_list);
+    call(&proxy, "work").await;
+    assert_eq!(problem_and_reason(&me, "work").await, by_a_call);
+    refused_list().await;
+    assert_eq!(problem_and_reason(&me, "work").await, by_a_call);
+    server.set("works", "works");
+    next_list().await;
+    assert_eq!(problem_and_reason(&me, "work").await, by_a_call);
+    assert!(call(&proxy, "work").await.worked());
+    assert_eq!(problem_and_reason(&me, "work").await, works);
+}
+
+#[tokio::test]
 async fn a_failed_list_says_why_until_a_good_one_comes() {
     let server = MoodyServer::start().await;
     let (proxy, me) = server.proxy().await;
@@ -339,12 +456,28 @@ async fn a_failed_list_says_why_until_a_good_one_comes() {
         ("talks nonsense", ["unusable", "bad_answers"], "unusable"),
         ("isn't there", ["unusable", "bad_answers"], "unusable"),
         ("says no", ["unusable", "bad_answers"], "unusable"),
+        ("says no to nobody", ["unusable", "bad_answers"], "unusable"),
         (
             "leads elsewhere",
             ["unusable", "leads_elsewhere"],
             "unusable",
         ),
         ("is busy", ["no_answer", "server_error"], "no_answer"),
+        (
+            "says it is down",
+            ["no_answer", "server_error"],
+            "no_answer",
+        ),
+        (
+            "says it is down and names the request",
+            ["no_answer", "server_error"],
+            "no_answer",
+        ),
+        (
+            "refuses in German",
+            ["old_list", "list_needs_access"],
+            "unusable",
+        ),
         (
             "wants more access",
             ["old_list", "list_needs_access"],

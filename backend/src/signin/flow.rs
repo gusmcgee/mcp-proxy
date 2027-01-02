@@ -303,10 +303,12 @@ async fn tools(
         Err(
             Failure::Forbidden
             | Failure::NeedsMoreAccess { .. }
+            | Failure::Refused
             | Failure::Unreachable
             | Failure::Silent
             | Failure::ServerError(_)
-            | Failure::NothingOnLocalhost { .. },
+            | Failure::NothingOnLocalhost { .. }
+            | Failure::ForwarderGone,
         ) => Ok(None),
         Err(failure) => Err(refused(check::why_not(
             &app.clients,

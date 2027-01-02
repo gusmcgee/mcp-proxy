@@ -14,7 +14,7 @@ function why({ problem, reason, kind, server, tools_from }: Login): ReactNode {
   const ends = "The login works again when its server does.";
   const old = problem === "old_list" && tools_from && (
     <>
-      , so these are from <When at={tools_from} />
+      , so its tools are from <When at={tools_from} />
     </>
   );
   switch (reason) {
@@ -22,6 +22,12 @@ function why({ problem, reason, kind, server, tools_from }: Login): ReactNode {
       return `Its server answers with an error. ${ends}`;
     case "nothing_on_localhost":
       return `Nothing answers at ${new URL(server).host}. Check that the server is running, and that it listens on 127.0.0.1 and not only on [::1].`;
+    case "forwarder_gone":
+      return (
+        <>
+          The proxy's part for localhost isn't running. <code>docker compose ps --all</code> shows it.
+        </>
+      );
     case "invalid_certificate":
       return "The certificate of its server isn't valid, so nothing is sent to it.";
     case "bad_address":
@@ -34,6 +40,8 @@ function why({ problem, reason, kind, server, tools_from }: Login): ReactNode {
       return <>Its server's list of tools is too long{old}.</>;
     case "list_needs_access":
       return <>Its server's list of tools needs more access than this login has{old}.</>;
+    case "refused_list":
+      return REFUSED[kind];
     case null:
       if (problem === "sign_in") return REFUSED[kind];
       if (problem === "client_id") return "The server refused its client ID or secret.";

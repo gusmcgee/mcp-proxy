@@ -118,8 +118,9 @@ impl Store {
         let mut change = self.pool.begin().await?;
         let saved = sqlx::query(
             "update logins
-             set tools_read = true, tools_read_at = $2, problem = nullif(problem, 'no_answer'),
-                 reason = null, speaks = $4
+             set tools_read = true, tools_read_at = $2, reason = null, speaks = $4,
+                 problem = case when problem = 'no_answer' or reason = 'refused_list' then null
+                                else problem end
              where id = $1 and access_version = $3",
         )
         .bind(login)

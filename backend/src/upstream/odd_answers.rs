@@ -5,9 +5,10 @@ use reqwest::{
     header::{HeaderName, HeaderValue},
 };
 use rmcp::{
+    ErrorData,
     model::{
-        ClientJsonRpcMessage, ClientNotification, ClientRequest, JsonRpcMessage,
-        JsonRpcNotification, JsonRpcRequest, RequestId, ServerJsonRpcMessage,
+        ClientJsonRpcMessage, ClientNotification, ClientRequest, JsonRpcError, JsonRpcMessage,
+        JsonRpcNotification, JsonRpcRequest, RequestId,
     },
     transport::{
         common::client_side_sse::BoxedSseResponse,
@@ -54,21 +55,26 @@ impl InUse {
 }
 
 #[derive(Clone, Default)]
-pub struct TooLarge(Arc<Mutex<Seen>>);
+pub struct Noted(Arc<Mutex<Seen>>);
 
 #[derive(Default)]
 struct Seen {
     last_events: HashMap<RequestId, String>,
     too_large: HashSet<RequestId>,
+    unnamed_errors: HashSet<RequestId>,
 }
 
-impl TooLarge {
+impl Noted {
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn note(&self, request: &RequestId) {
+    fn too_large(&self, request: &RequestId) {
         self.seen().too_large.insert(request.clone());
+    }
+
+    fn unnamed_error(&self, request: &RequestId) {
+        self.seen().unnamed_errors.insert(request.clone());
     }
 
     fn can_be_picked_up_after(&self, event: &str, request: &RequestId) {
@@ -83,7 +89,7 @@ impl TooLarge {
         requests.next().is_none().then(|| request.clone())
     }
 
-    pub fn any(&self) -> bool {
+    pub fn any_too_large(&self) -> bool {
         !self.seen().too_large.is_empty()
     }
 
@@ -95,12 +101,16 @@ impl TooLarge {
 
 pub struct OneAnswer {
     request: RequestId,
-    all: TooLarge,
+    all: Noted,
 }
 
 impl OneAnswer {
     pub fn was_too_large(&self) -> bool {
         self.all.seen().too_large.contains(&self.request)
+    }
+
+    pub fn named_no_request(&self) -> bool {
+        self.all.seen().unnamed_errors.contains(&self.request)
     }
 }
 
@@ -109,6 +119,7 @@ impl Drop for OneAnswer {
         let mut seen = self.all.seen();
         seen.last_events.remove(&self.request);
         seen.too_large.remove(&self.request);
+        seen.unnamed_errors.remove(&self.request);
     }
 }
 
@@ -123,7 +134,7 @@ pub enum SeparateStream {
 pub struct CatchesOddAnswers {
     client: reqwest::Client,
     an_error_named_no_request: Arc<AtomicBool>,
-    too_large: TooLarge,
+    noted: Noted,
     separate_stream: watch::Sender<SeparateStream>,
     credential: watch::Receiver<Credential>,
     in_use: InUse,
@@ -132,7 +143,7 @@ pub struct CatchesOddAnswers {
 impl CatchesOddAnswers {
     pub fn new(
         client: reqwest::Client,
-        too_large: TooLarge,
+        noted: Noted,
         an_error_named_no_request: Arc<AtomicBool>,
         separate_stream: watch::Sender<SeparateStream>,
         credential: watch::Receiver<Credential>,
@@ -140,7 +151,7 @@ impl CatchesOddAnswers {
     ) -> Self {
         Self {
             client,
-            too_large,
+            noted,
             an_error_named_no_request,
             separate_stream,
             credential,
@@ -160,17 +171,17 @@ impl CatchesOddAnswers {
         let Some(answers) = answers else {
             return events;
         };
-        let too_large = self.too_large.clone();
-        let noted = events.inspect(move |event| match event {
+        let noted = self.noted.clone();
+        let events = events.inspect(move |event| match event {
             Ok(event) => {
                 if let Some(id) = &event.id {
-                    too_large.can_be_picked_up_after(id, &answers);
+                    noted.can_be_picked_up_after(id, &answers);
                 }
             }
-            Err(error) if is_over_the_limit(error) => too_large.note(&answers),
+            Err(error) if is_over_the_limit(error) => noted.too_large(&answers),
             Err(_) => {}
         });
-        noted.boxed()
+        events.boxed()
     }
 }
 
@@ -188,7 +199,7 @@ fn has_forgotten(error: &reqwest::Error) -> bool {
 }
 
 #[derive(Debug)]
-pub struct ErrorForNoRequest;
+pub struct ErrorForNoRequest(pub ErrorData);
 
 impl fmt::Display for ErrorForNoRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -210,10 +221,7 @@ fn is_initialized(sent: &JsonRpcNotification<ClientNotification>) -> bool {
     )
 }
 
-fn is_error_without(asked: &RequestId, answer: &ServerJsonRpcMessage) -> bool {
-    let JsonRpcMessage::Error(error) = answer else {
-        return false;
-    };
+fn doesnt_name(asked: &RequestId, error: &JsonRpcError) -> bool {
     let named = error.id.as_ref().map(ToString::to_string);
     named != Some(asked.to_string())
 }
@@ -287,10 +295,10 @@ impl StreamableHttpClient for CatchesOddAnswers {
         match answer {
             // rmcp loses the reason when this message fails. The next one gets the same answer.
             _ if says_it_started => Ok(StreamableHttpPostResponse::Accepted),
-            Ok(StreamableHttpPostResponse::Json(answer, _))
-                if asked.is_some_and(|asked| is_error_without(&asked, &answer)) =>
+            Ok(StreamableHttpPostResponse::Json(JsonRpcMessage::Error(error), _))
+                if asked.is_some_and(|asked| doesnt_name(&asked, &error)) =>
             {
-                Err(io::Error::other(ErrorForNoRequest).into())
+                Err(io::Error::other(ErrorForNoRequest(error.error)).into())
             }
             Ok(StreamableHttpPostResponse::Sse(events, session)) => {
                 let events = events.take_until(self.in_use.clone().ends()).boxed();
@@ -304,12 +312,15 @@ impl StreamableHttpClient for CatchesOddAnswers {
                 if error.id.is_none() =>
             {
                 self.an_error_named_no_request.store(true, SeqCst);
+                if let Some(request) = request {
+                    self.noted.unnamed_error(&request);
+                }
                 let error = JsonRpcMessage::Error(error);
                 Ok(StreamableHttpPostResponse::Json(error, session))
             }
             Err(error @ StreamableHttpError::ResponseBodyTooLarge { .. }) => {
                 if let Some(request) = request {
-                    self.too_large.note(&request);
+                    self.noted.too_large(&request);
                 }
                 Err(error)
             }
@@ -353,7 +364,7 @@ impl StreamableHttpClient for CatchesOddAnswers {
     ) -> Answer<BoxedSseResponse> {
         let answers = last_event
             .as_deref()
-            .and_then(|event| self.too_large.request_to_pick_up(event));
+            .and_then(|event| self.noted.request_to_pick_up(event));
         let goes_on = last_event.is_some();
         let is_first = *self.separate_stream.borrow() == SeparateStream::NotOpenYet;
         let events = self

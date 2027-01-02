@@ -853,6 +853,41 @@ async fn a_tool_forbidden_without_a_reason_ends_nothing() {
 }
 
 #[tokio::test]
+async fn a_refusal_in_any_language_renews_the_access() {
+    let it = Setup::start(Habits::default()).await;
+    it.add("work", "work").await;
+    assert!(it.search("work", "before").await.worked());
+    it.server.lie(json!({ "header": "ungültig" })).await;
+    it.server.wait(3601).await;
+    let after = it.search("work", "after").await;
+    assert!(after.worked(), "{after:?}");
+    assert_eq!(it.server.renewals().await, 1);
+}
+
+#[tokio::test]
+async fn a_tool_forbidden_in_any_language_ends_nothing() {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("send-messages"),
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    it.server.lie(json!({ "header": "ungültig" })).await;
+    let mut without_renewal = saved(&it.store, work).await;
+    without_renewal.tokens.refresh = None;
+    for renews in [true, false] {
+        if !renews {
+            replace(&it.store, work, &without_renewal).await;
+        }
+        let send = it.proxy.call(&Call::new("work", "send", "more")).await;
+        assert!(why(&send).contains("enough access"), "{send:?}");
+        assert!(says_to_sign_in(&send, "work"), "{send:?}");
+        assert_eq!(it.server.renewals().await, 1);
+        assert_eq!(it.problem_of("work").await, Value::Null);
+    }
+}
+
+#[tokio::test]
 async fn a_server_cant_ask_for_endless_access() {
     let scopes: Vec<_> = (0..60).map(|number| format!("more-{number}")).collect();
     let it = Setup::start(Habits {

@@ -9,7 +9,7 @@ use crate::{
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, Heard, LOST_THE_CONNECTION, Sent, Speaks,
+        Connection, Failure, GOT_AN_ERROR, Heard, LOST_THE_CONNECTION, Sent, Speaks,
         connect as connect_to_server, explain_failure, learn_headers, never_connected, unanswered,
         unusable,
     },
@@ -338,10 +338,14 @@ async fn send_once(
     about_the_app.set_client_capabilities(capabilities(for_app.shows_forms));
     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
+    let mut named_no_request = false;
     let answer = match connection.send(tool, request, options).await {
         Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app, asks).await {
             Ok(Err(_)) if sent.answer_was_too_large() => return Err(too_large(login).into()),
-            Ok(answer) => answer,
+            Ok(answer) => {
+                named_no_request = sent.answer_named_no_request();
+                answer
+            }
             Err(GaveUp::Silence) => {
                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
                 tools::see_if_the_server_answers(app, login.clone());
@@ -381,20 +385,28 @@ async fn send_once(
         Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
             no_answer(login, LOST_THE_CONNECTION, Reason::CutOff)
         }
+        Err(ServiceError::McpError(error)) if named_no_request => {
+            let mut failed = match Failure::from(error.clone()) {
+                down @ Failure::ServerError(_) => unanswered(app, login, &down).await,
+                _ => no_answer(login, GOT_AN_ERROR, Reason::ServerError),
+            };
+            failed.told.message =
+                format!("{} The server said: {}", failed.told.message, error.message).into();
+            failed
+        }
         Err(ServiceError::McpError(error)) => Failed {
             told: error,
-            outcome: if connection.an_error_named_no_request() {
-                Outcome::NotKnown(Reason::ServerError)
-            } else {
-                Outcome::ToolError
-            },
+            outcome: Outcome::ToolError,
         },
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
             return Err(NoResult::NotDone(error.into()));
         }
         Ok(_) => unanswered(app, login, &Failure::Unusable).await,
         Err(error) => match error.into() {
-            refused @ (Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. }) => {
+            refused @ (Failure::SignIn
+            | Failure::Forbidden
+            | Failure::NeedsMoreAccess { .. }
+            | Failure::Refused) => {
                 return Err(NoResult::NotDone(refused));
             }
             failure => unanswered(app, login, &failure).await,

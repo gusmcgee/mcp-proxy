@@ -141,6 +141,15 @@ impl Proxy {
         .await;
     }
 
+    pub async fn stop_forwarder(&mut self) {
+        self.forwarder.ask_to_stop();
+        self.forwarder.stopped().await;
+    }
+
+    pub async fn start_forwarder(&mut self) {
+        self.forwarder.start_again().await;
+    }
+
     pub async fn stop_like_docker(&mut self) -> Duration {
         let start = Instant::now();
         self.forwarder.ask_to_stop();

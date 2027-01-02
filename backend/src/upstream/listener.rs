@@ -148,7 +148,7 @@ impl Connection {
             is_asked,
             open_questions: counts_questions,
         });
-        let answer = self.too_large.of(request.id.clone());
+        let answer = self.noted.of(request.id.clone());
         Ok(Sent {
             request,
             heard,
@@ -162,6 +162,10 @@ impl Connection {
 impl Sent {
     pub fn answer_was_too_large(&self) -> bool {
         self.answer.was_too_large()
+    }
+
+    pub fn answer_named_no_request(&self) -> bool {
+        self.answer.named_no_request()
     }
 
     pub fn cancel_in_the_background(self, connection: Arc<Connection>, reason: &'static str) {
