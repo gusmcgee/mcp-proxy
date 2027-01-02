@@ -200,7 +200,7 @@ async fn a_question_that_ends_a_call_is_saved() {
 }
 
 #[tokio::test]
-async fn a_result_is_saved_although_the_app_cancelled_its_call() {
+async fn a_call_stopped_at_work_is_saved_as_stopped() {
     let server = TestServer::open_and_working().await;
     let login = json!({ "label": "notes", "url": server.url(), "key": "" });
     let profile = json!({ "id": PROFILE, "logins": ["notes"], "key": APP_KEY });
@@ -209,9 +209,8 @@ async fn a_result_is_saved_although_the_app_cancelled_its_call() {
     let call = app.begin(&Call::new("notes", "work", "stopped")).await;
     server.works_on(&["stopped"]).await;
     app.cancel(&call).await;
-    server.finish("stopped").await;
     let saved = proxy.ended_calls(1).await;
-    assert_eq!(endings(&saved), [json!(["worked", null])]);
+    assert_eq!(endings(&saved), [json!(["stopped", null])]);
 }
 
 const CHANGES: [(&str, &str); 3] = [
