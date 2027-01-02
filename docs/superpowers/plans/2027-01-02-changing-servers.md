@@ -213,12 +213,12 @@ Example: `an_answer_over_the_limit_ends_only_its_call`.
 
 Example: `an_old_server_can_be_added`.
 
-- [ ] A list or a new login finds out, in ten seconds as today. `server/discover` first. No connection, a bad certificate, 401, 403 or a redirect is the answer. If it works, the server is new. Anything else leads to `initialize` on a connection of its own. After four seconds of silence `initialize` starts beside it, and the first that works counts. If neither works, the message is the one for `initialize`, unless that never got an answer.
-- [ ] If a login's server is known as new, silence never changes that. A JSON-RPC error, 404, 405, 501 or an empty 202 does. After anything else, such as 500, 503 or an error without an id, `server/discover` is asked once more when `initialize` has worked, and the server is old only if that fails again. An old one becomes new as soon as `server/discover` works.
+- [ ] A list or a new login finds out, in ten seconds as today. `server/discover` first. No connection, a bad certificate, 401, 403 or a redirect is the answer. If it works, the server is new. Anything else leads to `initialize` on a connection of its own. After four seconds of silence `initialize` starts beside it. If that works first, `server/discover` still has until the eighth second, because a new server may only be slow. The last two seconds are for the tools. If neither works, the message is the one for `initialize`, unless that never got an answer.
+- [ ] When `initialize` has worked, the server is old after a JSON-RPC error, 404, 405, 501 or an empty 202. After any other answer, such as 500, 503 or an error without an id, `server/discover` is asked once more, and the server is old only if that fails again. After silence it's old too, unless it's known as new. An old one becomes new as soon as `server/discover` works.
 - [ ] Decide on `rmcp`'s `ClientInitializeError`, because `Failure` no longer tells an empty 202 from a broken connection.
 - [ ] `too_long.rs` becomes `odd_answers.rs`. It sees a body before `rmcp` drops its status, so it reports an error without the request's id as one of the server (#308). `"5"` counts as the id 5.
 - [ ] Only a list changes `speaks`, in the statement that saves the tools. A call uses what's known. If opening fails in a way that would make a list try the other version, it does too, because nothing was sent yet.
-- [ ] Tests in `versions.rs` with a scripted server: each way to turn down `server/discover`; a new server that answers after six seconds, or once with 500, or with 503 and an error without an id, stays new; one that always answers 500, or 400 without an id, becomes old; old to new and back between two lists, with a call in between; a 401 sends no `initialize`.
+- [ ] Tests in `versions.rs` with a scripted server: each way to turn down `server/discover`; a server that takes both versions and answers `server/discover` after six seconds, or once with 500, or with 503 and an error without an id, is new, both when it's added and later; one that always answers 500, or 400 without an id, becomes old; old to new and back between two lists, with a call in between; a 401 sends no `initialize`.
 
 ### Task 2.2: What a profile offers
 
@@ -336,7 +336,7 @@ Example: `a_login_refused_for_a_moment_comes_back`.
 Examples: `a_failed_call_is_on_the_dashboard`, `ordinary_calls_arent_problems`, and `a_call_lost_in_a_restart_is_on_the_dashboard`, which also needs 1.3: whichever merges second takes it off the list. Two pull requests: the sign in the menu, then the page.
 
 - [ ] "Activity" in the menu looks like "Logins" and reads out as "Activity 3 with a problem". `Pages` in `root.tsx` asks for it with `TEN_SECONDS`. The newest call you've seen is kept in the browser, beside the session.
-- [ ] The page starts with the problems, and "All calls" shows the rest. With none it says "No problems in the last 7 days". A call that failed because of its login links to it. Times use `When`. It loads again when the newest call changed.
+- [ ] The page starts with the problems, and "All calls" shows the rest. With none the list is empty, and nothing says that all is well. A call that failed because of its login links to it. Times use `When`. It loads again when the newest call changed.
 
 ## 5 Everything together
 
