@@ -121,7 +121,7 @@ test("a login opens to its tools by what they do, and closes again", async ({ pa
   await expect(page.getByRole("switch")).toHaveCount(0);
 });
 
-test("logins of one server share a list, with a column of switches each, dimmed where they have no effect", async ({
+test("logins of one server share a list, with a column of switches each, dimmed where they have no effect, and by name also when one has a problem", async ({
   page,
 }) => {
   await fake(page, {
@@ -145,9 +145,9 @@ test("logins of one server share a list, with a column of switches each, dimmed 
   const work = await left(tool(page, "mail_work__search_threads"));
   const home = await left(tool(page, "mail_home__search_threads"));
   const name = await left(page.getByText("search_threads"));
-  expect(work).toBeLessThan(home);
-  expect(name - home).toBeGreaterThan(0);
-  expect(name - home).toBeLessThan(home - work);
+  expect(home).toBeLessThan(work);
+  expect(name - work).toBeGreaterThan(0);
+  expect(name - work).toBeLessThan(work - home);
   expect(await right(page.getByText("_work", { exact: true }).first())).toBe(
     await right(tool(page, "mail_work__search_threads")),
   );
