@@ -1044,7 +1044,7 @@ async fn every_question_of_one_answer_is_asked() {
 }
 
 #[tokio::test]
-async fn a_server_with_only_the_old_version_works_and_doesnt_ask() {
+async fn an_old_server_works_and_doesnt_ask_an_app_that_shows_no_forms() {
     let logins = ["work", "home"];
     let server = TestServer::old(&logins).await;
     let setup = json!({
@@ -1053,7 +1053,7 @@ async fn a_server_with_only_the_old_version_works_and_doesnt_ask() {
     });
     let proxy = Proxy::start_with(&setup).await;
     assert_eq!(proxy.tools().await.len(), 10);
-    let app = OldApp::open(&proxy, APP_KEY).await;
+    let app = OldApp::open_with(&proxy, APP_KEY, json!({})).await;
 
     let mut random = random();
     let calls: Vec<_> = (0..30)

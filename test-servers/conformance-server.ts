@@ -52,8 +52,6 @@ const failsBecause = {
     "http-custom-header-server-validation:sep-2243-server-reject-param-mismatch",
     "http-custom-header-server-validation:sep-2243-server-reject-invalid-param-chars",
   ],
-  "Questions of old servers don't reach the app yet (#445)":
-    label === "old" ? ["tools-call-elicitation", "elicitation-sep1034-defaults", "elicitation-sep1330-enums"] : [],
 };
 
 const labeled = (tool: string) => (tool.startsWith(before) ? tool : before + tool);

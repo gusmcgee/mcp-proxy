@@ -1,4 +1,4 @@
-use super::{Connection, Speaks, connect_for_one_call, odd_answers::SeparateStream};
+use super::{Connection, Speaks, connect, odd_answers::SeparateStream};
 use crate::{
     clock,
     store::{Login, Store},
@@ -42,6 +42,7 @@ impl KeptConnections {
         clients: &Clients,
         app_session: &str,
         login: &Login,
+        shows_forms: bool,
     ) -> Result<Arc<Connection>, Failure> {
         let place = Place {
             app_session: app_session.to_owned(),
@@ -59,7 +60,7 @@ impl KeptConnections {
             }
         }
         *shared = None;
-        let connection = Arc::new(connect_for_one_call(clients, login).await?);
+        let connection = Arc::new(connect(clients, login, shows_forms).await?);
         if connection.speaks == Speaks::Old {
             until_the_server_can_ask(&connection).await;
             *shared = Some(Kept {

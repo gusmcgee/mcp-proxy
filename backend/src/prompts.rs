@@ -9,12 +9,13 @@ use crate::{
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, Heard, LOST_THE_CONNECTION, Sent, Speaks, connect_for_one_call,
-        explain_failure, learn_headers, never_connected, unanswered, unusable,
+        Connection, Failure, Heard, LOST_THE_CONNECTION, Sent, Speaks,
+        connect as connect_to_server, explain_failure, learn_headers, never_connected, unanswered,
+        unusable,
     },
 };
 use axum::http::request::Parts;
-use futures_util::future::{BoxFuture, FutureExt};
+use futures_util::future::{BoxFuture, FutureExt, pending};
 use rmcp::{
     ErrorData, RoleServer,
     model::{
@@ -29,15 +30,24 @@ use rmcp::{
 use std::{sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 
+mod old_servers;
+use old_servers::AsksForServer;
+
 const MAX_TIMES_NOT_READY: usize = 10;
 const PAUSE_WHEN_NOT_READY: Duration = Duration::from_millis(250);
 const LONGEST_SILENCE: Duration = Duration::from_mins(4);
 const LONGEST_WAIT_FOR_THE_APP: Duration = Duration::from_secs(1);
+const LONGEST_WAIT_FOR_YOUR_ANSWER: Duration = Duration::from_mins(2);
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 const AN_ANSWER_ARRIVED: char = '+';
 
-pub fn capabilities_without_an_app() -> ClientCapabilities {
-    ClientCapabilities::default()
+pub fn capabilities(shows_forms: bool) -> ClientCapabilities {
+    let mut can = ClientCapabilities::default();
+    if shows_forms {
+        let forms = ElicitationCapability::new().with_form(FormElicitationCapability::default());
+        can.elicitation = Some(forms);
+    }
+    can
 }
 
 pub async fn call(
@@ -124,8 +134,16 @@ async fn until_it_ends(
         let sent = async {
             let connection = match &connection {
                 Some(connection) => connection,
-                None => connection
-                    .insert(connect(app, access.login(), route.wants_headers, context).await?),
+                None => connection.insert(
+                    connect(
+                        app,
+                        access.login(),
+                        route.wants_headers,
+                        context,
+                        for_app.shows_forms,
+                    )
+                    .await?,
+                ),
             };
             let now = still_allowed(app, login, tool, context, answers).await?;
             if asked_by
@@ -139,8 +157,14 @@ async fn until_it_ends(
                 let outcome = Outcome::Stopped;
                 return Err(Failed { told, outcome }.into());
             }
-            let call = call.clone();
-            send_once(app, connection, login, call, &mut for_app, answers).await
+            let asks = AsksForServer {
+                app,
+                connection,
+                login,
+                asker: &asker(access.login()),
+                context,
+            };
+            send_once(call.clone(), &asks, tool, &mut for_app, answers).await
         };
         let answer = match sent.await {
             Ok(answer) => answer,
@@ -274,12 +298,14 @@ async fn connect(
     login: &Login,
     wants_headers: bool,
     context: &RequestContext<RoleServer>,
+    shows_forms: bool,
 ) -> Result<Arc<Connection>, Failure> {
     let connection = match app_session(context) {
         Some(session) if login.speaks == Some(Speaks::Old) => {
-            app.kept.get(&app.clients, session, login).await?
+            let kept = app.kept.get(&app.clients, session, login, shows_forms);
+            kept.await?
         }
-        _ => Arc::new(connect_for_one_call(&app.clients, login).await?),
+        _ => Arc::new(connect_to_server(&app.clients, login, false).await?),
     };
     if wants_headers {
         learn_headers(&connection).await?;
@@ -301,24 +327,19 @@ fn app_session(context: &RequestContext<RoleServer>) -> Option<&str> {
 }
 
 async fn send_once(
-    app: &Arc<App>,
-    connection: &Arc<Connection>,
-    login: &Login,
     call: CallToolRequestParams,
+    asks: &AsksForServer<'_>,
+    tool: &str,
     for_app: &mut ForApp<'_>,
     answers: Answers,
 ) -> Result<CallToolResponse, NoResult> {
-    let mut can = capabilities_without_an_app();
-    if for_app.shows_forms {
-        let forms = ElicitationCapability::new().with_form(FormElicitationCapability::default());
-        can.elicitation = Some(forms);
-    }
+    let (app, connection, login) = (asks.app, asks.connection, asks.login);
     let mut about_the_app = RequestMetaObject::new();
-    about_the_app.set_client_capabilities(can);
+    about_the_app.set_client_capabilities(capabilities(for_app.shows_forms));
     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
-    let answer = match connection.send(request, options).await {
-        Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app).await {
+    let answer = match connection.send(tool, request, options).await {
+        Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app, asks).await {
             Ok(Err(_)) if sent.answer_was_too_large() => return Err(too_large(login).into()),
             Ok(answer) => answer,
             Err(GaveUp::Silence) => {
@@ -387,6 +408,25 @@ fn is_from_rmcp(error: &ErrorData) -> bool {
     error.code == ErrorCode::INTERNAL_ERROR && error.message == session_expired.to_string()
 }
 
+struct OpenQuestion<'a> {
+    names_its_call: bool,
+    asking: BoxFuture<'a, ()>,
+}
+
+async fn its_end(question: &mut Option<OpenQuestion<'_>>) {
+    match question {
+        Some(question) => question.asking.as_mut().await,
+        None => pending().await,
+    }
+}
+
+fn is_from_the_server(answer: &Answer) -> bool {
+    match answer {
+        Err(ServiceError::McpError(error)) => !is_from_rmcp(error),
+        answer => answer.is_ok(),
+    }
+}
+
 struct ForApp<'a> {
     context: &'a RequestContext<RoleServer>,
     shows_forms: bool,
@@ -401,9 +441,22 @@ enum GaveUp {
 
 type Answer = Result<ServerResult, ServiceError>;
 
-async fn wait_for_the_answer(sent: &mut Sent, for_app: &mut ForApp<'_>) -> Result<Answer, GaveUp> {
+async fn wait_for_the_answer(
+    sent: &mut Sent,
+    for_app: &mut ForApp<'_>,
+    asks: &AsksForServer<'_>,
+) -> Result<Answer, GaveUp> {
     let mut last_sign = clock::running();
+    let mut open_question: Option<OpenQuestion> = None;
+    let mut held_back = None;
     loop {
+        if let Some((answer, since)) = held_back.take() {
+            let waited = clock::running().saturating_sub(since);
+            if open_question.is_none() || waited >= LONGEST_WAIT_FOR_YOUR_ANSWER {
+                return Ok(answer);
+            }
+            held_back = Some((answer, since));
+        }
         tokio::select! {
             biased;
             () = for_app.context.ct.cancelled() => return Err(GaveUp::Cancelled),
@@ -411,10 +464,30 @@ async fn wait_for_the_answer(sent: &mut Sent, for_app: &mut ForApp<'_>) -> Resul
                 last_sign = clock::running();
                 for_app.pass_on(progress).await;
             }
-            answer = &mut sent.request.rx => {
-                return Ok(answer.unwrap_or(Err(ServiceError::TransportClosed)));
+            () = its_end(&mut open_question) => {
+                open_question = None;
             }
+            answer = &mut sent.request.rx, if held_back.is_none() => {
+                let answer = answer.unwrap_or(Err(ServiceError::TransportClosed));
+                let question = open_question.as_ref();
+                let of_another = question.is_some_and(|question| !question.names_its_call);
+                if of_another && is_from_the_server(&answer) {
+                    held_back = Some((answer, clock::running()));
+                } else {
+                    return Ok(answer);
+                }
+            }
+            Some(question) = sent.questions.recv(), if open_question.is_none() => {
+                open_question = Some(OpenQuestion {
+                    names_its_call: question.names_its_call,
+                    asking: Box::pin(asks.ask(question)),
+                });
+            }
+            Ok(()) = sent.open_questions.changed() => last_sign = clock::running(),
             () = sleep(PAUSE_BETWEEN_LOOKS) => {
+                if *sent.open_questions.borrow() > 0 {
+                    last_sign = clock::running();
+                }
                 if clock::running().saturating_sub(last_sign) >= LONGEST_SILENCE {
                     return Err(GaveUp::Silence);
                 }
@@ -457,15 +530,21 @@ fn labeled_forms(
     questions
         .map(|(name, question)| match question {
             InputRequest::Elicitation(question) => match &mut question.params {
-                ElicitRequestParams::FormElicitationParams { message, .. } => {
-                    *message = format!("[{}] {message}", login.label);
-                    Ok((name.clone(), question.params.clone()))
+                form @ ElicitRequestParams::FormElicitationParams { .. } => {
+                    label(form, login);
+                    Ok((name.clone(), form.clone()))
                 }
                 _ => Err(not_a_form(login, answers)),
             },
             _ => Err(not_a_form(login, answers)),
         })
         .collect()
+}
+
+fn label(form: &mut ElicitRequestParams, login: &Login) {
+    if let ElicitRequestParams::FormElicitationParams { message, .. } = form {
+        *message = format!("[{}] {message}", login.label);
+    }
 }
 
 async fn ask_in_older_app(
