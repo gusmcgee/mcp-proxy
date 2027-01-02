@@ -122,9 +122,8 @@ pub(super) fn port_that_stays_free() -> u16 {
     static TAKEN_BY_A_TEST: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
     loop {
         let port = fastrand::u16(NEITHER_GIVEN_OUT_BY_THE_SYSTEM_NOR_REFUSED_BY_BROWSERS);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok()
-            && TAKEN_BY_A_TEST.lock().unwrap().insert(port)
-        {
+        let nobody_listens = TcpStream::connect(("127.0.0.1", port)).is_err();
+        if nobody_listens && TAKEN_BY_A_TEST.lock().unwrap().insert(port) {
             return port;
         }
     }

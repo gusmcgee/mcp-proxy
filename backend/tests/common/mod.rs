@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use sqlx::Connection;
 use std::{
     env, fs,
-    net::{IpAddr, TcpListener, UdpSocket},
+    net::{IpAddr, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::LazyLock,
