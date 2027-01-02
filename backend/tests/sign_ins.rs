@@ -539,9 +539,90 @@ async fn an_account_that_cant_be_told_anymore_is_asked_about() {
         .await;
     let asks = it.sign_in_again(&office, "work").await;
     assert_eq!(asks.message["account"], Value::Null, "{asks:?}");
+    assert_eq!(asks.message["before"], Value::Null);
     assert_eq!(it.logins().await["office"], office);
     assert_eq!(it.keep(&asks).await.status, 201);
     assert_eq!(it.logins().await["office"]["account"], Value::Null);
+}
+
+#[tokio::test]
+async fn accounts_numbered_anew_are_named_until_one_is_the_same_again() {
+    let it = Setup::start(Habits::default()).await;
+    let office = it.add("office", "work").await;
+    let cottage = it.add("cottage", "home").await;
+    it.server.name_accounts_anew().await;
+
+    let new = it.finish(&it.answer_for("mail", "work").await).await;
+    assert_eq!(new.message["before"], Value::Null, "{new:?}");
+    assert_eq!(new.message["others"], json!(["cottage", "office"]));
+    let wrong = it.sign_in_again(&office, "home").await;
+    assert_eq!(wrong.message["before"], "work@example.com", "{wrong:?}");
+    assert_eq!(wrong.message["account"], "home@example.com");
+    assert_eq!(wrong.message["others"], json!(["cottage"]));
+    assert_eq!(it.logins().await["office"], office);
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+
+    let right = it.sign_in_again(&office, "work").await;
+    assert_eq!(it.keep(&right).await.status, 201, "{right:?}");
+    let taken = it.sign_in_again(&cottage, "work").await;
+    assert_refused(&taken, "\"office\" already uses");
+    let again = it.sign_in_again(&office, "work").await;
+    assert_eq!(again.status, 200, "{again:?}");
+    assert_eq!(again.message["keep"], Value::Null);
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+}
+
+#[tokio::test]
+async fn numbers_for_each_client_id_are_compared_only_within_one() {
+    let it = Setup::start(Habits::default()).await;
+    it.server.lie(json!({ "numbersPerApp": true })).await;
+    let office = it.add("office", "work").await;
+    let asks = it.sign_in_again(&office, "work").await;
+    assert_eq!(asks.message["before"], "work@example.com", "{asks:?}");
+    assert_eq!(it.logins().await["office"], office);
+
+    let back = format!("{}/signed-in", it.proxy.dashboard());
+    let app = json!({ "id": "by-hand", "callback": back });
+    it.server.mcp.set("enter-app", &app).await;
+    let own = json!({ "own_client": { "id": "by-hand" } });
+    let page = go(&it.start_again(&office, own).await);
+    let asks = it.finish(&press(&page, "work").await).await;
+    assert_eq!(it.keep(&asks).await.status, 201, "{asks:?}");
+    assert_refused(&it.sign_in_again(&office, "home").await, "home@example.com");
+    let again = it.sign_in_again(&office, "work").await;
+    assert_eq!(again.status, 200, "{again:?}");
+    assert_eq!(again.message["keep"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_account_that_a_login_got_meanwhile_is_named_before_another_is_kept() {
+    let it = Setup::start(Habits::default()).await;
+    it.server
+        .lie(json!({ "server": { "scopes_supported": ["read"] } }))
+        .await;
+    let office = it.add("office", "work").await;
+    it.server.lie(json!({})).await;
+    let late = it.sign_in_again(&office, "home").await;
+    assert_eq!(late.message["before"], Value::Null, "{late:?}");
+    it.server.name_accounts_anew().await;
+    let first = it.sign_in_again(&office, "work").await;
+    assert_eq!(it.keep(&first).await.status, 201, "{first:?}");
+
+    it.add("cottage", "home").await;
+
+    let refused = it.keep(&late).await;
+    for why in [
+        "Meanwhile \"office\" got the account work@example.com",
+        "Meanwhile \"cottage\" came to this server",
+    ] {
+        assert_refused(&refused, why);
+    }
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+    assert_eq!(it.keep(&late).await.status, 201);
+    it.assert_calls_reach(&[("office", "home")]).await;
 }
 
 #[tokio::test]

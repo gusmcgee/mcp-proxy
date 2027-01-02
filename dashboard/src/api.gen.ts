@@ -58,6 +58,7 @@ export type Effect = "read" | "change" | "delete";
 
 export type Finished = {
   account: string | null;
+  before: string | null;
   is_new: boolean;
   keep: string | null;
   name: string;
