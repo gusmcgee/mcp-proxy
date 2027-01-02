@@ -8,7 +8,6 @@ examples::a_stopped_call_stops_at_the_server
 examples::a_long_call_can_take_its_time
 examples::a_restart_lets_calls_finish
 examples::an_answer_over_the_limit_ends_only_its_call
-examples::a_renamed_account_asks_me
 examples::a_logins_permissions_can_change
 examples::a_shared_client_id_is_corrected_once
 examples::a_login_refused_for_a_moment_comes_back

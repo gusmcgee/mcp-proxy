@@ -66,13 +66,14 @@ export function signInPages(setting: Setting) {
     server?: Json;
     refusedScope?: string;
     scopeForSend?: string;
+    numbersPerApp?: boolean;
   } = {};
   let held: { wait: Promise<void>; release: () => void } | undefined;
 
   const now = () => Math.floor(Date.now() / 1000) + later;
   const secret = (kind: string) => `made-up-key-${kind}-${randomBytes(16).toString("hex")}`;
-  const about = (account: string) => ({
-    sub: `${account}-${naming}`,
+  const about = ({ account, app }: SignIn) => ({
+    sub: lie.numbersPerApp ? `${account}-${naming}-${app}` : `${account}-${naming}`,
     email: `${account}@example.com`,
     email_verified: true,
   });
@@ -84,7 +85,7 @@ export function signInPages(setting: Setting) {
     ...(knowsWho && {
       userinfo_endpoint: `${pages}/userinfo`,
       jwks_uri: `${pages}/keys`,
-      subject_types_supported: ["public"],
+      subject_types_supported: [lie.numbersPerApp ? "pairwise" : "public"],
       id_token_signing_alg_values_supported: ["RS256"],
     }),
     ...(setting.canAskForTheAccount && { prompt_values_supported: ["select_account"] }),
@@ -101,7 +102,7 @@ export function signInPages(setting: Setting) {
   });
 
   function idToken(signIn: SignIn, nonce?: string) {
-    const claims = { iss: issuer, aud: signIn.app, iat: now(), exp: now() + HOUR, nonce, ...about(signIn.account) };
+    const claims = { iss: issuer, aud: signIn.app, iat: now(), exp: now() + HOUR, nonce, ...about(signIn) };
     const parts = [{ alg: "RS256", kid: "one" }, claims]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
@@ -304,7 +305,7 @@ export function signInPages(setting: Setting) {
         case "GET /userinfo": {
           const signIn = signInOf(request.headers.authorization?.replace(/^Bearer /, "") ?? "");
           if (!knowsWho) break;
-          return signIn?.scopes.includes("openid") ? answer(200, about(signIn.account)) : answer(401, {});
+          return signIn?.scopes.includes("openid") ? answer(200, about(signIn)) : answer(401, {});
         }
       }
       answer(404, {});

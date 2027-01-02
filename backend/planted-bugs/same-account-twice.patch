@@ -1,14 +1,22 @@
 Must fail: one_account_cant_be_two_logins_on_a_server
 diff --git a/backend/src/signin/flow.rs b/backend/src/signin/flow.rs
-index bc69efa..2dcd1a4 100644
+index e36c028..3891b4a 100644
 --- a/backend/src/signin/flow.rs
 +++ b/backend/src/signin/flow.rs
-@@ -276,7 +276,7 @@ async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compar
-     for login in others {
-         let account = login.sign_in().map(|sign_in| sign_in.account.as_ref());
-         match (new, account) {
--            (Some(new), Some(Some(account))) if is_same(new, account) => {
-+            (Some(new), Some(Some(account))) if is_same(new, account) && !matches!(goal, Goal::New(_)) => {
+@@ -334,14 +334,14 @@ async fn compare(app: &App, goal: &Goal, new: &SignIn) -> Result<Compared, Probl
+             None => SameAccount::CantTell,
+         };
+         match same {
+-            SameAccount::Yes => {
++            SameAccount::Yes if !matches!(goal, Goal::New(_)) => {
                  return Err(refused(format!(
                      "This is the account that {:?} already uses, so nothing was saved. Sign out on the server's page, \
                       then try again.",
+                     login.label
+                 )));
+             }
+-            SameAccount::No => {}
++            SameAccount::Yes | SameAccount::No => {}
+             SameAccount::CantTell => may_be_the_same.push(login.label),
+         }
+     }

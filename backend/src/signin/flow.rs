@@ -122,6 +122,7 @@ pub struct Finished {
     pub goal: Goal,
     pub sign_in: SignIn,
     pub tools: Option<Vec<Tool>>,
+    pub before: Option<Account>,
     pub may_be_the_same: Vec<String>,
 }
 
@@ -220,11 +221,12 @@ pub async fn finish(
     let sign_in = sign_in.map_err(refuse)?;
     let tools = tools(app, goal.url(), &sign_in).await?;
     let _saving = app.sign_ins.saving.lock().await;
-    let compared = compare(app, &goal, sign_in.account.as_ref()).await?;
+    let compared = compare(app, &goal, &sign_in).await?;
     let finished = Finished {
         goal,
         sign_in,
         tools,
+        before: compared.before,
         may_be_the_same: compared.may_be_the_same,
     };
     if compared.is_same_as_before {
@@ -239,23 +241,36 @@ pub async fn finish(
 pub async fn keep(app: &App, session: &str, id: &str) -> Result<i64, Problem> {
     let _saving = app.sign_ins.saving.lock().await;
     let finished = app.sign_ins.finished.find(id, session)?;
-    let compared = compare(app, &finished.goal, finished.sign_in.account.as_ref()).await?;
+    let compared = compare(app, &finished.goal, &finished.sign_in).await?;
     let names = compared.may_be_the_same.iter();
     let unseen: Vec<String> = names
         .filter(|name| !finished.may_be_the_same.contains(name))
         .map(|name| format!("{name:?}"))
         .collect();
+    let mut why = Vec::new();
+    if let Some(before) = &compared.before
+        && finished.before.as_ref() != Some(before)
+    {
+        why.push(format!(
+            "Meanwhile {:?} got the account {}. Keep this one only if it's the same account.",
+            finished.goal.name(),
+            before.shown
+        ));
+    }
     if !unseen.is_empty() {
-        let why = format!(
+        why.push(format!(
             "Meanwhile {} came to this server. Keep this one only if it's another account.",
             unseen.join(" and ")
-        );
+        ));
+    }
+    if !why.is_empty() {
         let finished = Finished {
+            before: compared.before,
             may_be_the_same: compared.may_be_the_same,
             ..Finished::clone(&finished)
         };
         app.sign_ins.finished.add(id, session, finished);
-        return Err(refused(why));
+        return Err(refused(why.join(" ")));
     }
     let login = save(app, &finished).await?;
     app.sign_ins.finished.use_up(id)?;
@@ -285,19 +300,22 @@ async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool
 
 struct Compared {
     is_same_as_before: bool,
+    before: Option<Account>,
     may_be_the_same: Vec<String>,
 }
 
-async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compared, Problem> {
+async fn compare(app: &App, goal: &Goal, new: &SignIn) -> Result<Compared, Problem> {
     let mut others = app.store.every_login().await?;
     let mut old = None;
     if let Goal::Again(Login { id, .. }) = goal {
         let at = others.iter().position(|login| login.id == *id);
         let login = others.remove(at.ok_or_else(logins::gone)?);
-        old = login.sign_in().and_then(|sign_in| sign_in.account.clone());
+        old = login.sign_in().cloned();
     }
-    if let (Some(old), Some(new)) = (&old, new)
-        && !is_same(old, new)
+    let is_same_as_before = old.as_ref().map(|old| is_same(old, new));
+    let before = old.and_then(|old| old.account);
+    if let (Some(old), Some(new)) = (&before, &new.account)
+        && is_same_as_before == Some(SameAccount::No)
     {
         return Err(refused(format!(
             "You signed in as {}, but the login {:?} is for {}. It stays as it was. To use the other account, add a \
@@ -310,27 +328,51 @@ async fn compare(app: &App, goal: &Goal, new: Option<&Account>) -> Result<Compar
     others.retain(|login| is_same_server(&login.url, goal.url()));
     let mut may_be_the_same = Vec::new();
     for login in others {
-        let account = login.sign_in().map(|sign_in| sign_in.account.as_ref());
-        match (new, account) {
-            (Some(new), Some(Some(account))) if is_same(new, account) => {
+        let same = match login.sign_in() {
+            Some(sign_in) => is_same(sign_in, new),
+            None if new.account.is_some() => SameAccount::No,
+            None => SameAccount::CantTell,
+        };
+        match same {
+            SameAccount::Yes => {
                 return Err(refused(format!(
                     "This is the account that {:?} already uses, so nothing was saved. Sign out on the server's page, \
                      then try again.",
                     login.label
                 )));
             }
-            (Some(_), None | Some(Some(_))) => {}
-            (None, _) | (Some(_), Some(None)) => may_be_the_same.push(login.label),
+            SameAccount::No => {}
+            SameAccount::CantTell => may_be_the_same.push(login.label),
         }
     }
     Ok(Compared {
-        is_same_as_before: old.is_some() && new.is_some(),
+        is_same_as_before: is_same_as_before == Some(SameAccount::Yes),
+        before: before.filter(|_| new.account.is_some()),
         may_be_the_same,
     })
 }
 
-fn is_same(one: &Account, other: &Account) -> bool {
-    one.issuer == other.issuer && one.subject == other.subject
+#[derive(Debug, PartialEq)]
+enum SameAccount {
+    Yes,
+    No,
+    CantTell,
+}
+
+fn is_same(one: &SignIn, other: &SignIn) -> SameAccount {
+    let (Some(account), Some(other_account)) = (&one.account, &other.account) else {
+        return SameAccount::CantTell;
+    };
+    let numbers_differ_by_client = one.server.only_pairwise || other.server.only_pairwise;
+    if account.issuer != other_account.issuer {
+        SameAccount::CantTell
+    } else if account.subject == other_account.subject {
+        SameAccount::Yes
+    } else if numbers_differ_by_client && one.client.id != other.client.id {
+        SameAccount::CantTell
+    } else {
+        SameAccount::No
+    }
 }
 
 fn is_same_server(one: &Url, other: &Url) -> bool {

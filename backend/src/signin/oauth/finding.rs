@@ -275,6 +275,7 @@ async fn read(
         needs_secret: !page[ways_in].is_null() && !lists(ways_in, "none"),
         secret_in,
         answered_at_home,
+        only_pairwise: texts(page, "subject_types_supported") == ["pairwise"],
     })
 }
 

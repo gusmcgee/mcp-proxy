@@ -42,6 +42,8 @@ pub struct AuthServer {
     pub secret_in: SecretIn,
     #[serde(default)]
     pub answered_at_home: bool,
+    #[serde(default)]
+    pub only_pairwise: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

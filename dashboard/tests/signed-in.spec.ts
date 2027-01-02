@@ -10,6 +10,7 @@ const FINISHED: Api.Finished = {
   name: "mail_new",
   is_new: true,
   account: "kim@example.com",
+  before: null,
   others: [],
   tools: login("mail_home").tools,
   profiles: ["id-of-work", "id-of-home"],
@@ -86,6 +87,15 @@ for (const [what, finished, says] of [
     "an old login that gets an account now",
     { ...FINISHED, is_new: false },
     [/kim@example\.com/, /Until now it wasn't known whose account/, /the one that mail_new is for/],
+  ],
+  [
+    "an old login whose server names its accounts differently now",
+    { ...FINISHED, is_new: false, before: "kim@old.example", others: ["office"] },
+    [
+      /kim@example\.com/,
+      /Until now mail_new was for kim@old\.example\. The server names its accounts differently now, so the proxy can't tell if this is the same one\. Keep it only if it is\./,
+      /isn't the account of office,/,
+    ],
   ],
   ["a server that didn't list its tools", { ...FINISHED, tools: null }, [/Not known yet/]],
 ] as const) {
@@ -183,12 +193,17 @@ test("without an answer there is nothing to finish", async ({ page }) => {
   expect(backend.requests.filter(({ request }) => request.startsWith("POST"))).toEqual([]);
 });
 
-for (const width of [1280, 360]) {
-  test(`long names stay in their place, ${width} pixels wide`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    const others = Array.from({ length: 12 }, (_, i) => `${i}`.padEnd(16, "w"));
-    await comeBack(page, { finished: { ...FINISHED, account: `${"kim".repeat(40)}@example.com`, others } });
-    await expect(button(page, "Keep")).toBeVisible();
-    await nothingSticksOut(page);
-  });
-}
+const long = (name: string) => `${name.repeat(40)}@example.com`;
+for (const width of [1280, 360])
+  for (const [what, more] of [
+    ["a new login", {}],
+    ["an old login", { is_new: false, before: long("lee") }],
+  ] as const) {
+    test(`long names stay in their place, ${what}, ${width} pixels wide`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const others = Array.from({ length: 12 }, (_, i) => `${i}`.padEnd(16, "w"));
+      await comeBack(page, { finished: { ...FINISHED, account: long("kim"), others, ...more } });
+      await expect(button(page, "Keep")).toBeVisible();
+      await nothingSticksOut(page);
+    });
+  }
