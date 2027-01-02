@@ -52,7 +52,6 @@ const failsBecause = {
     "http-custom-header-server-validation:sep-2243-server-reject-param-mismatch",
     "http-custom-header-server-validation:sep-2243-server-reject-invalid-param-chars",
   ],
-  "Progress doesn't reach the app yet (#442)": ["tools-call-with-progress"],
   "Questions of old servers don't reach the app yet (#445)":
     label === "old" ? ["tools-call-elicitation", "elicitation-sep1034-defaults", "elicitation-sep1330-enums"] : [],
 };

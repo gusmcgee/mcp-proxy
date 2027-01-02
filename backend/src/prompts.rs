@@ -18,17 +18,18 @@ use rmcp::{
         CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult,
         ClientCapabilities, ClientRequest, ElicitRequestParams, ElicitationCapability, ErrorCode,
         FormElicitationCapability, InputRequest, InputRequiredResult, InputResponses,
-        ProtocolVersion, RequestMetaObject, ServerResult,
+        ProgressNotificationParam, ProtocolVersion, RequestMetaObject, ServerResult,
     },
     service::{PeerRequestOptions, RequestContext, ServiceError},
     transport::streamable_http_client::StreamableHttpError,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 const MAX_TIMES_NOT_READY: usize = 10;
 const PAUSE_WHEN_NOT_READY: Duration = Duration::from_millis(250);
 const LONGEST_SILENCE: Duration = Duration::from_mins(4);
+const LONGEST_WAIT_FOR_THE_APP: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 const AN_ANSWER_ARRIVED: char = '+';
 
@@ -110,15 +111,15 @@ async fn until_it_ends(
         Ok(access) => access,
         Err(failure) => return Err(not_done(app, login, &failure, answers).await),
     };
+    let mut for_app = ForApp {
+        context,
+        shows_forms,
+        longest_wait: LONGEST_WAIT_FOR_THE_APP,
+        furthest_progress: f64::NEG_INFINITY,
+    };
     let mut connection = None;
     let mut times_not_ready = 0;
     loop {
-        if context.ct.is_cancelled() {
-            return Err(Failed {
-                told: explain(login, "isn't needed anymore", answers),
-                outcome: Outcome::Stopped,
-            });
-        }
         let sent = async {
             let connection = match &connection {
                 Some(connection) => connection,
@@ -131,7 +132,13 @@ async fn until_it_ends(
             {
                 return Err(asked_by_another(login, answers).into());
             }
-            send_once(app, connection, login, call.clone(), shows_forms, answers).await
+            if context.ct.is_cancelled() {
+                let told = explain(login, "isn't needed anymore", answers);
+                let outcome = Outcome::Stopped;
+                return Err(Failed { told, outcome }.into());
+            }
+            let call = call.clone();
+            send_once(app, connection, login, call, &mut for_app, answers).await
         };
         let answer = match sent.await {
             Ok(answer) => answer,
@@ -277,11 +284,11 @@ async fn send_once(
     connection: &Arc<Connection>,
     login: &Login,
     call: CallToolRequestParams,
-    shows_forms: bool,
+    for_app: &mut ForApp<'_>,
     answers: Answers,
 ) -> Result<CallToolResponse, NoResult> {
     let mut can = capabilities_without_an_app();
-    if shows_forms {
+    if for_app.shows_forms {
         let forms = ElicitationCapability::new().with_form(FormElicitationCapability::default());
         can.elicitation = Some(forms);
     }
@@ -290,13 +297,17 @@ async fn send_once(
     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
     let answer = match connection.send(request, options).await {
-        Ok(mut sent) => match answer_before_silence(&mut sent).await {
-            Some(answer) => answer,
-            None => {
+        Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app).await {
+            Ok(answer) => answer,
+            Err(GaveUp::Silence) => {
                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
                 tools::see_if_the_server_answers(app, login.clone());
                 let what = "said nothing for four minutes";
                 return Err(no_answer(login, what, Reason::Silent).into());
+            }
+            Err(GaveUp::Cancelled) => {
+                sent.cancel_in_the_background(connection.clone(), "the app cancelled the call");
+                return Err(was_cancelled(login).into());
             }
         },
         Err(error) => Err(error),
@@ -318,7 +329,7 @@ async fn send_once(
         {
             if needs_no_question(&error) {
                 needs_more_than_forms(login, answers)
-            } else if shows_forms {
+            } else if for_app.shows_forms {
                 not_a_form(login, answers)
             } else {
                 cant_show(login, answers)
@@ -354,20 +365,57 @@ fn is_from_rmcp(error: &ErrorData) -> bool {
     error.code == ErrorCode::INTERNAL_ERROR && error.message == session_expired.to_string()
 }
 
-async fn answer_before_silence(sent: &mut Sent) -> Option<Result<ServerResult, ServiceError>> {
+struct ForApp<'a> {
+    context: &'a RequestContext<RoleServer>,
+    shows_forms: bool,
+    longest_wait: Duration,
+    furthest_progress: f64,
+}
+
+enum GaveUp {
+    Silence,
+    Cancelled,
+}
+
+type Answer = Result<ServerResult, ServiceError>;
+
+async fn wait_for_the_answer(sent: &mut Sent, for_app: &mut ForApp<'_>) -> Result<Answer, GaveUp> {
     let mut last_sign = clock::running();
     loop {
         tokio::select! {
             biased;
-            answer = &mut sent.request.rx => {
-                return Some(answer.unwrap_or(Err(ServiceError::TransportClosed)));
+            () = for_app.context.ct.cancelled() => return Err(GaveUp::Cancelled),
+            Some(Heard::Progress(progress)) = sent.heard.recv() => {
+                last_sign = clock::running();
+                for_app.pass_on(progress).await;
             }
-            Some(Heard::Progress(_)) = sent.heard.recv() => last_sign = clock::running(),
+            answer = &mut sent.request.rx => {
+                return Ok(answer.unwrap_or(Err(ServiceError::TransportClosed)));
+            }
             () = sleep(PAUSE_BETWEEN_LOOKS) => {
                 if clock::running().saturating_sub(last_sign) >= LONGEST_SILENCE {
-                    return None;
+                    return Err(GaveUp::Silence);
                 }
             }
+        }
+    }
+}
+
+impl ForApp<'_> {
+    async fn pass_on(&mut self, mut progress: ProgressNotificationParam) {
+        let Some(token) = self.context.meta.get_progress_token() else {
+            return;
+        };
+        // rmcp can hand messages over out of order.
+        if progress.progress <= self.furthest_progress {
+            return;
+        }
+        self.furthest_progress = progress.progress;
+        progress.progress_token = token;
+        let passing_on = self.context.peer.notify_progress(progress);
+        if timeout(self.longest_wait, passing_on).await.is_err() && !self.longest_wait.is_zero() {
+            tracing::info!("An app doesn't read the progress of its call, so it can miss some.");
+            self.longest_wait = Duration::ZERO;
         }
     }
 }
@@ -452,6 +500,17 @@ fn asked_by_another(login: &Login, answers: Answers) -> Failed {
         failed.told.message = format!("{} Call the tool again.", failed.told.message).into();
     }
     failed
+}
+
+fn was_cancelled(login: &Login) -> Failed {
+    let message = format!(
+        "The call to the login {:?} was cancelled, so it isn't known whether it went through.",
+        login.label
+    );
+    Failed {
+        told: ErrorData::internal_error(message, None),
+        outcome: Outcome::Stopped,
+    }
 }
 
 fn no_answer(login: &Login, what: &str, reason: Reason) -> Failed {

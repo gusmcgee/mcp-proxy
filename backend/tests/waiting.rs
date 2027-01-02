@@ -1,4 +1,7 @@
-use crate::common;
+use crate::{
+    common,
+    prompts::{ScriptedServer, asking_for},
+};
 
 use backend::{
     store::Credential,
@@ -62,6 +65,191 @@ async fn progress_keeps_a_call_going() {
 }
 
 #[tokio::test]
+async fn a_new_app_gets_progress_with_its_own_token() {
+    for server in [
+        TestServer::open_and_working().await,
+        TestServer::old_that("refuses").await,
+    ] {
+        let (proxy, _) = with_logins(&[("notes", &server)]).await;
+        let url = proxy.url();
+        let call = tokio::spawn(async move {
+            let key = format!("Bearer {APP_KEY}");
+            let call = json!({
+                "name": "notes__work",
+                "arguments": { "text": "long" },
+                "_meta": { "progressToken": "mine" },
+            });
+            Proxy::send_to(&url, &[("authorization", &key)], "tools/call", call).await
+        });
+        server.works_on(&["long"]).await;
+        for step in [1, 2] {
+            server.report("long", step).await;
+            sleep(Duration::from_millis(500)).await;
+        }
+        server.finish("long").await;
+        let reply = call.await.unwrap();
+        assert!(finished(&reply.message), "{reply:?}");
+        let messages = reply.text.lines().filter_map(|line| {
+            let message: Value = serde_json::from_str(line.strip_prefix("data:")?).ok()?;
+            let progress = &message["params"];
+            (message["method"] == "notifications/progress")
+                .then(|| json!([progress["progressToken"], progress["progress"]]))
+        });
+        let messages: Vec<_> = messages.collect();
+        assert_eq!(messages, [json!(["mine", 1.0]), json!(["mine", 2.0])]);
+    }
+}
+
+#[tokio::test]
+async fn an_app_only_hears_progress_that_it_asked_for_and_that_goes_on() {
+    let server = TestServer::open_and_working().await;
+    let (_proxy, app) = with_logins(&[("notes", &server)]).await;
+    let mut curious = app
+        .begin_with_progress(&Call::new("notes", "work", "curious"))
+        .await;
+    let mut patient = app.begin(&Call::new("notes", "work", "patient")).await;
+    server.works_on(&["curious", "patient"]).await;
+    server.report("patient", 1).await;
+    for step in [2, 1, 2, 3] {
+        server.report("curious", step).await;
+        sleep(Duration::from_millis(200)).await;
+    }
+    for text in ["curious", "patient"] {
+        server.finish(text).await;
+    }
+    for step in [2.0, 3.0] {
+        let heard = curious.hear().await;
+        assert_eq!(heard["params"]["progress"], step, "{heard}");
+    }
+    for call in [&mut curious, &mut patient] {
+        let answer = call.hear().await;
+        assert!(finished(&answer), "{answer}");
+    }
+}
+
+fn a_question() -> Value {
+    let schema = json!({ "type": "object", "properties": {} });
+    let form = json!({ "message": "Sure?", "requestedSchema": schema });
+    asking_for(json!({ "sure": { "method": "elicitation/create", "params": form } }))
+}
+
+#[tokio::test]
+async fn progress_goes_on_where_it_was_before_a_question() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut asks = a_question();
+    asks["reports"] = json!([5]);
+    let done = json!({ "resultType": "complete", "content": [], "reports": [5, 6] });
+    let script = json!([asks, done]).to_string();
+    server.hold("", "the answer");
+    let mut call = app
+        .begin_with_progress(&Call::new("work", "send", &script))
+        .await;
+    let heard = call.hear().await;
+    assert_eq!(heard["params"]["progress"], 5.0, "{heard}");
+    server.change_while_held("", "the answer", || ()).await;
+    let question = call.question().await;
+    server.hold("", "the answer");
+    app.answer(&question, "accept").await;
+    let heard = call.hear().await;
+    assert_eq!(heard["params"]["progress"], 6.0, "{heard}");
+    server.change_while_held("", "the answer", || ()).await;
+    assert!(call.hear().await["result"].is_object());
+}
+
+#[tokio::test]
+async fn a_call_ends_although_its_app_reads_no_progress() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let steps: Vec<_> = (0..60).collect();
+    let script = json!({
+        "resultType": "complete",
+        "content": [],
+        "reports": steps,
+        "says": "x".repeat(1_000_000),
+    });
+    let call = Call::new("work", "send", &script.to_string());
+    let _unread = app.begin_with_progress(&call).await;
+    assert_eq!(proxy.ended_calls(1).await[0]["outcome"], "worked");
+}
+
+#[tokio::test]
+async fn an_app_that_falls_behind_hears_later_progress() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let steps: Vec<_> = (0..60).collect();
+    let mut asks = a_question();
+    asks["reports"] = json!(steps);
+    asks["says"] = json!("x".repeat(1_000_000));
+    let done = json!({ "resultType": "complete", "content": [], "reports": [100] });
+    let script = json!([asks, done]).to_string();
+    server.hold("", "the answer");
+    let mut call = app
+        .begin_with_progress(&Call::new("work", "send", &script))
+        .await;
+    wait_for("An app that falls behind", async || {
+        proxy.logs().contains("doesn't read").then_some(())
+    })
+    .await;
+    server.change_while_held("", "the answer", || ()).await;
+    let question = loop {
+        let heard = call.hear().await;
+        if heard["method"] == "elicitation/create" {
+            break heard;
+        }
+    };
+    server.hold("", "the answer");
+    app.answer(&question, "accept").await;
+    assert_eq!(call.hear().await["params"]["progress"], 100.0);
+    server.change_while_held("", "the answer", || ()).await;
+}
+
+#[tokio::test]
+async fn an_old_app_that_loses_its_connection_has_cancelled_nothing() {
+    let new = TestServer::open_and_working().await;
+    let old = TestServer::old_that("refuses").await;
+    let (proxy, app) = with_logins(&[("new", &new), ("old", &old)]).await;
+    for (login, server) in [("new", &new), ("old", &old)] {
+        let call = app.begin(&Call::new(login, "work", "goes on")).await;
+        server.works_on(&["goes on"]).await;
+        drop(call);
+    }
+    the_proxy_looks_at_the_clock().await;
+    for server in [&new, &old] {
+        assert_eq!(server.told_to_stop().await, [""; 0]);
+        server.finish("goes on").await;
+    }
+    let saved = proxy.ended_calls(2).await;
+    assert!(
+        saved.iter().all(|call| call["outcome"] == "worked"),
+        "{saved:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_call_on_a_hanging_server_leaves_no_connection() {
+    let new = TestServer::open_and_working().await;
+    let old = TestServer::old_that("refuses").await;
+    let (_proxy, app) = with_logins(&[("new", &new), ("old", &old)]).await;
+    for (login, server) in [("new", &new), ("old", &old)] {
+        let call = app.begin(&Call::new(login, "work", "cancelled")).await;
+        server.works_on(&["cancelled"]).await;
+        server.stop_answering().await;
+        assert!(server.connections_of_others().await > 0);
+        app.cancel(&call).await;
+    }
+    for server in [&new, &old] {
+        wait_for("The end of all connections", async || {
+            (server.connections_of_others().await == 0).then_some(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn progress_of_another_call_doesnt_count() {
     let server = TestServer::open_and_working().await;
     let (proxy, app) = with_logins(&[("notes", &server)]).await;
@@ -92,6 +280,17 @@ async fn setting_the_computers_time_ends_no_call() {
     assert!(finished(&answer), "{answer}");
 }
 
+async fn hears_of_a_cancellation(server: &TestServer) {
+    wait_for("The cancellation", async || {
+        let record = server.record().await;
+        let mut methods = record.iter().filter_map(|it| it.method.as_deref());
+        methods
+            .any(|it| it == "notifications/cancelled")
+            .then_some(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_silent_call_is_stopped_at_its_server() {
     let new = TestServer::open_and_working().await;
@@ -112,12 +311,17 @@ async fn a_silent_call_is_stopped_at_its_server() {
         })
         .await;
     }
-    let record = old.record().await;
-    let mut methods = record.iter().filter_map(|it| it.method.as_deref());
-    assert!(
-        methods.any(|it| it == "notifications/cancelled"),
-        "{record:?}"
-    );
+    hears_of_a_cancellation(&old).await;
+}
+
+#[tokio::test]
+async fn a_stopped_call_is_cancelled_at_an_old_server() {
+    let old = TestServer::old_that("refuses").await;
+    let (_proxy, app) = with_logins(&[("old", &old)]).await;
+    let call = app.begin(&Call::new("old", "work", "stopped")).await;
+    old.works_on(&["stopped"]).await;
+    app.cancel(&call).await;
+    hears_of_a_cancellation(&old).await;
 }
 
 #[tokio::test]
