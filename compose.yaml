@@ -141,6 +141,8 @@ services:
     volumes:
       - localhost:/run/localhost
     network_mode: host
+    extra_hosts:
+      - host.docker.internal:host-gateway
 
   dashboard:
     build: dashboard
@@ -159,7 +161,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "--proxy=off", "--quiet", "--spider", "http://127.0.0.1:8080/"]
       interval: 10s
       start_period: 60s
       start_interval: 1s

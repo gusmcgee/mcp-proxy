@@ -545,12 +545,12 @@ async fn a_removed_app_is_cut_off() {
 
     me.go("/");
     me.remove_app("Garden", removed.name());
-    let before = server.record().await;
+    let before = server.calls().await;
     let reply = Proxy::list_tools(&url, &token).await;
     assert_eq!(reply.status, 401, "{reply:?}");
     let refused = removed.call(&Call::new("notes", "send", "after"));
     assert!(!refused.worked, "{refused:?}");
-    assert_eq!(server.record().await, before);
+    assert_eq!(server.calls().await, before);
 
     let works = kept.call(&Call::new("notes", "send", "after"));
     assert!(works.worked, "{works:?}\n{}", proxy.logs());

@@ -31,14 +31,18 @@ export const anyAccount = (logins: Login[]) => logins.some(({ account }) => acco
 export function loginsOf(profile: Api.Profile, logins: Login[]): LoginHere[] {
   return logins.flatMap((login) => {
     const here = profile.logins.find((one) => one.login === login.id);
-    return here ? [{ ...login, on: here.tools_on }] : [];
+    if (!here) return [];
+    const names = login.tools.map(({ name }) => name);
+    return [{ ...login, on: names.filter((name) => !here.tools_off.includes(name)) }];
   });
 }
+
+export const byName = (a: Login, b: Login) => (a.name < b.name ? -1 : 1);
 
 export function inOrderByServer<One extends Login>(logins: One[]) {
   const problemsFirst = (a: One, b: One) => Number(!a.problem) - Number(!b.problem);
   const groups: One[][] = [];
-  for (const login of logins.toSorted((a, b) => problemsFirst(a, b) || (a.name < b.name ? -1 : 1))) {
+  for (const login of logins.toSorted((a, b) => problemsFirst(a, b) || byName(a, b))) {
     const names = new Set(login.tools.map(({ name }) => name));
     const shared = groups.find(
       ([first]) => first!.server === login.server && first!.tools.some(({ name }) => names.has(name)),
@@ -72,10 +76,10 @@ export async function putSwitches(id: string, login: number, { on = [], off = []
   const path = { id, login };
   try {
     await api("PUT /api/profiles/{id}/logins/{login}/tools", { path, body: { on, off } });
-    const change = (tools: string[]) => [...new Set([...tools, ...on])].filter((tool) => !off.includes(tool));
+    const change = (tools: string[]) => [...new Set([...tools, ...off])].filter((tool) => !on.includes(tool));
     keep(id, (profile) => ({
       ...profile,
-      logins: profile.logins.map((one) => (one.login === login ? { login, tools_on: change(one.tools_on) } : one)),
+      logins: profile.logins.map((one) => (one.login === login ? { login, tools_off: change(one.tools_off) } : one)),
     }));
   } finally {
     void reload();

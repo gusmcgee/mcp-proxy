@@ -54,6 +54,37 @@ pub struct Asked {
     pub extra: Vec<(String, String)>,
 }
 
+impl Asked {
+    pub(super) fn scopes_at<'a>(&'a self, server: &'a AuthServer) -> Vec<&'a str> {
+        let Self {
+            scopes,
+            more,
+            untried,
+            ..
+        } = self;
+        let first = if scopes.is_empty() {
+            &server.scopes
+        } else {
+            scopes
+        };
+        let mut all: Vec<&str> = Vec::new();
+        for (scopes, goes_alone) in [
+            (first, true),
+            (more, true),
+            (untried, true),
+            (&server.also, false),
+        ] {
+            let fits = goes_alone || !all.is_empty();
+            for scope in scopes.iter().filter(|_| fits) {
+                if !all.contains(&scope.as_str()) {
+                    all.push(scope);
+                }
+            }
+        }
+        all
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Tokens {
     #[serde(serialize_with = "exposed")]
@@ -164,32 +195,7 @@ impl Once {
     }
 
     fn scopes(&self) -> Vec<&str> {
-        let Asked {
-            scopes,
-            more,
-            untried,
-            ..
-        } = &self.asked;
-        let first = if scopes.is_empty() {
-            &self.server.scopes
-        } else {
-            scopes
-        };
-        let mut all: Vec<&str> = Vec::new();
-        for (scopes, goes_alone) in [
-            (first, true),
-            (more, true),
-            (untried, true),
-            (&self.server.also, false),
-        ] {
-            let fits = goes_alone || !all.is_empty();
-            for scope in scopes.iter().filter(|_| fits) {
-                if !all.contains(&scope.as_str()) {
-                    all.push(scope);
-                }
-            }
-        }
-        all
+        self.asked.scopes_at(&self.server)
     }
 }
 
@@ -300,8 +306,13 @@ fn with_client(
     let mut form = form_urlencoded::Serializer::new(String::new());
     form.extend_pairs(fields)
         .append_pair("resource", &at.resource);
+    let in_header = match at.secret_in {
+        SecretIn::Header => true,
+        SecretIn::Form => false,
+        SecretIn::Either => !client.registered,
+    };
     match &client.secret {
-        Some(secret) if at.secret_in == SecretIn::Header => {
+        Some(secret) if in_header => {
             let [id, secret] = [&client.id, secret.expose_secret()]
                 .map(|text| form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>());
             let both = BASE64_STANDARD.encode(format!("{id}:{secret}"));

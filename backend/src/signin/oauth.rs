@@ -48,6 +48,7 @@ pub struct AuthServer {
 pub enum SecretIn {
     Header,
     Form,
+    Either,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -78,6 +79,7 @@ pub async fn register(
     clients: &Clients,
     server: &Url,
     at: &AuthServer,
+    asked: &Asked,
     back: &Url,
 ) -> Result<Client, Wrong> {
     let address = at.register.as_ref().ok_or(CANT_REGISTER)?;
@@ -85,9 +87,9 @@ pub async fn register(
     let way_in = match at.secret_in {
         _ if !at.needs_secret => "none",
         SecretIn::Header => "client_secret_basic",
-        SecretIn::Form => "client_secret_post",
+        SecretIn::Form | SecretIn::Either => "client_secret_post",
     };
-    let about_us = json!({
+    let mut about_us = json!({
         "client_name": NAME,
         "redirect_uris": [back.as_str()],
         "application_type": if on_this_computer { "native" } else { "web" },
@@ -95,16 +97,26 @@ pub async fn register(
         "response_types": ["code"],
         "token_endpoint_auth_method": way_in,
     });
-    let request = allowed(clients, server, at.answered_at_home, address)
-        .await?
-        .post(address.clone())
-        .header(CONTENT_TYPE, JSON)
-        .body(about_us.to_string());
+    let scopes = asked.scopes_at(at).join(" ");
+    let client = allowed(clients, server, at.answered_at_home, address).await?;
+    let send = async |about_us: &Value| {
+        let request = client.post(address.clone()).header(CONTENT_TYPE, JSON);
+        ask(request.body(about_us.to_string())).await
+    };
+    let without_scopes = about_us.clone();
+    if !scopes.is_empty() {
+        about_us["scope"] = scopes.into();
+    }
+    let mut said = send(&about_us).await?;
+    if said.status.is_client_error() && about_us != without_scopes {
+        // Keycloak refuses to register scopes that its own sign-in page then gives.
+        said = send(&without_scopes).await?;
+    }
     let Said {
         status,
         page: answer,
         ..
-    } = ask(request).await?;
+    } = said;
     match text(&answer, "client_id") {
         Some(id) if status.is_success() => Ok(Client {
             issuer: at.issuer.clone(),

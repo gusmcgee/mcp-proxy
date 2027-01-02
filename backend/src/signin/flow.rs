@@ -146,7 +146,7 @@ pub async fn start(
     };
     let client = match client {
         Some(client) => client,
-        None => register(&app.clients, goal.url(), &found, &back)
+        None => register(&app.clients, goal.url(), &found, &asked, &back)
             .await
             .map_err(refuse)?,
     };

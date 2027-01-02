@@ -733,6 +733,56 @@ async fn what_i_set_and_what_a_tool_needed_is_asked_for() {
     assert_ne!(asked(&again, "state"), asked(&page, "state"));
 }
 
+async fn signs_in_renews_and_gets_more(habits: Habits, registrations: usize) {
+    let it = Setup::start(Habits {
+        scope_for_send: Some("write"),
+        ..habits
+    })
+    .await;
+    let mail = it.add("mail", "work").await;
+    it.assert_calls_reach(&[("mail", "work")]).await;
+    it.proxy.wait(3601);
+    it.assert_calls_reach(&[("mail", "work")]).await;
+    assert_eq!(it.server.renewals().await, 1);
+
+    let send = Call::new("mail", "send", "hello");
+    assert!(!it.proxy.call(&send).await.worked());
+    let again = it.sign_in_again(&mail, "work").await;
+    assert_eq!(again.status, 200, "{again:?}");
+    let sent = it.proxy.call(&send).await;
+    assert!(sent.worked(), "{sent:?}");
+    let mut visits = it.server.visits().await;
+    visits.retain(|visit| visit.path == "/register");
+    assert_eq!(visits.len(), registrations);
+}
+
+#[tokio::test]
+async fn a_server_that_gives_only_the_scopes_named_while_registering_lets_me_in() {
+    let habits = Habits {
+        only_registered_scopes: true,
+        ..Habits::default()
+    };
+    signs_in_renews_and_gets_more(habits, 2).await;
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_to_register_a_scope_lets_me_in() {
+    let habits = Habits {
+        refuses_to_register_scope: Some("openid"),
+        ..Habits::default()
+    };
+    signs_in_renews_and_gets_more(habits, 4).await;
+}
+
+#[tokio::test]
+async fn a_server_that_wants_the_client_id_in_the_form_lets_me_in() {
+    let habits = Habits {
+        gives_secrets: true,
+        ..Habits::default()
+    };
+    signs_in_renews_and_gets_more(habits, 2).await;
+}
+
 #[tokio::test]
 async fn a_permission_that_the_server_refuses_isnt_asked_for_forever() {
     let it = Setup::start(Habits {

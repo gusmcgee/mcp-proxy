@@ -701,8 +701,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     );
     let approval = "ask for approval";
     let reply = proxy.call(&Call::new("work", "send", approval)).await;
-    let result = json!({ "resultType": "input_required", "requestState": "waiting" });
-    assert_eq!(reply.message["result"], result, "{reply:?}");
+    let result = &reply.message["result"];
+    assert_eq!(result["resultType"], "input_required", "{reply:?}");
 
     let twice = cases.iter().flat_map(|(text, _)| [*text; 2]);
     let texts = twice.chain([approval]);

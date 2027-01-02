@@ -40,8 +40,12 @@ impl<T> HidesSecrets<T> {
         let key = in_every_form(parts, SHORTEST_KEY);
 
         let in_path = url.path_segments().into_iter().flatten();
-        let in_query = url.query_pairs().map(|(_, value)| value.into_owned());
-        let in_query: Vec<_> = in_query.collect();
+        let as_written = url.query().unwrap_or_default().split('&');
+        let as_written = as_written.map(|part| part.split_once('=').unwrap_or((part, "")));
+        let as_written = as_written.map(|(name, value)| value_or_lone_name(name, value).to_owned());
+        let decoded = url.query_pairs();
+        let decoded = decoded.map(|(name, value)| value_or_lone_name(&name, &value).to_owned());
+        let in_query: Vec<_> = as_written.chain(decoded).collect();
         let parts = in_path.chain(in_query.iter().map(String::as_str));
         let address = in_every_form(parts, SHORTEST_IN_ADDRESS);
         Self {
@@ -50,6 +54,11 @@ impl<T> HidesSecrets<T> {
             key,
         }
     }
+}
+
+fn value_or_lone_name<'a>(name: &'a str, value: &'a str) -> &'a str {
+    let is_only_base64_padding = value.chars().all(|character| character == '=');
+    if is_only_base64_padding { name } else { value }
 }
 
 fn without_prefix(key: &str) -> Option<&str> {

@@ -176,7 +176,7 @@ def read_limit_on_comments(repository):
 
 
 def main():
-    repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-proxy")
+    repository = os.environ.get("REPOSITORY", "gusmcgee/mcp-trunk")
     now = datetime.now(UTC)
     pulls, found, due, ready = overview(repository)
     for run in unreported_failures_after_merging(repository, found):

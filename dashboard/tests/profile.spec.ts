@@ -20,9 +20,9 @@ const box = (page: Page, name: string) => page.getByRole("checkbox", { name, exa
 const sent = (backend: { requests: { request: string; body: unknown }[] }, method: string) =>
   backend.requests.filter(({ request }) => request.startsWith(method)).map(({ request, body }) => [request, body]);
 
-const oneMail = (tools_on?: string[], more: Partial<Login> = {}) => ({
+const oneMail = (on?: string[], more: Partial<Login> = {}) => ({
   logins: [{ ...login("mail_home"), ...more }],
-  profiles: [made("general", [inProfile("mail_home", tools_on)])],
+  profiles: [made("general", [inProfile("mail_home", on)])],
 });
 
 async function holdAnswers(page: Page, address: string) {
@@ -121,7 +121,7 @@ test("a login opens to its tools by what they do, and closes again", async ({ pa
   await expect(page.getByRole("switch")).toHaveCount(0);
 });
 
-test("logins of one server share a list, with a column of switches each, dimmed where they have no effect", async ({
+test("logins of one server share a list, with a column of switches each, dimmed where they have no effect, and by name also when one has a problem", async ({
   page,
 }) => {
   await fake(page, {
@@ -145,9 +145,9 @@ test("logins of one server share a list, with a column of switches each, dimmed 
   const work = await left(tool(page, "mail_work__search_threads"));
   const home = await left(tool(page, "mail_home__search_threads"));
   const name = await left(page.getByText("search_threads"));
-  expect(work).toBeLessThan(home);
-  expect(name - home).toBeGreaterThan(0);
-  expect(name - home).toBeLessThan(home - work);
+  expect(home).toBeLessThan(work);
+  expect(name - work).toBeGreaterThan(0);
+  expect(name - work).toBeLessThan(work - home);
   expect(await right(page.getByText("_work", { exact: true }).first())).toBe(
     await right(tool(page, "mail_work__search_threads")),
   );
@@ -185,7 +185,7 @@ test("logins at one address with other tools have a list of their own", async ({
     profiles: [
       made(
         "general",
-        logins.map(({ id }) => ({ login: id, tools_on: [] })),
+        logins.map(({ id }) => ({ login: id, tools_off: [] })),
       ),
     ],
   });
@@ -226,6 +226,18 @@ test("a switch changes one tool of one login in one profile, once the backend ha
   await tab(page, "general").click();
   await button(page, "calendar_work").click();
   await expect(tool(page, "calendar_work__list_events")).toBeChecked();
+});
+
+test("a tool that the server adds between the page's two requests is on", async ({ page }) => {
+  const backend = await fake(page, oneMail());
+  const release = await holdAnswers(page, "**/api/logins");
+  const profiles = page.waitForResponse("**/api/profiles");
+  await page.goto("/");
+  await profiles;
+  backend.logins[0]!.tools.push({ name: "archive", description: "", effect: "change" });
+  release();
+  await button(page, "mail_home").click();
+  await expect(tool(page, "mail_home__archive")).toBeChecked();
 });
 
 test("a switch that the backend refuses says so, stays as it was and shows what is true now", async ({ page }) => {
@@ -444,7 +456,7 @@ test("logins that can't be loaded say so, and can be asked for again", async ({ 
 test("a login that only the profile knows yet doesn't break the page", async ({ page }) => {
   await fake(page, {
     logins: [login("mail_home")],
-    profiles: [made("general", [inProfile("mail_home"), { login: 99, tools_on: [] }])],
+    profiles: [made("general", [inProfile("mail_home"), { login: 99, tools_off: [] }])],
   });
   await page.goto("/");
   await expect(row(page, "mail_home")).toBeVisible();
@@ -566,7 +578,7 @@ for (const { names, width } of [
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const logins = names.map((name, i) => ({ ...login("mail_home"), id: i + 1, name }));
-    const all = logins.map(({ id }) => ({ login: id, tools_on: [] }));
+    const all = logins.map(({ id }) => ({ login: id, tools_off: [] }));
     await fake(page, { logins, profiles: [made("general", all)] });
     await page.goto("/");
     await button(page, names[0]!).click();

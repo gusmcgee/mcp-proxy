@@ -18,6 +18,9 @@ pub struct Habits {
     pub can_ask_for_the_account: bool,
     pub anyone_lists_tools: bool,
     pub scope_for_send: Option<&'static str>,
+    pub gives_secrets: bool,
+    pub only_registered_scopes: bool,
+    pub refuses_to_register_scope: Option<&'static str>,
     pub asks: bool,
 }
 
@@ -31,6 +34,9 @@ impl Default for Habits {
             can_ask_for_the_account: true,
             anyone_lists_tools: false,
             scope_for_send: None,
+            gives_secrets: false,
+            only_registered_scopes: false,
+            refuses_to_register_scope: None,
             asks: false,
         }
     }
@@ -49,6 +55,9 @@ impl Habits {
             "canAskForTheAccount": self.can_ask_for_the_account,
             "anyoneListsTools": self.anyone_lists_tools,
             "scopeForSend": self.scope_for_send,
+            "givesSecrets": self.gives_secrets,
+            "onlyRegisteredScopes": self.only_registered_scopes,
+            "refusesToRegisterScope": self.refuses_to_register_scope,
         })
     }
 }

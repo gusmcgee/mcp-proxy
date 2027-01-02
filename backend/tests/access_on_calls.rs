@@ -1,6 +1,6 @@
 use crate::{
     common,
-    prompts::ScriptedServer,
+    prompts::{ScriptedServer, answer_to, new_app},
     store::{add_profile, open},
 };
 
@@ -26,8 +26,9 @@ impl SignInServer {
         let server = Url::parse(&self.url()).unwrap();
         let back = Url::parse("http://localhost:8800/signed-in").unwrap();
         let found = discover(&clients, &server).await.unwrap().unwrap();
-        let client = register(&clients, &server, &found, &back).await.unwrap();
-        let once = Once::new(found, client, Asked::default(), back).unwrap();
+        let asked = Asked::default();
+        let client = register(&clients, &server, &found, &asked, &back).await;
+        let once = Once::new(found, client.unwrap(), asked, back).unwrap();
         let browser = reqwest::Client::builder().redirect(Policy::none());
         let pressed = format!("press={account}&password={SERVER_PASSWORD}");
         let page = browser.build().unwrap().post(once.page()).body(pressed);
@@ -658,6 +659,44 @@ async fn an_answer_to_a_question_goes_out_with_new_access() {
     assert_eq!(end["result"]["isError"], Value::Null, "{end}");
     assert_eq!(it.server.mcp.deleted().await, ["old"]);
     assert_eq!(it.server.renewals().await, 2);
+
+    let call = Call::new("work", "delete_all", "new");
+    let mut reply = new_app(&it.proxy, &call, json!({})).await;
+    for _ in 1..=2 {
+        it.both_wait_an_hour().await;
+        reply = new_app(&it.proxy, &call, answer_to(&reply, "accept")).await;
+    }
+    assert!(reply.worked(), "{reply:?}");
+    assert_eq!(it.server.mcp.deleted().await, ["old", "new"]);
+    assert_eq!(it.server.renewals().await, 4);
+}
+
+#[tokio::test]
+async fn an_answer_never_goes_out_with_another_accounts_access() {
+    let it = Setup::start(Habits {
+        asks: true,
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    let app = OldApp::open(&it.proxy, APP_KEY).await;
+    let mut old = app.begin(&Call::new("work", "delete", "old")).await;
+    let question = old.question().await;
+    let call = Call::new("work", "delete", "new");
+    let asked = new_app(&it.proxy, &call, json!({})).await;
+
+    let home = it.server.signed_in("home").await;
+    it.store.replace_sign_in(work, &home).await.unwrap();
+    it.server.end_access("work").await;
+
+    app.answer(&question, "accept").await;
+    let old = old.next().await.unwrap();
+    let new = new_app(&it.proxy, &call, answer_to(&asked, "accept")).await;
+    for end in [old, new.message] {
+        let why = end["error"]["message"].as_str().unwrap_or_default();
+        assert!(why.contains("was changed or replaced"), "{end}");
+    }
+    assert_eq!(it.server.mcp.deleted().await, [""; 0]);
 }
 
 #[tokio::test]

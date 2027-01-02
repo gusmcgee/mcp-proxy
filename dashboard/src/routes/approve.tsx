@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRoute, useLocation } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
-import { api, Refused } from "../api";
+import { api, Refused, TEN_SECONDS } from "../api";
 import type { Approval } from "../api.gen";
 import { Field } from "../components/field";
 import { Problem, Warning } from "../components/problem";
@@ -17,11 +17,6 @@ const MOST_TOOLS_SHOWN_AT_ONCE = 10;
 
 function Approve() {
   const query = useLocation({ select: ({ searchStr }) => searchStr.slice(1) });
-  const asked = useQuery({
-    queryKey: ["approval", query],
-    queryFn: () => api("GET /api/approval", { rawQuery: query }),
-    staleTime: Infinity,
-  });
   const [approved, setApproved] = useState<boolean>();
   const { send, isPending, error } = useSend(async (answer: { approve: boolean; name?: string }) => {
     const { go } = await api("POST /api/approval", { body: { query, ...answer } });
@@ -29,7 +24,15 @@ function Approve() {
     location.assign(go);
   });
 
-  const problem = asked.failureReason ?? error;
+  const unanswered = !isPending && approved === undefined;
+  const asked = useQuery({
+    queryKey: ["approval", query],
+    queryFn: () => api("GET /api/approval", { rawQuery: query }),
+    refetchInterval: TEN_SECONDS,
+    enabled: unanswered,
+  });
+
+  const problem = (unanswered ? asked.failureReason : null) ?? error;
   const cantBeApproved = problem instanceof Refused && problem.status === 422;
   if (!asked.data && !problem) return null;
   return (

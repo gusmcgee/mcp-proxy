@@ -39,7 +39,7 @@ fn message(question: &Value) -> &str {
     question["params"]["message"].as_str().unwrap()
 }
 
-async fn new_app(proxy: &Proxy, call: &Call, more: Value) -> Reply {
+pub async fn new_app(proxy: &Proxy, call: &Call, more: Value) -> Reply {
     let mut parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
     for (name, value) in more.as_object().unwrap() {
         parameters[name] = value.clone();
@@ -48,6 +48,17 @@ async fn new_app(proxy: &Proxy, call: &Call, more: Value) -> Reply {
     proxy
         .send_with(&[("authorization", &key)], "tools/call", parameters)
         .await
+}
+
+pub fn answer_to(asked: &Reply, action: &str) -> Value {
+    let asked = &asked.message["result"];
+    let question = &asked["inputRequests"]["sure"];
+    assert!(question.is_object(), "{asked}");
+    let mut more = json!({ "inputResponses": { "sure": answer(action) } });
+    if let Some(state) = asked.get("requestState") {
+        more["requestState"] = state.clone();
+    }
+    more
 }
 
 async fn accounts_that_sent(server: &TestServer, text: &str) -> Vec<String> {
@@ -108,8 +119,8 @@ async fn ask_all_at_once(proxy: &Arc<Proxy>, calls: Vec<Call>) -> Vec<String> {
                 assert_eq!(message(&result["inputRequests"]["sure"]), expected);
                 everyone.wait().await;
                 sleep(wait).await;
-                let answers = json!({ "inputResponses": { "sure": answer(action) } });
-                let end = new_app(&proxy, &call, answers).await.message;
+                let end = new_app(&proxy, &call, answer_to(&asked, action)).await;
+                let end = end.message;
                 assert_eq!(deleted(&end), action == "accept", "{call:?}: {end}");
             });
         }
@@ -262,6 +273,109 @@ async fn a_yes_does_nothing_once_the_call_isnt_allowed_anymore() {
         assert_eq!(accounts_that_sent(&server, &stopped.text).await.len(), 1);
         assert_eq!(server.deleted().await, [&*allowed.text]);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_only_reaches_the_login_that_asked() {
+    let mut random = random();
+    let server = TestServer::asking(&["work", "home"]).await;
+    let mut calls = Vec::new();
+    for change in ["new note", "new key", "replaced"] {
+        for (tool, questions) in [("delete", 1), ("delete_all", 1), ("delete_all", 2)] {
+            let label = format!("login-{}", calls.len());
+            let text = format!("{:x}", random.u64(..));
+            calls.push((change, questions, Call::new(&label, tool, &text)));
+        }
+    }
+    let login = |label: &str, account| json!({ "label": label, "url": server.url(), "key": key_of(account) });
+    let logins: Vec<_> = calls
+        .iter()
+        .flat_map(|(.., call)| {
+            let spare = format!("spare-{}", call.login);
+            [login(&call.login, "work"), login(&spare, "home")]
+        })
+        .collect();
+    let names: Vec<_> = logins.iter().map(|login| &login["label"]).collect();
+    let profile = json!({ "id": PROFILE, "logins": names, "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
+    let me = proxy.signed_in().await;
+    let saved = me.api("GET", "/api/logins", &Value::Null).await.message;
+    let saved = saved.as_array().unwrap();
+    random.shuffle(&mut calls);
+    let older_app = OldApp::open(&proxy, APP_KEY).await;
+
+    join_all(calls.iter().map(async |(change, questions, call)| {
+        let mut asked = new_app(&proxy, call, json!({})).await;
+        for _ in 1..*questions {
+            asked = new_app(&proxy, call, answer_to(&asked, "accept")).await;
+        }
+        let text = format!("older {}", call.text);
+        let mut older = older_app
+            .begin(&Call {
+                text,
+                ..call.clone()
+            })
+            .await;
+        let mut question = older.question().await;
+        for _ in 1..*questions {
+            older_app.answer(&question, "accept").await;
+            question = older.question().await;
+        }
+
+        let login = saved.iter().find(|login| login["name"] == *call.login);
+        let id = &login.unwrap()["id"];
+        let edit = match *change {
+            "new note" => Some(json!({ "note": "new" })),
+            "new key" => Some(json!({ "key": key_of("home") })),
+            _ => None,
+        };
+        if let Some(edit) = edit {
+            let path = format!("/api/logins/{id}");
+            let edited = me.api("PATCH", &path, &edit).await;
+            assert_eq!(edited.status, 200, "{edited:?}");
+        } else {
+            let label = &call.login;
+            proxy.sql(&format!(
+                "delete from logins where id = {id};
+                 update logins set label = '{label}' where label = 'spare-{label}'"
+            ));
+        }
+
+        let mut end = new_app(&proxy, call, answer_to(&asked, "accept")).await;
+        older_app.answer(&question, "accept").await;
+        let mut older_end = older.next().await.unwrap();
+        if *change == "new note" {
+            if end.message["result"]["resultType"] == "input_required" {
+                end = new_app(&proxy, call, answer_to(&end, "accept")).await;
+                older_app.answer(&older_end, "accept").await;
+                older_end = older.next().await.unwrap();
+            }
+            assert!(deleted(&end.message), "{call:?}: {end:?}");
+            assert!(deleted(&older_end), "{call:?}: {older_end}");
+        } else {
+            let expected = format!(
+                "The login {:?} was changed or replaced after it asked, so nothing was done. Call the tool again.",
+                call.login
+            );
+            assert_eq!(end.message["error"]["message"], expected, "{change}: {end:?}");
+            let expected = match *change {
+                "replaced" => format!("The login {:?} was deleted, so nothing was done.", call.login),
+                _ => expected,
+            };
+            assert_eq!(older_end["error"]["message"], expected, "{change}: {older_end}");
+        }
+    }))
+    .await;
+
+    let mut allowed: Vec<_> = calls
+        .iter()
+        .filter(|(change, ..)| *change == "new note")
+        .flat_map(|(.., call)| [call.text.clone(), format!("older {}", call.text)])
+        .collect();
+    allowed.sort();
+    let mut done = server.deleted().await;
+    done.sort();
+    assert_eq!(done, allowed);
 }
 
 #[tokio::test]
@@ -450,10 +564,7 @@ async fn two_questions_in_a_row_are_both_asked() {
         let result = &asked.message["result"];
         let question = message(&result["inputRequests"]["sure"]);
         assert_eq!(question, format!("[work] {words} all of new?"));
-        more = json!({
-            "inputResponses": { "sure": answer("accept") },
-            "requestState": result["requestState"],
-        });
+        more = answer_to(&asked, "accept");
     }
     assert!(deleted(&new_app(&proxy, &call, more).await.message));
 
@@ -681,13 +792,22 @@ async fn a_server_that_isnt_ready_is_called_again() {
     assert!(message.starts_with(expected), "{end}");
     assert_eq!(take_states_and_answers(&server).len(), 11);
 
-    let reply = new_app(&proxy, &patient, json!({ "requestState": "from before" })).await;
-    let result = &reply.message["result"];
-    assert_eq!(result["requestState"], "state 1", "{reply:?}");
+    let told = json!({ "requestState": "a.b", "resultType": "input_required" });
+    let script = Call::new("work", "send", &json!([told, told]).to_string());
+    let reply = new_app(&proxy, &script, json!({})).await;
+    let state = &reply.message["result"]["requestState"];
+    let reply = new_app(&proxy, &script, json!({ "requestState": state })).await;
+    assert_eq!(reply.message["result"]["requestState"], *state, "{reply:?}");
     assert_eq!(
         take_states_and_answers(&server),
-        [(json!("from before"), json!(null))]
+        [(json!(null), json!(null)), (json!("a.b"), json!(null))]
     );
+
+    let without_state = json!({ "inputResponses": { "sure": answer("accept") } });
+    let reply = new_app(&proxy, &script, without_state).await;
+    let expected = "The login \"work\" got an answer without the `requestState` that came with its question, so nothing was done.";
+    assert_eq!(reply.message["error"]["message"], expected, "{reply:?}");
+    assert_eq!(take_states_and_answers(&server), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

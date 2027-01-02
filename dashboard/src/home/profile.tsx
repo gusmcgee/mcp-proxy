@@ -5,7 +5,16 @@ import { useCopy } from "../components/copy";
 import { Problem } from "../components/problem";
 import { App } from "./app";
 import { LoginRow } from "./login";
-import { anyAccount, EFFECTS, type Login, type LoginHere, inOrderByServer, loginsOf, shortAddress } from "./logins";
+import {
+  anyAccount,
+  byName,
+  EFFECTS,
+  type Login,
+  type LoginHere,
+  inOrderByServer,
+  loginsOf,
+  shortAddress,
+} from "./logins";
 import { AddLogins } from "./pick-logins";
 import { Tools } from "./tools";
 
@@ -94,7 +103,7 @@ function Logins({ profile, logins }: { profile: Api.Profile; logins: LoginHere[]
             </div>
             {open && (
               <div className="min-w-0 lg:col-span-full">
-                <Tools profile={profile.id} logins={group} />
+                <Tools profile={profile.id} logins={group.toSorted(byName)} />
               </div>
             )}
           </div>

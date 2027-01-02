@@ -178,7 +178,7 @@ async fn use_server(
                     secret: Some(by_hand.client_secret.as_str().into()),
                     registered: false,
                 },
-                None => register(&clients, &server, &found, &back).await?,
+                None => register(&clients, &server, &found, &asked, &back).await?,
             };
             let once = Once::new(found, client, asked.clone(), back.clone())?;
             exchange(&clients, &server, &once, &answer_of(&once).await).await
