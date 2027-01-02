@@ -1,3 +1,4 @@
+use crate::store::Credential;
 use futures_util::StreamExt;
 use reqwest::{
     StatusCode,
@@ -17,6 +18,7 @@ use rmcp::{
         },
     },
 };
+use secrecy::ExposeSecret;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -49,21 +51,26 @@ impl InUse {
 }
 
 #[derive(Clone, Default)]
-pub struct TooLarge(Arc<Mutex<Seen>>);
+pub struct Noted(Arc<Mutex<Seen>>);
 
 #[derive(Default)]
 struct Seen {
     last_events: HashMap<RequestId, String>,
     too_large: HashSet<RequestId>,
+    unnamed_errors: HashSet<RequestId>,
 }
 
-impl TooLarge {
+impl Noted {
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn note(&self, request: &RequestId) {
+    fn too_large(&self, request: &RequestId) {
         self.seen().too_large.insert(request.clone());
+    }
+
+    fn unnamed_error(&self, request: &RequestId) {
+        self.seen().unnamed_errors.insert(request.clone());
     }
 
     fn can_be_picked_up_after(&self, event: &str, request: &RequestId) {
@@ -78,7 +85,7 @@ impl TooLarge {
         requests.next().is_none().then(|| request.clone())
     }
 
-    pub fn any(&self) -> bool {
+    pub fn any_too_large(&self) -> bool {
         !self.seen().too_large.is_empty()
     }
 
@@ -90,12 +97,16 @@ impl TooLarge {
 
 pub struct OneAnswer {
     request: RequestId,
-    all: TooLarge,
+    all: Noted,
 }
 
 impl OneAnswer {
     pub fn was_too_large(&self) -> bool {
         self.all.seen().too_large.contains(&self.request)
+    }
+
+    pub fn named_no_request(&self) -> bool {
+        self.all.seen().unnamed_errors.contains(&self.request)
     }
 }
 
@@ -104,29 +115,50 @@ impl Drop for OneAnswer {
         let mut seen = self.all.seen();
         seen.last_events.remove(&self.request);
         seen.too_large.remove(&self.request);
+        seen.unnamed_errors.remove(&self.request);
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SeparateStream {
+    NotOpenYet,
+    OpenOrNotOffered,
+    Lost,
 }
 
 #[derive(Clone)]
 pub struct CatchesOddAnswers {
     client: reqwest::Client,
     an_error_named_no_request: Arc<AtomicBool>,
-    too_large: TooLarge,
+    noted: Noted,
+    separate_stream: watch::Sender<SeparateStream>,
+    credential: watch::Receiver<Credential>,
     in_use: InUse,
 }
 
 impl CatchesOddAnswers {
     pub fn new(
         client: reqwest::Client,
-        too_large: TooLarge,
+        noted: Noted,
         an_error_named_no_request: Arc<AtomicBool>,
+        separate_stream: watch::Sender<SeparateStream>,
+        credential: watch::Receiver<Credential>,
         in_use: InUse,
     ) -> Self {
         Self {
             client,
-            too_large,
+            noted,
             an_error_named_no_request,
+            separate_stream,
+            credential,
             in_use,
+        }
+    }
+
+    fn newest(&self, access: Option<String>) -> Option<String> {
+        match &*self.credential.borrow() {
+            Credential::SignIn(now) => Some(now.tokens.access.expose_secret().to_owned()),
+            Credential::Open | Credential::Key { .. } => access,
         }
     }
 
@@ -135,17 +167,17 @@ impl CatchesOddAnswers {
         let Some(answers) = answers else {
             return events;
         };
-        let too_large = self.too_large.clone();
-        let noted = events.inspect(move |event| match event {
+        let noted = self.noted.clone();
+        let events = events.inspect(move |event| match event {
             Ok(event) => {
                 if let Some(id) = &event.id {
-                    too_large.can_be_picked_up_after(id, &answers);
+                    noted.can_be_picked_up_after(id, &answers);
                 }
             }
-            Err(error) if is_over_the_limit(error) => too_large.note(&answers),
+            Err(error) if is_over_the_limit(error) => noted.too_large(&answers),
             Err(_) => {}
         });
-        noted.boxed()
+        events.boxed()
     }
 }
 
@@ -202,7 +234,7 @@ impl StreamableHttpClient for CatchesOddAnswers {
         headers: Headers,
     ) -> Answer<StreamableHttpPostResponse> {
         self.client
-            .post_message(uri, message, session, key, headers)
+            .post_message(uri, message, session, self.newest(key), headers)
             .await
     }
 
@@ -224,13 +256,29 @@ impl StreamableHttpClient for CatchesOddAnswers {
             JsonRpcMessage::Notification(sent) => (None, is_initialized(sent)),
             _ => (None, false),
         };
-        let posting = self
-            .client
-            .post_message_with_response_limits(uri, message, session, key, headers, limits);
+        let starts = matches!(&message, JsonRpcMessage::Request(asked)
+            if matches!(asked.request, ClientRequest::InitializeRequest(_)));
+        let posting = self.client.post_message_with_response_limits(
+            uri,
+            message,
+            session,
+            self.newest(key),
+            headers,
+            limits,
+        );
         let answer = select! {
             answer = posting => answer,
             () = self.in_use.clone().ends() => Err(StreamableHttpError::TransportChannelClosed),
         };
+        if let Ok(
+            StreamableHttpPostResponse::Json(_, None) | StreamableHttpPostResponse::Sse(_, None),
+        ) = &answer
+            && starts
+        {
+            // rmcp opens this stream only for a server that gives a session.
+            self.separate_stream
+                .send_replace(SeparateStream::OpenOrNotOffered);
+        }
         match answer {
             // rmcp loses the reason when this message fails. The next one gets the same answer.
             _ if says_it_started => Ok(StreamableHttpPostResponse::Accepted),
@@ -251,12 +299,15 @@ impl StreamableHttpClient for CatchesOddAnswers {
                 if error.id.is_none() =>
             {
                 self.an_error_named_no_request.store(true, SeqCst);
+                if let Some(request) = request {
+                    self.noted.unnamed_error(&request);
+                }
                 let error = JsonRpcMessage::Error(error);
                 Ok(StreamableHttpPostResponse::Json(error, session))
             }
             Err(error @ StreamableHttpError::ResponseBodyTooLarge { .. }) => {
                 if let Some(request) = request {
-                    self.too_large.note(&request);
+                    self.noted.too_large(&request);
                 }
                 Err(error)
             }
@@ -271,7 +322,9 @@ impl StreamableHttpClient for CatchesOddAnswers {
         key: Option<String>,
         headers: Headers,
     ) -> Answer<()> {
-        self.client.delete_session(uri, session, key, headers).await
+        self.client
+            .delete_session(uri, session, self.newest(key), headers)
+            .await
     }
 
     async fn get_stream(
@@ -283,7 +336,7 @@ impl StreamableHttpClient for CatchesOddAnswers {
         headers: Headers,
     ) -> Answer<BoxedSseResponse> {
         self.client
-            .get_stream(uri, session, last_event, key, headers)
+            .get_stream(uri, session, last_event, self.newest(key), headers)
             .await
     }
 
@@ -298,19 +351,46 @@ impl StreamableHttpClient for CatchesOddAnswers {
     ) -> Answer<BoxedSseResponse> {
         let answers = last_event
             .as_deref()
-            .and_then(|event| self.too_large.request_to_pick_up(event));
+            .and_then(|event| self.noted.request_to_pick_up(event));
         let goes_on = last_event.is_some();
+        let is_first = *self.separate_stream.borrow() == SeparateStream::NotOpenYet;
         let events = self
             .client
-            .get_stream_with_max_sse_event_size(uri, session, last_event, key, headers, longest)
+            .get_stream_with_max_sse_event_size(
+                uri,
+                session,
+                last_event,
+                self.newest(key),
+                headers,
+                longest,
+            )
             .await;
-        match events {
-            Ok(events) => Ok(self.note(events, answers)),
+        let events = match events {
             // rmcp asks again without end.
             Err(StreamableHttpError::Client(error)) if goes_on && has_forgotten(&error) => {
                 Err(StreamableHttpError::SessionExpired)
             }
-            Err(error) => Err(error),
+            events => events,
+        };
+        match &events {
+            Ok(_) | Err(StreamableHttpError::ServerDoesNotSupportSse) => {
+                if is_first {
+                    self.separate_stream
+                        .send_replace(SeparateStream::OpenOrNotOffered);
+                }
+            }
+            // rmcp never opens the stream again after these.
+            Err(error) if is_first || matches!(error, StreamableHttpError::SessionExpired) => {
+                self.separate_stream.send_replace(SeparateStream::Lost);
+            }
+            Err(_) => {}
         }
+        let separate_stream = self.separate_stream.clone();
+        let note = move |event: &Result<_, _>| {
+            if event.as_ref().is_err_and(is_over_the_limit) {
+                separate_stream.send_replace(SeparateStream::Lost);
+            }
+        };
+        Ok(self.note(events?.inspect(note).boxed(), answers))
     }
 }

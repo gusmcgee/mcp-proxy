@@ -4,14 +4,17 @@ use crate::{
     calls::{Answers, Failed, NewCall, Outcome, Reason},
     clock,
     proxy::{failed_before_any_call, found_by_the_check, profile},
+    sessions::SESSION,
     signin::access::Access,
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, GOT_AN_ERROR, Heard, LOST_THE_CONNECTION, Sent, connect_for_one_call,
-        explain_failure, learn_headers, never_connected, unanswered, unusable,
+        Connection, Failure, GOT_AN_ERROR, Heard, LOST_THE_CONNECTION, Sent, Speaks,
+        connect_for_one_call, explain_failure, learn_headers, never_connected, unanswered,
+        unusable,
     },
 };
+use axum::http::request::Parts;
 use futures_util::future::{BoxFuture, FutureExt};
 use rmcp::{
     ErrorData, RoleServer,
@@ -99,9 +102,7 @@ async fn until_it_ends(
         mut asked_by,
         mut answers,
     } = next;
-    let app_asks_and_calls_again = context
-        .protocol_version()
-        .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
+    let app_asks_and_calls_again = is_new(context);
     let shows_forms = context
         .client_capabilities()
         .and_then(|capabilities| capabilities.elicitation)
@@ -124,7 +125,8 @@ async fn until_it_ends(
         let sent = async {
             let connection = match &connection {
                 Some(connection) => connection,
-                None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
+                None => connection
+                    .insert(connect(app, access.login(), route.wants_headers, context).await?),
             };
             let now = still_allowed(app, login, tool, context, answers).await?;
             if asked_by
@@ -272,12 +274,31 @@ async fn connect(
     app: &App,
     login: &Login,
     wants_headers: bool,
+    context: &RequestContext<RoleServer>,
 ) -> Result<Arc<Connection>, Failure> {
-    let connection = connect_for_one_call(&app.clients, login).await?;
+    let connection = match app_session(context) {
+        Some(session) if login.speaks == Some(Speaks::Old) => {
+            app.kept.get(&app.clients, session, login).await?
+        }
+        _ => Arc::new(connect_for_one_call(&app.clients, login).await?),
+    };
     if wants_headers {
         learn_headers(&connection).await?;
     }
-    Ok(Arc::new(connection))
+    Ok(connection)
+}
+
+fn is_new(context: &RequestContext<RoleServer>) -> bool {
+    let version = context.protocol_version();
+    version.is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+}
+
+fn app_session(context: &RequestContext<RoleServer>) -> Option<&str> {
+    if is_new(context) {
+        return None;
+    }
+    let parts = context.extensions.get::<Parts>()?;
+    parts.headers.get(SESSION)?.to_str().ok()
 }
 
 async fn send_once(
@@ -297,10 +318,14 @@ async fn send_once(
     about_the_app.set_client_capabilities(can);
     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
+    let mut named_no_request = false;
     let answer = match connection.send(request, options).await {
         Ok(mut sent) => match wait_for_the_answer(&mut sent, for_app).await {
             Ok(Err(_)) if sent.answer_was_too_large() => return Err(too_large(login).into()),
-            Ok(answer) => answer,
+            Ok(answer) => {
+                named_no_request = sent.answer_named_no_request();
+                answer
+            }
             Err(GaveUp::Silence) => {
                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
                 tools::see_if_the_server_answers(app, login.clone());
@@ -340,7 +365,7 @@ async fn send_once(
         Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
             no_answer(login, LOST_THE_CONNECTION, Reason::CutOff)
         }
-        Err(ServiceError::McpError(error)) if connection.an_error_named_no_request() => {
+        Err(ServiceError::McpError(error)) if named_no_request => {
             let mut failed = match Failure::from(error.clone()) {
                 down @ Failure::ServerError(_) => unanswered(app, login, &down).await,
                 _ => no_answer(login, GOT_AN_ERROR, Reason::ServerError),

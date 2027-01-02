@@ -20,7 +20,7 @@ use backend::{
     signin::flow::SignIns,
     store::Store,
     tools::ToolLists,
-    upstream::Clients,
+    upstream::{Clients, KeptConnections},
 };
 use common::*;
 use secrecy::SecretBox;
@@ -48,6 +48,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
         lists: ToolLists::default(),
         sign_ins: SignIns::default(),
         access: backend::signin::access::ServerAccess::default(),
+        kept: KeptConnections::default(),
     })
 }
 

@@ -1,5 +1,6 @@
 mod clients;
 mod failure;
+mod kept;
 mod listener;
 mod odd_answers;
 mod secrets;
@@ -7,7 +8,7 @@ mod versions;
 
 use crate::store::{Credential, Login, Store};
 use listener::Listener;
-use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, TooLarge};
+use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, Noted, SeparateStream};
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
@@ -16,7 +17,8 @@ use rmcp::{
     },
     service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
-        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+        StreamableHttpClientTransport, common::client_side_sse::ExponentialBackoff,
+        streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
 use secrecy::ExposeSecret;
@@ -30,7 +32,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout, timeout_at},
+};
 use url::Url;
 use versions::{NotOpened, open_in_either};
 
@@ -39,9 +44,12 @@ pub use failure::{
     FORWARDER_GONE, Failure, GOT_AN_ERROR, LOST_THE_CONNECTION, explain_failed_list,
     explain_failure, in_brackets, never_connected, nothing_answers, unanswered, unusable,
 };
+pub use kept::{KeptConnections, Place};
 pub use listener::{Heard, Sent};
 
 const MAX_LIST: usize = 2 * 1024 * 1024;
+
+const LONGEST_PAUSE_WITHOUT_A_STREAM: Duration = Duration::from_secs(2);
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -54,13 +62,20 @@ pub enum Speaks {
 
 pub struct Connection {
     running: RunningService<RoleClient, Listener>,
+    speaks: Speaks,
+    separate_stream: watch::Sender<SeparateStream>,
+    credential: watch::Sender<Credential>,
     an_error_named_no_request: Arc<AtomicBool>,
-    too_large: TooLarge,
+    noted: Noted,
     _in_use: EndsUseWhenDropped,
 }
 
 impl Connection {
-    pub fn an_error_named_no_request(&self) -> bool {
+    pub fn use_renewed_access(&self, login: &Login) {
+        self.credential.send_replace(login.credential.clone());
+    }
+
+    fn an_error_named_no_request(&self) -> bool {
         self.an_error_named_no_request.load(SeqCst)
     }
 }
@@ -103,7 +118,7 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
         let asked = PaginatedRequestParams::default().with_cursor(cursor);
         let page = match connection.list_tools(Some(asked)).await {
             Ok(page) => page,
-            Err(_) if connection.too_large.any() => return Err(Failure::ListTooLong),
+            Err(_) if connection.noted.any_too_large() => return Err(Failure::ListTooLong),
             Err(error) => return Err(error.into()),
         };
         let text = serde_json::to_vec(&page.tools).map_err(|_| Failure::Unusable)?;
@@ -122,6 +137,9 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
 
 // rmcp repeats parameters as headers only for tools that it has listed on the same connection.
 pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
+    if connection.speaks == Speaks::Old {
+        return Ok(());
+    }
     match timeout(PATIENCE, whole_list(connection)).await {
         Ok(listed) => listed.map(|_| ()),
         Err(_) => Err(Failure::Silent),
@@ -177,18 +195,25 @@ async fn open(
             config = config.auth_header(sign_in.tokens.access.expose_secret());
         }
     }
+    let mut listens_again = ExponentialBackoff::default();
+    listens_again.max_delay = Some(LONGEST_PAUSE_WITHOUT_A_STREAM);
+    config.retry_config = Arc::new(listens_again);
     let client = clients.for_server(url).map_err(NotOpened::InAnyVersion)?;
-    let too_large = TooLarge::default();
+    let noted = Noted::default();
     let (guard, in_use) = InUse::until_dropped();
     let an_error_named_no_request = Arc::<AtomicBool>::default();
+    let (separate_stream, _) = watch::channel(SeparateStream::NotOpenYet);
+    let (credential, _) = watch::channel(credential.clone());
     let client = CatchesOddAnswers::new(
         client.clone(),
-        too_large.clone(),
+        noted.clone(),
         Arc::clone(&an_error_named_no_request),
+        separate_stream.clone(),
+        credential.subscribe(),
         in_use,
     );
     let transport = StreamableHttpClientTransport::with_client(client, config);
-    let transport = HidesSecrets::new(transport, url, credential);
+    let transport = HidesSecrets::new(transport, url, credential.subscribe());
     let mode = match version {
         Speaks::New => ClientLifecycleMode::Discover {
             preferred_versions: vec![ProtocolVersion::V_2026_07_28],
@@ -199,8 +224,11 @@ async fn open(
     match timeout_at(deadline, opening).await {
         Ok(opened) => Ok(Connection {
             running: opened?,
+            speaks: version,
+            separate_stream,
+            credential,
             an_error_named_no_request,
-            too_large,
+            noted,
             _in_use: guard,
         }),
         Err(_) => Err(NotOpened::InThisOne(Failure::Silent)),

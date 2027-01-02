@@ -12,6 +12,7 @@ use std::{
     io::{self, Write, sink},
     mem::take,
 };
+use tokio::sync::watch;
 use url::{Url, form_urlencoded};
 
 const HIDDEN: &str = "[hidden]";
@@ -20,13 +21,28 @@ const SHORTEST_IN_ADDRESS: usize = 16;
 
 pub struct HidesSecrets<T> {
     transport: T,
+    url: Url,
+    credential: watch::Receiver<Credential>,
     key: Vec<String>,
     key_and_address: Vec<String>,
 }
 
 impl<T> HidesSecrets<T> {
-    pub fn new(transport: T, url: &Url, credential: &Credential) -> Self {
-        let saved = match credential {
+    pub fn new(transport: T, url: &Url, credential: watch::Receiver<Credential>) -> Self {
+        let mut hides = Self {
+            transport,
+            url: url.clone(),
+            credential,
+            key: Vec::new(),
+            key_and_address: Vec::new(),
+        };
+        hides.learn();
+        hides
+    }
+
+    fn learn(&mut self) {
+        let (url, credential) = (&self.url, self.credential.borrow_and_update());
+        let saved = match &*credential {
             Credential::Open => vec![],
             Credential::Key { key, .. } => vec![key],
             Credential::SignIn(sign_in) => {
@@ -48,11 +64,8 @@ impl<T> HidesSecrets<T> {
         let in_query: Vec<_> = as_written.chain(decoded).collect();
         let parts = in_path.chain(in_query.iter().map(String::as_str));
         let address = in_every_form(parts, SHORTEST_IN_ADDRESS);
-        Self {
-            transport,
-            key_and_address: key.iter().cloned().chain(address).collect(),
-            key,
-        }
+        self.key_and_address = key.iter().cloned().chain(address).collect();
+        self.key = key;
     }
 }
 
@@ -91,6 +104,9 @@ impl<T: Transport<RoleClient>> Transport<RoleClient> for HidesSecrets<T> {
 
     async fn receive(&mut self) -> Option<RxJsonRpcMessage<RoleClient>> {
         let message = self.transport.receive().await?;
+        if self.credential.has_changed().unwrap_or(false) {
+            self.learn();
+        }
         let secrets = if is_error(&message) {
             &self.key_and_address
         } else {
