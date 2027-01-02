@@ -8,7 +8,7 @@ mod versions;
 
 use crate::store::{Credential, Login, Store};
 use listener::Listener;
-use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, SeparateStream, TooLarge};
+use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, Noted, SeparateStream};
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
@@ -41,8 +41,8 @@ use versions::{NotOpened, open_in_either};
 
 pub use clients::{Clients, NotAllowed, is_localhost};
 pub use failure::{
-    Failure, LOST_THE_CONNECTION, explain_failure, in_brackets, never_connected, nothing_answers,
-    unanswered, unusable,
+    FORWARDER_GONE, Failure, GOT_AN_ERROR, LOST_THE_CONNECTION, explain_failed_list,
+    explain_failure, in_brackets, never_connected, nothing_answers, unanswered, unusable,
 };
 pub use kept::{KeptConnections, Place};
 pub use listener::{Heard, Question, Sent, cancel};
@@ -66,7 +66,7 @@ pub struct Connection {
     separate_stream: watch::Sender<SeparateStream>,
     credential: watch::Sender<Credential>,
     an_error_named_no_request: Arc<AtomicBool>,
-    too_large: TooLarge,
+    noted: Noted,
     _in_use: EndsUseWhenDropped,
 }
 
@@ -75,7 +75,7 @@ impl Connection {
         self.credential.send_replace(login.credential.clone());
     }
 
-    pub fn an_error_named_no_request(&self) -> bool {
+    fn an_error_named_no_request(&self) -> bool {
         self.an_error_named_no_request.load(SeqCst)
     }
 }
@@ -121,7 +121,7 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
         let asked = PaginatedRequestParams::default().with_cursor(cursor);
         let page = match connection.list_tools(Some(asked)).await {
             Ok(page) => page,
-            Err(_) if connection.too_large.any() => return Err(Failure::ListTooLong),
+            Err(_) if connection.noted.any_too_large() => return Err(Failure::ListTooLong),
             Err(error) => return Err(error.into()),
         };
         let text = serde_json::to_vec(&page.tools).map_err(|_| Failure::Unusable)?;
@@ -171,13 +171,14 @@ pub async fn connect(
 
 // rmcp passes on no header of a 502, and a server can answer 502 itself.
 async fn look_closer(clients: &Clients, url: &Url, failure: Failure, deadline: Instant) -> Failure {
-    if !matches!(failure, Failure::ServerError(Some(502))) {
+    if !matches!(
+        failure,
+        Failure::ServerError(Some(502)) | Failure::Unreachable
+    ) {
         return failure;
     }
-    match timeout_at(deadline, clients.silent_port_on_localhost(url)).await {
-        Ok(Some(port)) => Failure::NothingOnLocalhost { port },
-        _ => failure,
-    }
+    let on_localhost = timeout_at(deadline, clients.failure_on_localhost(url));
+    on_localhost.await.ok().flatten().unwrap_or(failure)
 }
 
 async fn open(
@@ -210,14 +211,14 @@ async fn open(
     listens_again.max_delay = Some(LONGEST_PAUSE_WITHOUT_A_STREAM);
     config.retry_config = Arc::new(listens_again);
     let client = clients.for_server(url).map_err(NotOpened::InAnyVersion)?;
-    let too_large = TooLarge::default();
+    let noted = Noted::default();
     let (guard, in_use) = InUse::until_dropped();
     let an_error_named_no_request = Arc::<AtomicBool>::default();
     let (separate_stream, _) = watch::channel(SeparateStream::NotOpenYet);
     let (credential, _) = watch::channel(credential.clone());
     let client = CatchesOddAnswers::new(
         client.clone(),
-        too_large.clone(),
+        noted.clone(),
         Arc::clone(&an_error_named_no_request),
         separate_stream.clone(),
         credential.subscribe(),
@@ -239,7 +240,7 @@ async fn open(
             separate_stream,
             credential,
             an_error_named_no_request,
-            too_large,
+            noted,
             _in_use: guard,
         }),
         Err(_) => Err(NotOpened::InThisOne(Failure::Silent)),

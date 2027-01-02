@@ -76,6 +76,41 @@ async fn a_server_on_localhost_works_like_any_other() {
 }
 
 #[tokio::test]
+async fn a_forwarder_that_is_gone_isnt_blamed_on_the_server() {
+    let server = TestServer::on_this_computer(false).await;
+    let setup = json!({
+        "logins": [{ "label": "notes", "url": server.url(), "key": "" }],
+        "profiles": [{ "id": PROFILE, "logins": ["notes"], "key": APP_KEY }],
+    });
+    let mut proxy = Proxy::start_with(&setup).await;
+    let call = Call::new("notes", "search", "invoice");
+    assert!(proxy.call(&call).await.worked());
+    let me = proxy.signed_in().await;
+    let add = json!({ "url": server.url(), "name": "again", "note": "", "profiles": [PROFILE] });
+
+    proxy.stop_forwarder().await;
+    let its_gone =
+        "The proxy's part for localhost isn't running. `docker compose ps --all` shows it.";
+    let said = why(&proxy.call(&call).await);
+    assert!(said.contains("\"notes\" can't be reached"), "{said}");
+    assert!(said.contains(its_gone), "{said}");
+    let shown = me.api("GET", "/api/logins", &json!(null)).await;
+    let notes = &shown.message[0];
+    assert_eq!(notes["problem"], "no_answer", "{notes}");
+    assert_eq!(notes["reason"], "forwarder_gone", "{notes}");
+    let refused = me.api("POST", "/api/logins", &add).await;
+    assert_eq!(refused.message["error"], its_gone, "{refused:?}");
+
+    proxy.start_forwarder().await;
+    assert!(proxy.call(&call).await.worked());
+}
+
+fn why(reply: &Reply) -> String {
+    let message = reply.message["error"]["message"].as_str();
+    message.unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
 async fn no_connection_to_localhost_is_used_twice() {
     let forwarder = Forwarder::start().await;
     let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();

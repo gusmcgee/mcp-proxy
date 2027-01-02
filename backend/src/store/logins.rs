@@ -66,12 +66,14 @@ pub enum LoginProblem {
 pub enum Reason {
     ServerError,
     NothingOnLocalhost,
+    ForwarderGone,
     InvalidCertificate,
     BadAddress,
     BadAnswers,
     LeadsElsewhere,
     ListTooLong,
     ListNeedsAccess,
+    RefusedList,
 }
 
 #[derive(FromRow)]
@@ -82,7 +84,7 @@ struct SavedProblem {
 
 impl SavedProblem {
     fn shown(self, has_a_list: bool) -> (Option<LoginProblem>, Option<Reason>) {
-        use LoginProblem::{NoAnswer, OldList, Unusable};
+        use LoginProblem::{NoAnswer, OldList, SignIn, Unusable};
         use Reason::*;
         let reason = (self.reason).and_then(|name| serde_json::from_value(name.into()).ok());
         let problem = match (self.problem, reason) {
@@ -90,8 +92,12 @@ impl SavedProblem {
             (None, Some(BadAnswers | LeadsElsewhere | ListTooLong | ListNeedsAccess)) => Unusable,
             (
                 Some(NoAnswer),
-                Some(ServerError | NothingOnLocalhost | InvalidCertificate | BadAddress),
+                Some(
+                    ServerError | NothingOnLocalhost | ForwarderGone | InvalidCertificate
+                    | BadAddress,
+                ),
             ) => NoAnswer,
+            (Some(SignIn), Some(RefusedList)) => SignIn,
             (problem, _) => return (problem, None),
         };
         (Some(problem), reason)
@@ -242,7 +248,8 @@ impl Store {
             "update logins set problem = $3, reason = $4
              where id = $1 and access_version = $2
                and (problem, reason) is distinct from ($3, $4)
-               and (problem is null or problem = 'no_answer' or $3 in ('sign_in', 'client_id'))",
+               and (problem is null or problem = 'no_answer' 
+                    or ($3 in ('sign_in', 'client_id') and $4 is distinct from 'refused_list'))",
         )
         .bind(login.id)
         .bind(login.access_version)

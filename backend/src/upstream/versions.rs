@@ -28,6 +28,7 @@ impl From<ClientInitializeError> for NotOpened {
             failure @ (Failure::SignIn
             | Failure::Forbidden
             | Failure::NeedsMoreAccess { .. }
+            | Failure::Refused
             | Failure::LeadsToAnotherServer) => Self::InAnyVersion(failure),
             failure if nothing_was_sent => Self::InAnyVersion(failure),
             failure => Self::InThisOne(failure),

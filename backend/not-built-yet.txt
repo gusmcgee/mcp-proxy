@@ -1,4 +1,3 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
 examples::a_restart_lets_calls_finish
-examples::a_login_refused_for_a_moment_comes_back
