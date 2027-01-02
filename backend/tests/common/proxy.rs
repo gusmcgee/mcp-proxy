@@ -149,7 +149,7 @@ impl Proxy {
     }
 
     pub async fn start_all_again(&mut self) {
-        self.forwarder.restart().await;
+        self.forwarder.start_again().await;
         self.start_again().await;
     }
 

@@ -251,6 +251,7 @@ export function signInPages(setting: Setting) {
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, pages);
+    if (issuer !== pages) url.pathname = url.pathname.replace(/\/moved$/, "");
     const body = Buffer.concat(await request.toArray()).toString();
     const form = new URLSearchParams(body);
     const grant = url.pathname === "/token" ? form.get("grant_type") : null;
@@ -323,7 +324,7 @@ export function signInPages(setting: Setting) {
         void apps.set(id, { secret, callbacks: [callback] }),
       "/change-client-secret": ({ id, secret }: { id: string; secret: string }) => void (apps.get(id)!.secret = secret),
       "/name-accounts-anew": () => {
-        issuer = `${pages}/`;
+        issuer = `${pages}/moved`;
         naming += 1;
       },
       "/wait": (seconds: number) => void (later += seconds),

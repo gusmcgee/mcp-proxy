@@ -83,7 +83,7 @@ flowchart LR
 - If you leave that page or say no there, nothing is saved. After a no, the dashboard says so.
 - A fixed key is tried before it's saved. If the server refuses it, the page says so and nothing is saved.
 - A login with your own client ID has two optional settings: extra sign-in parameters and starting permissions. It can reuse another login's client ID and secret. The setup screen shows the callback address to copy and links to the server's own instructions.
-- **Permissions can be changed later,** with "Change permissions" in the login's menu, for any login that signs in on a page. The field holds everything that the next sign-in asks for, and what you enter takes its place once that sign-in has worked. So a permission that the server refuses doesn't cost you the login.
+- **Permissions can be changed later,** with "Change permissions" in the login's menu, for any login that signs in on a page. The field holds the ones that you typed and those that tools needed since. What you enter takes their place once that sign-in has worked. The ones that say who you are and renew the access are always asked for. So a permission that the server refuses doesn't cost you the login.
 - **A shared client ID is corrected once.** After a sign-in with a corrected secret has worked, every other login with the same client ID at the same sign-in server gets that secret too. Another client ID changes only its own login.
 - **Account check:** if the server's sign-in can report who signed in (OpenID), you see that account before a new login is saved, by its email address if there is one. Signing in again with the same account saves it at once. With a different one it's refused, the message names that one, and the login keeps working as before.
 - **Sometimes two accounts can't be compared,** because a server moved to another sign-in server, or numbers its accounts anew for each client ID. Then a different number doesn't mean a different account. The proxy shows you both and saves nothing until you confirm that it's the same one. It never goes by the email address, because a server can give one to somebody else.
@@ -166,8 +166,8 @@ sequenceDiagram
 - A profile with an old-only server offers apps only the old version. That server's prompts then go to the app in the same way. An app that was open before such a server came keeps working with the tools it had.
 - An old-only server can't prompt an app that speaks only the new version. Put that server in its own profile. A project can use several profiles.
 - On old-version servers, each login gets one connection per app session, because two apps sharing one could receive each other's prompts.
-- An old server often doesn't say which call its prompt belongs to. If several calls of one app session wait for it, the oldest one shows the prompt, and your yes counts only while the tools of all of them are still switched on. An answer that arrives while such a prompt is open waits for you, two minutes at most, because the prompt would end with its call.
-- If a prompt can't be shown or nobody answers it, the server hears that it was cancelled, never a no.
+- An old server often doesn't say which call its prompt belongs to. If several calls of one app session wait for it, the oldest one shows the prompt, and your yes counts only while the tools of all of them are still switched on. If the tool's result arrives while its prompt is still open, the app gets it only after you answered, or after two minutes, because the prompt would end with its call.
+- If a prompt can't be shown or nobody answers it, the server hears that, never a no.
 
 ### When something breaks
 
@@ -188,7 +188,7 @@ A login with a problem shows which one it is, why, and what to do. Only its own 
 | Old tool list | The server's list is too long, or seeing it needs more access than the login has. The tools from before stay | "Its server's list of tools is too long, so its tools are from 12:03." or "Its server's list of tools needs more access than this login has, so its tools are from 12:03." |
 | Old tool list | The server refuses to give its list. The tools from before stay | "Its server refused to give a new list, so its tools are from 12:03." |
 
-- If there's no list from before, the last two are "Doesn't work", and the sentence ends before the time.
+- If there's no list from before, the last two are "Doesn't work", and the sentence ends before the time. The last one then says "Its server refused to give its tools."
 - A refused list isn't a lost login, because its calls may still work. So only a refused call, or a refused refresh, leads to "Needs sign-in".
 - "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
 - A login shows one problem. The first two go before the others, and of the others the newest counts.
@@ -218,7 +218,7 @@ A call that went wrong is over, so it isn't shown at the login but on "Activity"
 | The tool was switched off, or the app or login removed, while the call was on its way | Not done | "It was switched off or removed before the call was sent." |
 | The proxy had a problem | Not done | "The proxy had a problem of its own. Its log says more." |
 
-- These have the sign for a problem. Other calls have none: one that worked ("Worked"), one where the tool itself answers with an error, such as "file not found" ("Error from the tool"), one that you stopped ("Stopped"), and one that a new app sends again with your answer to a prompt ("Asked you"). Your no to a prompt isn't a problem either.
+- These have the sign for a problem. Other calls have none: one that worked ("Worked"), one where the tool itself answers with an error, such as "file not found" ("Error from the tool"), one that you stopped ("Stopped"), and one that ended with a question, which a new app answers in a call of its own ("Asked you"). Your no to a prompt isn't a problem either.
 - An old server asks while its tool already runs. So if its prompt isn't answered, only the tool's own answer says what happened.
 - The app is told the same as the page.
 
@@ -230,7 +230,7 @@ A call that went wrong is over, so it isn't shown at the login but on "Activity"
 | Profiles | The home page, with a tab per profile. See the profile's logins and what's wrong with them, turn their tools on and off, take a login out of the profile, see and remove its apps, and copy its URL. With nothing added yet, it shows the three first steps. A profile without logins offers the ones you have, or a new one if you have none |
 | New profile | Name it and pick its logins |
 | Add logins | Pick from the logins you have, to put them in a profile |
-| Logins | See every login with its server, account, problem and profiles. Change its note or key, sign in again, or delete it |
+| Logins | See every login with its server, account, problem and profiles. Change its note, key, permissions or client ID, sign in again, or delete it |
 | New login | Paste a server's URL. The proxy checks it and says which sign-in it needs, or why it can't use it. Choose a label, a note and profiles, then sign in. It says how many tools the server has, if it tells that before you sign in. All of them will be on, and you turn off the ones you don't want on the profile's page |
 | Connect an app | Copy the setup for Claude Code, Codex or another app |
 | Sign in, then approve an app | The page an app opens in your browser |

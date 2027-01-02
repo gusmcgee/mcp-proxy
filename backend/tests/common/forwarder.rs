@@ -41,6 +41,10 @@ impl Forwarder {
     pub async fn restart(&mut self) {
         self.stop();
         assert!(self.socket.exists(), "the last run's socket is gone anyway");
+        self.start_again().await;
+    }
+
+    pub(super) async fn start_again(&mut self) {
         self.program = Self::run_at(&self.socket).await;
     }
 

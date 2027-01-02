@@ -1753,6 +1753,10 @@ fn why_it_failed(answer: &Value) -> &str {
         .unwrap_or_else(|| panic!("not an error: {answer}"))
 }
 
+async fn the_proxy_looks_at_the_clock() {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
 #[tokio::test]
 async fn an_old_server_can_be_added() {
     let proxy = Proxy::start_empty().await;
@@ -1909,6 +1913,14 @@ async fn two_apps_never_get_each_others_questions() {
         }
     }
     assert!(!approved.is_empty());
+
+    let _older_call = windows[0].begin(&Call::new("notes", "work", "older")).await;
+    server.works_on(&["older"]).await;
+    let mut call = windows[1]
+        .begin(&Call::new("notes", "remove", "newer"))
+        .await;
+    let question = call.question().await;
+    assert_eq!(question["params"]["message"], "[notes] Remove newer?");
 }
 
 #[tokio::test]
@@ -1977,6 +1989,7 @@ async fn a_long_call_can_take_its_time() {
             assert_eq!(heard["params"]["progress"].as_f64(), Some(step.into()));
             proxy.be_silent_for(100);
         }
+        the_proxy_looks_at_the_clock().await;
         server.finish("a long one").await;
         let answer = call.end().await;
         assert_eq!(result_text(&answer), "open finished a long one");
@@ -1998,11 +2011,13 @@ async fn a_silent_call_ends() {
         .await;
     let question = asks.question().await;
     proxy.be_silent_for(600);
+    the_proxy_looks_at_the_clock().await;
     app.answer(&question, "accept").await;
     assert_eq!(result_text(&asks.end().await), "open deleted answered late");
 
     let mut silent = app.begin(&Call::new("notes", "work", "silent")).await;
     server.works_on(&["silent"]).await;
+    me.go("about:blank");
     let lists = server.lists_asked_for().await;
     proxy.be_silent_for(241);
     let answer = silent.end().await;
@@ -2016,9 +2031,9 @@ async fn a_silent_call_ends() {
         (server.lists_asked_for().await > lists).then_some(())
     })
     .await;
+    assert!(!me.login("notes").contains("Can't reach"));
     let (worked, reply) = app.try_call(&Call::new("notes", "search", "after")).await;
     assert!(worked, "{reply}");
-    assert!(!me.login("notes").contains("Can't reach"));
     let calls = server.calls().await.into_iter();
     let silent = calls.filter(|call| call.text.as_deref() == Some("silent"));
     assert_eq!(silent.count(), 1);
@@ -2026,7 +2041,7 @@ async fn a_silent_call_ends() {
 
 #[tokio::test]
 async fn a_restart_lets_calls_finish() {
-    let elsewhere = TestServer::open_and_working().await;
+    let elsewhere = TestServer::old_that("refuses").await;
     let here = TestServer::open_and_working_on_this_computer().await;
     let setup = json!({
         "logins": [
@@ -2369,7 +2384,10 @@ async fn a_failed_call_is_on_the_dashboard() {
     why_it_failed(&ignored.end().await);
 
     me.go("/");
-    assert_eq!(me.in_the_menu("Activity"), "Activity 7 with a problem");
+    wait_for("The sign for all of them", async || {
+        (me.in_the_menu("Activity") == "Activity 7 with a problem").then_some(())
+    })
+    .await;
     let shown = me.calls_with_a_problem();
     let newest_first = [
         ("ignored", "delete", NOT_DONE),
@@ -2382,7 +2400,15 @@ async fn a_failed_call_is_on_the_dashboard() {
     ];
     assert_eq!(shown.len(), newest_first.len(), "{shown:#?}");
     for (row, (login, tool, word)) in shown.iter().zip(newest_first) {
-        for part in [login, tool, word, "Laptop", "Garden"] {
+        let between_hours_and_minutes = ":";
+        for part in [
+            login,
+            tool,
+            word,
+            "Laptop",
+            "Garden",
+            between_hours_and_minutes,
+        ] {
             assert!(row.contains(part), "{login} without {part:?}: {row}");
         }
     }
@@ -2420,6 +2446,8 @@ async fn a_call_lost_in_a_restart_is_on_the_dashboard() {
             proxy.stop_like_docker().await;
             proxy.start_all_again().await;
         } else {
+            let time_to_save_it = Duration::from_secs(1);
+            tokio::time::sleep(time_to_save_it).await;
             proxy.kill_and_start_again().await;
         }
         me.go("/");

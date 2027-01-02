@@ -113,6 +113,8 @@ impl Proxy {
         let clock = self.folder.join(name);
         let already = fs::read_to_string(&clock).unwrap_or("0".into());
         let seconds = already.parse::<i64>().unwrap() + seconds;
-        fs::write(clock, seconds.to_string()).unwrap();
+        let moved = self.folder.join(format!("{name}-moved"));
+        fs::write(&moved, seconds.to_string()).unwrap();
+        fs::rename(moved, clock).unwrap();
     }
 }
