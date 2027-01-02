@@ -23,7 +23,7 @@ export type Settings = {
   keyHeader?: string;
   old?: "refuses" | "says nothing" | "answers empty";
 };
-type Work = { report: (step: number) => Promise<void>; end: (worked: boolean) => void };
+type Work = { report: (step: number, token?: number) => Promise<void>; end: (worked: boolean) => void };
 
 function onlyTheOldVersion(newServer: McpServerFactory): Pick<ReturnType<typeof createMcpHandler>, "fetch"> {
   const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
@@ -102,11 +102,12 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
           mcpReq.signal.addEventListener("abort", () => {
             if (working.delete(text)) toldToStop.push(text);
           });
-          const progressToken = mcpReq._meta?.progressToken;
+          const progressToken = mcpReq._meta?.progressToken as number | undefined;
           working.set(text, {
-            report: async (step) => {
-              if (progressToken === undefined) return;
-              await mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: step } });
+            report: async (step, token = progressToken) => {
+              if (token === undefined) return;
+              const params = { progressToken: token, progress: step };
+              await mcpReq.notify({ method: "notifications/progress", params });
             },
             end: (worked) => {
               working.delete(text);
@@ -183,7 +184,10 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   };
   const mcp = settings.old ? onlyTheOldVersion(newServer) : createMcpHandler(newServer);
 
-  return createServer(async (request, response) => {
+  const ownServer = createServer(async (request, response) => {
+    if (request.url === "/connections") {
+      return ownServer.getConnections((_, open) => response.end(JSON.stringify(open)));
+    }
     if (request.url === "/record") return response.end(JSON.stringify(record));
     if (request.url === "/deleted") return response.end(JSON.stringify(deletedAfterAYes));
     if (request.url === "/did") return response.end(JSON.stringify(did));
@@ -218,7 +222,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     if (request.url === "/report" || request.url === "/end-work") {
       const work = working.get(message.text);
       if (!work) return response.writeHead(404).end();
-      if (request.url === "/report") await work.report(message.step);
+      if (request.url === "/report") await work.report(message.step, message.token);
       else work.end(message.worked);
       return response.end();
     }
@@ -266,6 +270,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
     await pipeline(answer.body ?? [], response).catch(theAppLeft);
   });
+  return ownServer;
 }
 
 if (import.meta.main) {

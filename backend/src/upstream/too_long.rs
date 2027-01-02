@@ -17,22 +17,42 @@ use std::{
         atomic::{AtomicBool, Ordering::SeqCst},
     },
 };
+use tokio::{select, sync::watch};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type Answer<T> = Result<T, StreamableHttpError<reqwest::Error>>;
+
+// rmcp goes on waiting for a server's first answers when its transport is dropped.
+#[derive(Clone)]
+pub struct InUse(watch::Receiver<()>);
+
+pub type EndsUseWhenDropped = watch::Sender<()>;
+
+impl InUse {
+    pub fn until_dropped() -> (EndsUseWhenDropped, Self) {
+        let (guard, in_use) = watch::channel(());
+        (guard, Self(in_use))
+    }
+
+    async fn ends(mut self) {
+        while self.0.changed().await.is_ok() {}
+    }
+}
 
 // rmcp reports an event over the limit like a connection that broke off.
 #[derive(Clone)]
 pub struct NotesTooLongAnswers {
     client: reqwest::Client,
     one_was_too_long: Arc<AtomicBool>,
+    in_use: InUse,
 }
 
 impl NotesTooLongAnswers {
-    pub fn new(client: reqwest::Client, one_was_too_long: Arc<AtomicBool>) -> Self {
+    pub fn new(client: reqwest::Client, one_was_too_long: Arc<AtomicBool>, in_use: InUse) -> Self {
         Self {
             client,
             one_was_too_long,
+            in_use,
         }
     }
 
@@ -78,12 +98,16 @@ impl StreamableHttpClient for NotesTooLongAnswers {
         headers: Headers,
         limits: StreamableHttpResponseLimits,
     ) -> Answer<StreamableHttpPostResponse> {
-        let answer = self
+        let posting = self
             .client
-            .post_message_with_response_limits(uri, message, session, key, headers, limits)
-            .await;
+            .post_message_with_response_limits(uri, message, session, key, headers, limits);
+        let answer = select! {
+            answer = posting => answer,
+            () = self.in_use.clone().ends() => Err(StreamableHttpError::TransportChannelClosed),
+        };
         match answer {
             Ok(StreamableHttpPostResponse::Sse(events, session)) => {
+                let events = events.take_until(self.in_use.clone().ends()).boxed();
                 Ok(StreamableHttpPostResponse::Sse(self.note(events), session))
             }
             Err(error @ StreamableHttpError::ResponseBodyTooLarge { .. }) => {

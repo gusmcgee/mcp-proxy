@@ -80,11 +80,18 @@ fn first_list(app: &Arc<App>, login: Login) -> Answer {
 }
 
 fn read_in_the_background(app: &Arc<App>, login: Login) {
+    read_unless(app, login, |last| {
+        last.is_waiting() || (clock::now() - last.asked_at).abs() <= A_LIST_IS_OLD_AFTER
+    });
+}
+
+pub fn see_if_the_server_answers(app: &Arc<App>, login: Login) {
+    read_unless(app, login, Question::is_waiting);
+}
+
+fn read_unless(app: &Arc<App>, login: Login, is_enough: impl FnOnce(&Question) -> bool) {
     app.lists.with(login.id, |reading| {
-        let asked_lately = reading.last.as_ref().is_some_and(|last| {
-            last.is_waiting() || (clock::now() - last.asked_at).abs() <= A_LIST_IS_OLD_AFTER
-        });
-        if !asked_lately {
+        if !reading.last.as_ref().is_some_and(is_enough) {
             reading.last = Some(Question::ask(app, login));
         }
     });
