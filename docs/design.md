@@ -210,8 +210,8 @@ A call that went wrong is over, so it isn't shown at the login but on "Activity"
 | The server answered with an error of its own, such as 503 | Not known | "The server answered with an error instead of a result." |
 | The answer can't be used | Not known | "The server's answer couldn't be used." |
 | The answer is larger than 16 MiB | Not known | "The server's answer was larger than 16 MB. Ask for less at once." |
-| You stopped or updated the proxy | Not known, or Not done if a new server was only waiting for your answer | "The proxy was stopped before the answer came." |
-| The proxy ended without warning, such as in a power cut | Not known | "The proxy ended without warning before the answer came." |
+| You stopped or updated the app | Not known, or Not done if a new server was only waiting for your answer | "The app was stopped before the answer came." |
+| The app ended without warning, such as in a power cut | Not known | "The app ended without warning before the answer came." |
 | The server can't be reached, or refuses the login | Not done | "The server couldn't be reached." or "The server refused this login.", with a link to the login |
 | The server's first answers can't be used, or its address only leads to another one | Not done | "The server couldn't be used.", with a link to the login |
 | The login may not do this | Not done | "The login doesn't have enough access for this tool. Sign in again to ask for more." |
