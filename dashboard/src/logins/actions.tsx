@@ -5,9 +5,9 @@ import { Dialog } from "../components/dialog";
 import { Menu, MenuItem } from "../components/menu";
 import { type Login, reload } from "../home/logins";
 import { HeaderField, KeyField, NoteField, UrlField } from "./fields";
-import { asOwnClient, Callback, ClientFields, NO_CLIENT } from "./own-client";
+import { asOwnClient, Callback, ClientFields, NO_CLIENT, PermissionsField } from "./own-client";
 
-export type Question = "note" | "access" | "delete";
+export type Question = "note" | "access" | "permissions" | "delete";
 
 export const ACCESS = {
   key: { action: "Change key", title: "Change the key of", asks: "New key" },
@@ -22,7 +22,7 @@ export const signInAgain = (id: number, body: Api.SignInAgain) =>
 const LIST = new Intl.ListFormat("en-GB");
 
 export function Actions({
-  login: { id, name, note, kind },
+  login: { id, name, note, kind, permissions },
   profiles,
   asking,
   onAsk,
@@ -38,12 +38,15 @@ export function Actions({
   const [newAccess, setNewAccess] = useState("");
   const [header, setHeader] = useState("");
   const [typed, setTyped] = useState(NO_CLIENT);
+  const [scopes, setScopes] = useState("");
   const access = ACCESS[kind];
   const path = { id };
   const change = (body: Api.ChangedLogin) => api("PATCH /api/logins/{id}", { path, body }).finally(reload);
 
+  const signIn = async (body: Api.SignInAgain) => location.assign((await signInAgain(id, body)).go);
+
   async function changeAccess() {
-    if (kind === "sign_in") return location.assign((await signInAgain(id, { own_client: asOwnClient(typed) })).go);
+    if (kind === "sign_in") return signIn({ own_client: asOwnClient(typed) });
     if (kind === "address") return change({ url: newAccess });
     return change({ key: newAccess, ...(header && { key_header: header }) });
   }
@@ -51,6 +54,11 @@ export function Actions({
   function askForNote() {
     setNewNote(note);
     onAsk("note");
+  }
+
+  function askForPermissions() {
+    setScopes(permissions.join(" "));
+    onAsk("permissions");
   }
 
   function forgetAccess() {
@@ -66,6 +74,7 @@ export function Actions({
         <MenuItem onPick={askForNote}>Change note</MenuItem>
         {kind === "sign_in" && <MenuItem onPick={onSignIn}>Sign in again</MenuItem>}
         {kind !== "open" && <MenuItem onPick={() => onAsk("access")}>{access.action}</MenuItem>}
+        {kind === "sign_in" && <MenuItem onPick={askForPermissions}>Change permissions</MenuItem>}
         <MenuItem onPick={() => onAsk("delete")}>Delete</MenuItem>
       </Menu>
       <Dialog
@@ -95,6 +104,15 @@ export function Actions({
           <KeyField label={access.asks} value={newAccess} onValue={setNewAccess} />
         )}
         {kind === "open" && <HeaderField value={header} onValue={setHeader} />}
+      </Dialog>
+      <Dialog
+        open={asking === "permissions"}
+        title={`Change the permissions of ${name}`}
+        action="Sign in"
+        change={() => signIn({ scopes })}
+        onClose={onAsk}
+      >
+        <PermissionsField value={scopes} onValue={setScopes} />
       </Dialog>
       <Dialog
         open={asking === "delete"}

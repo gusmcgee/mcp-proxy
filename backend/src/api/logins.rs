@@ -31,6 +31,7 @@ pub struct Login {
     #[schema(required)]
     pub account: Option<String>,
     pub own_client: bool,
+    pub permissions: Vec<String>,
     pub note: String,
     #[schema(required)]
     pub problem: Option<LoginProblem>,

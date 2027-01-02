@@ -53,6 +53,7 @@ test("the stand-in behaves like the backend", async ({ page }) => {
     kind: "open",
     account: null,
     own_client: false,
+    permissions: [],
     note: "",
     problem: null,
     reason: null,

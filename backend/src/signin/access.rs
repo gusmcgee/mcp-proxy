@@ -143,16 +143,26 @@ impl<'a> Access<'a> {
 }
 
 async fn ask_for_it_next_time(store: &Store, login: i64, scope: &str) -> anyhow::Result<()> {
-    let add = |Asked { more, untried, .. }: &mut Asked| {
-        for scope in scope.split_ascii_whitespace() {
-            let is_known = more.iter().chain(&*untried).any(|it| it == scope);
-            if !is_known && more.len() + untried.len() < MOST_SCOPES {
-                untried.push(scope.to_owned());
-            }
-        }
-    };
+    let add = |asked: &mut Asked| add_untried(asked, scope.split_ascii_whitespace());
     change_what_is_asked(store, login, add).await?;
     Ok(())
+}
+
+fn add_untried<'a>(asked: &mut Asked, scopes: impl Iterator<Item = &'a str>) {
+    let Asked { more, untried, .. } = asked;
+    for scope in scopes {
+        let is_known = more.iter().chain(&*untried).any(|it| it == scope);
+        if !is_known && more.len() + untried.len() < MOST_SCOPES {
+            untried.push(scope.to_owned());
+        }
+    }
+}
+
+pub fn keep_what_was_needed_meanwhile(new: &mut SignIn, at_the_start: &Asked, now: &Asked) {
+    let known = [&at_the_start.more[..], &at_the_start.untried].concat();
+    let needed = now.more.iter().chain(&now.untried);
+    let needed = needed.filter(|scope| !known.contains(scope));
+    add_untried(&mut new.asked, needed.map(String::as_str));
 }
 
 pub async fn stop_asking_for(
