@@ -1,11 +1,18 @@
-use crate::{api::App, callers::Profile, instructions, prompts, tools, upstream};
+use crate::{
+    api::App,
+    callers::Profile,
+    instructions, prompts,
+    store::Login,
+    tools,
+    upstream::{self, Speaks},
+};
 use axum::http::request::Parts;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, DiscoverResult, InitializeRequestParams,
-        InitializeResult, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
-        ServerConfig,
+        CallToolRequestParams, CallToolResponse, DiscoverRequestMethod, DiscoverResult,
+        InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
+        ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
 };
@@ -21,13 +28,9 @@ impl Proxy {
         Self { app }
     }
 
-    async fn instructions(
-        &self,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<Option<String>, ErrorData> {
+    async fn logins(&self, context: &RequestContext<RoleServer>) -> Result<Vec<Login>, ErrorData> {
         let logins = self.app.store.logins(profile(context)?).await;
-        let logins = logins.map_err(failed_before_any_call)?;
-        Ok((!logins.is_empty()).then(|| instructions::about(&logins)))
+        logins.map_err(failed_before_any_call)
     }
 }
 
@@ -43,7 +46,7 @@ impl ServerHandler for Proxy {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         let mut result = self.negotiate_initialize(&request)?;
-        result.instructions = self.instructions(&context).await?;
+        result.instructions = instructions(&self.logins(&context).await?);
         context.peer.set_peer_info(request);
         Ok(result)
     }
@@ -52,8 +55,12 @@ impl ServerHandler for Proxy {
         &self,
         context: RequestContext<RoleServer>,
     ) -> Result<DiscoverResult, ErrorData> {
+        let logins = self.logins(&context).await?;
+        if logins.iter().any(|login| login.speaks == Some(Speaks::Old)) {
+            return Err(ErrorData::method_not_found::<DiscoverRequestMethod>());
+        }
         let mut info = self.get_info();
-        info.instructions = self.instructions(&context).await?;
+        info.instructions = instructions(&logins);
         let versions = self.supported_protocol_versions().into_owned();
         Ok(DiscoverResult::from_server_info(versions, info))
     }
@@ -76,6 +83,10 @@ impl ServerHandler for Proxy {
         let found = tools::find(&self.app, profile(&context)?, &request.name).await?;
         prompts::call(&self.app, found, request, context).await
     }
+}
+
+fn instructions(logins: &[Login]) -> Option<String> {
+    (!logins.is_empty()).then(|| instructions::about(logins))
 }
 
 pub fn profile(context: &RequestContext<RoleServer>) -> Result<&str, ErrorData> {
