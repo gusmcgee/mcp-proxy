@@ -226,6 +226,41 @@ async fn a_call_works_while_the_database_is_down() {
 }
 
 #[tokio::test]
+async fn a_stop_removes_the_row_of_a_call_whose_end_was_lost() {
+    let server = TestServer::open_and_working().await;
+    let login = json!({ "label": "notes", "url": server.url(), "key": "" });
+    let profile = json!({ "id": PROFILE, "logins": ["notes"], "key": APP_KEY });
+    let mut proxy = Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut call = app.begin(&Call::new("notes", "work", "lost")).await;
+    server.works_on(&["lost"]).await;
+    wait_for("The row of a running call", async || {
+        (proxy.saved_calls().await.len() == 1).then_some(())
+    })
+    .await;
+    proxy.sql(
+        "create function refuse() returns trigger language plpgsql as
+           $$ begin raise exception 'this row refuses its %', tg_op; end $$;
+         create trigger refuses before update or delete on calls
+           for each row execute function refuse()",
+    );
+    server.finish("lost").await;
+    let end = call.end().await;
+    assert!(end["result"]["content"].is_array(), "{end}");
+    wait_for("The first try to remove the row", async || {
+        let refused = proxy.logs().contains("this row refuses its DELETE");
+        refused.then_some(())
+    })
+    .await;
+    proxy.sql("drop trigger refuses on calls");
+
+    proxy.ask_to_stop();
+    proxy.stopped().await;
+
+    assert_eq!(proxy.saved_calls().await, [] as [Value; 0]);
+}
+
+#[tokio::test]
 async fn a_call_works_when_it_cant_be_saved() {
     let server = ScriptedServer::start().await;
     let proxy = server.proxy().await;

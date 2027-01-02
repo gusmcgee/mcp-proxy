@@ -165,7 +165,10 @@ async fn save(store: Store, mut messages: mpsc::Receiver<Message>, missing: Arc<
                         without_an_end.push(id);
                     }
                 }
-                Some(Message::Stop(finished)) => _ = finished.send(()),
+                Some(Message::Stop(finished)) => {
+                    forget(&store, &mut without_an_end).await;
+                    _ = finished.send(());
+                }
                 None => return,
             },
             _ = deletions.tick() => {
@@ -174,11 +177,15 @@ async fn save(store: Store, mut messages: mpsc::Receiver<Message>, missing: Arc<
                 }
             }
             _ = tries_to_forget.tick(), if !without_an_end.is_empty() => {
-                if store.forget_calls(&without_an_end).await.is_ok() {
-                    without_an_end.clear();
-                }
+                forget(&store, &mut without_an_end).await;
             }
         }
+    }
+}
+
+async fn forget(store: &Store, without_an_end: &mut Vec<i64>) {
+    if !without_an_end.is_empty() && store.forget_calls(without_an_end).await.is_ok() {
+        without_an_end.clear();
     }
 }
 
