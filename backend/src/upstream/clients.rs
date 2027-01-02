@@ -56,7 +56,7 @@ impl Clients {
         let only_on_the_internet = || names(|_, place| place == Place::Internet);
         let localhost = forwarder.map(|socket| {
             let client = |redirects| {
-                let builder = named().unix_socket(&*socket);
+                let builder = named().unix_socket(&*socket).no_proxy();
                 builder
                     .pool_max_idle_per_host(0)
                     .redirect(redirects)

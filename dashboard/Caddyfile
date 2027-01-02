@@ -13,7 +13,11 @@
 
 {$LISTEN::8080} {
 	handle /api/* {
-		reverse_proxy {$BACKEND:backend:8001}
+		reverse_proxy {$BACKEND:backend:8001} {
+			transport http {
+				network_proxy none
+			}
+		}
 	}
 
 	handle {
