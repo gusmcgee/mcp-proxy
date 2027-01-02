@@ -7,7 +7,7 @@ use crate::{
     },
     store::{Credential, Effect, LoginProblem, NewLogin as Saved, NotAdded, Reason, Store},
     tools,
-    upstream::{self, Failure},
+    upstream::{self, Failure, Speaks},
 };
 use axum::{
     Json,
@@ -133,7 +133,7 @@ async fn check_server(
     let url = check::address(&app.addresses, &asked.url).map_err(refused)?;
     let (page, tools) = tokio::join!(
         discover(&app.clients, &url),
-        upstream::tools(&app.clients, &url, &Credential::Open)
+        upstream::tools(&app.clients, &url, &Credential::Open, None)
     );
     let (needs, why_no_page) = match (&page, &tools) {
         (Ok(Some(page)), _) if page.register.is_some() => (Needs::Browser, None),
@@ -170,7 +170,7 @@ async fn check_server(
         callback: flow::return_address(&app),
         help: page.and_then(|page| page.help).map(Into::into),
         reusable,
-        tools: tools.ok().as_deref().map(shown).transpose()?,
+        tools: tools.ok().map(|(tools, _)| shown(&tools)).transpose()?,
     }))
 }
 
@@ -190,7 +190,7 @@ async fn add_login(
     Body(new): Body<NewLogin>,
 ) -> Result<(StatusCode, Json<Login>), Problem> {
     let new = described(&app, new)?;
-    let tools = check::tools(&app.clients, &new.url, &new.credential).await;
+    let tools = check::tools(&app.clients, &new.url, &new.credential, None).await;
     let id = save_new(&app, &new, Some(&tools.map_err(refused)?)).await?;
     Ok((StatusCode::CREATED, Json(shown_login(&app, id).await?)))
 }
@@ -213,14 +213,14 @@ pub(super) fn described(app: &App, new: NewLogin) -> Result<Saved, Problem> {
 pub(crate) async fn save_new(
     app: &App,
     new: &Saved,
-    tools: Option<&[model::Tool]>,
+    found: Option<&(Vec<model::Tool>, Speaks)>,
 ) -> Result<i64, Problem> {
     let id = app.store.add_login(new).await?.map_err(|why| match why {
         NotAdded::NameTaken => name_taken(),
         NotAdded::ProfileGone => refused("This profile is gone. Reload the page."),
     })?;
-    if let Some(tools) = tools {
-        save_tools(app, id, 0, tools).await;
+    if let Some(found) = found {
+        save_tools(app, id, 0, found).await;
     }
     Ok(id)
 }
@@ -269,7 +269,7 @@ async fn change_login(
             (None, as_before) => as_before,
         };
         let url = url.as_ref().unwrap_or(&login.url);
-        let found = check::tools(&app.clients, url, &credential).await;
+        let found = check::tools(&app.clients, url, &credential, login.speaks).await;
         tools = Some(found.map_err(refused)?);
     }
     let changed = app.store.change_login(
@@ -297,8 +297,14 @@ async fn delete_login(State(app): Shared, Path(id): Path<i64>) -> Result<StatusC
     }
 }
 
-pub(crate) async fn save_tools(app: &App, login: i64, access_version: i32, tools: &[model::Tool]) {
-    if let Err(error) = app.store.save_tools(login, access_version, tools).await {
+pub(crate) async fn save_tools(
+    app: &App,
+    login: i64,
+    access_version: i32,
+    (tools, speaks): &(Vec<model::Tool>, Speaks),
+) {
+    let saved = app.store.save_tools(login, access_version, tools, *speaks);
+    if let Err(error) = saved.await {
         tracing::warn!(
             "The tools of a login can't be saved, so the first call reads them: {error:#}"
         );

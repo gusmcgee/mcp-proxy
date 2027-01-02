@@ -104,14 +104,14 @@ async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
             let Login {
                 url, credential, ..
             } = access.login();
-            match upstream::tools(&app.clients, url, credential).await {
-                Ok(tools) => return Ok(tools),
+            match upstream::tools(&app.clients, url, credential, login.speaks).await {
+                Ok(found) => return Ok(found),
                 Err(failure) => access.allows_another_try(failure).await?,
             }
         }
     };
-    let tools = match list.await {
-        Ok(tools) => tools,
+    let (tools, speaks) = match list.await {
+        Ok(found) => found,
         Err(failure) => {
             if let Failure::NeedsMoreAccess { .. } = failure {
                 let (problem, reason) = (LoginProblem::OldList, Reason::ListNeedsAccess);
@@ -122,7 +122,7 @@ async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
     };
     let saved = app
         .store
-        .save_tools(login.id, login.access_version, &tools)
+        .save_tools(login.id, login.access_version, &tools, speaks)
         .await;
     saved.map_err(failed_before_any_call)
 }

@@ -6,6 +6,7 @@ use crate::{
 use backend::{
     settings::Settings,
     store::{Credential, LoginInProfile, NewLogin, NotAdded, NotMade, Profile, Store},
+    upstream::Speaks,
 };
 use common::*;
 use futures_util::future::join_all;
@@ -442,7 +443,10 @@ async fn every_login_shows_its_tools() {
     let work = add_login(&store, "work").await;
     add_login(&store, "home").await;
     let gone = tool("gone", json!({ "annotations": { "readOnlyHint": true } }));
-    store.save_tools(work, 0, &[gone]).await.unwrap();
+    store
+        .save_tools(work, 0, &[gone], Speaks::New)
+        .await
+        .unwrap();
     let says = json!({ "destructiveHint": false });
     let list = [
         tool(
@@ -452,7 +456,7 @@ async fn every_login_shows_its_tools() {
         tool("about", json!({ "annotations": { "readOnlyHint": true } })),
         tool("remove", json!({ "title": "Remove" })),
     ];
-    store.save_tools(work, 0, &list).await.unwrap();
+    store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
 
     let proxy = Proxy::start_on(database, &json!({ "logins": [], "profiles": [] })).await;
     let logins = all_logins(&proxy.signed_in().await).await;
@@ -544,7 +548,7 @@ async fn a_profile_says_what_is_off_also_while_the_server_doesnt_list_it() {
             .iter()
             .map(|name| json!({ "name": name, "inputSchema": {} }));
         let list: Vec<Tool> = serde_json::from_value(list.collect()).unwrap();
-        store.save_tools(work, 0, &list).await.unwrap();
+        store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
         let garden = store.profile(&garden.id).await.unwrap().unwrap();
         garden.logins.into_iter().next().unwrap().tools_off
     };
@@ -602,7 +606,7 @@ async fn many_changes_at_once_dont_block_each_other() {
         });
         let saves = ids
             .iter()
-            .map(|id| store.save_tools(*id, 0, std::slice::from_ref(&tool)));
+            .map(|id| store.save_tools(*id, 0, std::slice::from_ref(&tool), Speaks::New));
         let (changed, saved) = tokio::join!(join_all(changes), join_all(saves));
         for changed in changed {
             assert!(changed.unwrap());
@@ -656,7 +660,7 @@ async fn logins_that_come_and_go_block_nothing() {
         let (deleted, added, saved, first, second) = tokio::join!(
             store.delete_login(goes),
             store.add_login(&comes),
-            store.save_tools(goes, 0, &list),
+            store.save_tools(goes, 0, &list, Speaks::New),
             store.set_logins(&one, &both),
             store.set_logins(&other, &both),
         );

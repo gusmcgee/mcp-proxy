@@ -1,11 +1,13 @@
 mod clients;
 mod failure;
 mod listener;
+mod odd_answers;
 mod secrets;
-mod too_long;
+mod versions;
 
 use crate::store::{Credential, Login, Store};
 use listener::Listener;
+use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse};
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
@@ -29,12 +31,12 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, timeout, timeout_at};
-use too_long::{EndsUseWhenDropped, InUse, NotesTooLongAnswers};
 use url::Url;
+use versions::{NotOpened, open_in_either};
 
 pub use clients::{Clients, NotAllowed, is_localhost};
 pub use failure::{
-    Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
+    Failure, explain_failure, in_brackets, never_connected, nothing_answers, unanswered, unusable,
 };
 pub use listener::{Heard, Sent};
 
@@ -43,6 +45,13 @@ pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 const MAX_LIST: usize = 2 * 1024 * 1024;
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Speaks {
+    Old,
+    New,
+}
 
 pub struct Connection {
     running: RunningService<RoleClient, Listener>,
@@ -62,19 +71,21 @@ pub async fn tools(
     clients: &Clients,
     url: &Url,
     credential: &Credential,
-) -> Result<Vec<Tool>, Failure> {
+    known: Option<Speaks>,
+) -> Result<(Vec<Tool>, Speaks), Failure> {
     let deadline = Instant::now() + PATIENCE;
+    let open = |version| open(clients, url, credential, MAX_LIST, version, deadline);
     let list = async {
-        let connection = open(clients, url, credential, MAX_LIST).await?;
-        whole_list(&connection).await
+        let (connection, speaks) = open_in_either(Speaks::New, known, open).await?;
+        let listed = timeout_at(deadline, whole_list(&connection)).await;
+        Ok((listed.unwrap_or(Err(Failure::Silent))?, speaks))
     };
-    let mut tools = match timeout_at(deadline, list).await {
-        Ok(Ok(tools)) => tools,
-        Ok(Err(failure)) => return Err(look_closer(clients, url, failure, deadline).await),
-        Err(_) => return Err(Failure::Silent),
+    let (mut tools, speaks) = match list.await {
+        Ok(found) => found,
+        Err(failure) => return Err(look_closer(clients, url, failure, deadline).await),
     };
     tools.retain(|tool| Store::can_hold(&tool.name));
-    Ok(tools)
+    Ok((tools, speaks))
 }
 
 async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
@@ -112,15 +123,18 @@ pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
 
 pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Connection, Failure> {
     let deadline = Instant::now() + PATIENCE;
-    match open(clients, &login.url, &login.credential, MAX_MESSAGE).await {
-        Ok(connection) => Ok(connection),
+    let (url, credential) = (&login.url, &login.credential);
+    let open = |version| open(clients, url, credential, MAX_MESSAGE, version, deadline);
+    let first = login.speaks.unwrap_or(Speaks::New);
+    match open_in_either(first, Some(first), open).await {
+        Ok((connection, _)) => Ok(connection),
         Err(failure) => Err(look_closer(clients, &login.url, failure, deadline).await),
     }
 }
 
 // rmcp passes on no header of a 502, and a server can answer 502 itself.
 async fn look_closer(clients: &Clients, url: &Url, failure: Failure, deadline: Instant) -> Failure {
-    if !matches!(failure, Failure::ServerError(502)) {
+    if !matches!(failure, Failure::ServerError(Some(502))) {
         return failure;
     }
     match timeout_at(deadline, clients.silent_port_on_localhost(url)).await {
@@ -134,7 +148,9 @@ async fn open(
     url: &Url,
     credential: &Credential,
     longest_answer: usize,
-) -> Result<Connection, Failure> {
+    version: Speaks,
+    deadline: Instant,
+) -> Result<Connection, NotOpened> {
     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
         .max_json_response_size(longest_answer)
         .max_sse_event_size(longest_answer)
@@ -147,32 +163,35 @@ async fn open(
             header: Some(header),
             key,
         } => {
-            let key = HeaderValue::from_str(key.expose_secret()).map_err(|_| Failure::Unusable)?;
+            let key = HeaderValue::from_str(key.expose_secret())
+                .map_err(|_| NotOpened::InAnyVersion(Failure::Unusable))?;
             config = config.custom_headers(HashMap::from([(header.clone(), key)]));
         }
         Credential::SignIn(sign_in) => {
             config = config.auth_header(sign_in.tokens.access.expose_secret());
         }
     }
-    let client = clients.for_server(url)?;
+    let client = clients.for_server(url).map_err(NotOpened::InAnyVersion)?;
     let an_answer_was_too_long = Arc::<AtomicBool>::default();
     let (guard, in_use) = InUse::until_dropped();
     let noted = Arc::clone(&an_answer_was_too_long);
-    let client = NotesTooLongAnswers::new(client.clone(), noted, in_use);
+    let client = CatchesOddAnswers::new(client.clone(), noted, in_use);
     let transport = StreamableHttpClientTransport::with_client(client, config);
     let transport = HidesSecrets::new(transport, url, credential);
-    let mode = ClientLifecycleMode::Auto {
-        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-        legacy_version: Some(ProtocolVersion::V_2025_11_25),
+    let mode = match version {
+        Speaks::New => ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        },
+        Speaks::Old => ClientLifecycleMode::Initialize,
     };
     let opening = Listener::default().serve_with_lifecycle(transport, mode);
-    match timeout(PATIENCE, opening).await {
+    match timeout_at(deadline, opening).await {
         Ok(opened) => Ok(Connection {
             running: opened?,
             an_answer_was_too_long,
             _in_use: guard,
         }),
-        Err(_) => Err(Failure::Silent),
+        Err(_) => Err(NotOpened::InThisOne(Failure::Silent)),
     }
 }
 

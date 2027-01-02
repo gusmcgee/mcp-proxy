@@ -7,7 +7,7 @@ use crate::{
     api::{App, Problem, logins, refused},
     check, clock,
     store::{Credential, Login, NewLogin, hash},
-    upstream::{self, Failure},
+    upstream::{self, Failure, Speaks},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use rmcp::model::Tool;
@@ -121,7 +121,7 @@ struct Started {
 pub struct Finished {
     pub goal: Goal,
     pub sign_in: SignIn,
-    pub tools: Option<Vec<Tool>>,
+    pub tools: Option<(Vec<Tool>, Speaks)>,
     pub before: Option<Account>,
     pub may_be_the_same: Vec<String>,
 }
@@ -219,7 +219,7 @@ pub async fn finish(
         ));
     }
     let sign_in = sign_in.map_err(refuse)?;
-    let tools = tools(app, goal.url(), &sign_in).await?;
+    let tools = tools(app, &goal, &sign_in).await?;
     let _saving = app.sign_ins.saving.lock().await;
     let compared = compare(app, &goal, &sign_in).await?;
     let finished = Finished {
@@ -277,9 +277,17 @@ pub async fn keep(app: &App, session: &str, id: &str) -> Result<i64, Problem> {
     Ok(login)
 }
 
-async fn tools(app: &App, url: &Url, sign_in: &SignIn) -> Result<Option<Vec<Tool>>, Problem> {
+async fn tools(
+    app: &App,
+    goal: &Goal,
+    sign_in: &SignIn,
+) -> Result<Option<(Vec<Tool>, Speaks)>, Problem> {
+    let (url, known) = match goal {
+        Goal::New(new) => (&new.url, None),
+        Goal::Again(login) => (&login.url, login.speaks),
+    };
     let access = Credential::SignIn(Box::new(sign_in.clone()));
-    match upstream::tools(&app.clients, url, &access).await {
+    match upstream::tools(&app.clients, url, &access, known).await {
         Ok(tools) => Ok(Some(tools)),
         Err(
             Failure::Forbidden
@@ -381,7 +389,7 @@ fn is_same_server(one: &Url, other: &Url) -> bool {
 }
 
 async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
-    let tools = finished.tools.as_deref();
+    let tools = finished.tools.as_ref();
     match &finished.goal {
         Goal::New(new) => {
             let new = NewLogin {
