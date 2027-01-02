@@ -1,0 +1,14 @@
+Must fail: a_question_while_no_call_runs_is_cancelled
+diff --git a/backend/src/upstream/listener.rs b/backend/src/upstream/listener.rs
+index 0ea79d5..4c8cf1c 100644
+--- a/backend/src/upstream/listener.rs
++++ b/backend/src/upstream/listener.rs
+@@ -77,7 +77,7 @@ impl Listener {
+ }
+ 
+ pub fn cancel() -> ElicitResult {
+-    ElicitResult::new(ElicitationAction::Cancel)
++    ElicitResult::new(ElicitationAction::Decline)
+ }
+ 
+ impl Question {

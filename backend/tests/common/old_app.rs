@@ -79,6 +79,11 @@ impl OldApp {
     }
 
     pub async fn send(&self, method: Method, body: Option<&Value>) -> Response {
+        let sent = self.try_send(method, body).await;
+        sent.expect("the proxy didn't answer")
+    }
+
+    async fn try_send(&self, method: Method, body: Option<&Value>) -> reqwest::Result<Response> {
         let mut request = CLIENT_FOR_CALLS_AT_ONCE
             .request(method, &self.url)
             .header("authorization", format!("Bearer {}", self.key))
@@ -90,7 +95,7 @@ impl OldApp {
         if let Some(body) = body {
             request = request.json(body);
         }
-        request.send().await.expect("the proxy didn't answer")
+        request.send().await
     }
 
     async fn post(&self, message: &Value) -> Response {
@@ -102,11 +107,7 @@ impl OldApp {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": parameters });
         let response = self.post(&message).await;
         assert_eq!(response.status(), StatusCode::OK, "{method}");
-        Running {
-            id,
-            response,
-            unread: Vec::new(),
-        }
+        Running::reading(id, response)
     }
 
     pub async fn begin(&self, call: &Call) -> Running {
@@ -115,12 +116,31 @@ impl OldApp {
     }
 
     pub async fn begin_with_progress(&self, call: &Call) -> Running {
-        let parameters = json!({
-            "name": call.name(),
-            "arguments": { "text": call.text },
-            "_meta": { "progressToken": call.text },
-        });
-        self.start("tools/call", parameters).await
+        self.start("tools/call", with_progress(call)).await
+    }
+
+    pub async fn try_begin_with_progress(&self, call: &Call) -> Option<Running> {
+        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let parameters = with_progress(call);
+        let message =
+            json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": parameters });
+        let sent = self.try_send(Method::POST, Some(&message)).await;
+        Some(Running::reading(id, sent.ok()?))
+    }
+
+    pub async fn try_answer(&self, question: &Value, action: &str) -> Option<StatusCode> {
+        let result = answer(action);
+        let message = json!({ "jsonrpc": "2.0", "id": question["id"], "result": result });
+        let sent = self.try_send(Method::POST, Some(&message)).await;
+        Some(sent.ok()?.status())
+    }
+
+    pub async fn try_cancel(&self, call: &Running) -> Option<StatusCode> {
+        let parameters = json!({ "requestId": call.id });
+        let message =
+            json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": parameters });
+        let sent = self.try_send(Method::POST, Some(&message)).await;
+        Some(sent.ok()?.status())
     }
 
     pub async fn tools(&self) -> Vec<String> {
@@ -171,6 +191,14 @@ impl OldApp {
     }
 }
 
+pub fn with_progress(call: &Call) -> Value {
+    json!({
+        "name": call.name(),
+        "arguments": { "text": call.text },
+        "_meta": { "progressToken": call.text },
+    })
+}
+
 pub fn answer(action: &str) -> Value {
     match action {
         "accept" => json!({ "action": action, "content": { "sure": true } }),
@@ -179,6 +207,14 @@ pub fn answer(action: &str) -> Value {
 }
 
 impl Running {
+    pub fn reading(id: u64, response: Response) -> Self {
+        Self {
+            id,
+            response,
+            unread: Vec::new(),
+        }
+    }
+
     pub async fn next(&mut self) -> Option<Value> {
         loop {
             while let Some(end) = self.unread.iter().position(|byte| *byte == b'\n') {

@@ -116,6 +116,13 @@ impl TestServer {
         Self::start_outside(json!({ NO_KEY: "open" }), settings).await
     }
 
+    pub async fn busy(accounts: &[&str], old: Option<&str>) -> Self {
+        let accounts = accounts.iter();
+        let accounts = accounts.map(|account| (key_of(account), json!(account)));
+        let settings = json!({ "asks": true, "works": true, "old": old });
+        Self::start_outside(accounts.collect(), settings).await
+    }
+
     pub async fn routing() -> Self {
         Self::routing_by(None).await
     }
@@ -185,12 +192,7 @@ impl TestServer {
     }
 
     async fn try_record(&self) -> Option<Vec<Request>> {
-        reqwest::get(format!("http://{}/record", self.address))
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()
+        self.try_read("record").await
     }
 
     pub async fn says(&self, tool: &str, annotations: Value) {
@@ -273,18 +275,28 @@ impl TestServer {
 
     pub async fn set(&self, what: &str, value: &Value) {
         let url = format!("http://{}/{what}", self.address);
-        let done = reqwest::Client::new()
-            .post(url)
-            .json(value)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(done.status(), 200, "{what}");
+        let done = reqwest::Client::new().post(url).json(value).send().await;
+        assert_eq!(done.unwrap().status(), 200, "{what}");
+    }
+
+    pub async fn is_working_on(&self, text: &str) -> bool {
+        let working: Vec<String> = self.try_read("working").await.unwrap_or_default();
+        working.iter().any(|it| it == text)
+    }
+
+    pub async fn try_to(&self, what: &str, value: &Value) {
+        let url = format!("http://{}/{what}", self.address);
+        let _the_server_may_be_down = reqwest::Client::new().post(url).json(value).send().await;
     }
 
     pub(super) async fn read<T: DeserializeOwned>(&self, what: &str) -> T {
+        let read = self.try_read(what).await;
+        read.expect("the test server has stopped")
+    }
+
+    async fn try_read<T: DeserializeOwned>(&self, what: &str) -> Option<T> {
         let url = format!("http://{}/{what}", self.address);
-        reqwest::get(url).await.unwrap().json().await.unwrap()
+        reqwest::get(url).await.ok()?.json().await.ok()
     }
 
     pub async fn deleted(&self) -> Vec<String> {

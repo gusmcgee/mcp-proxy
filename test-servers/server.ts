@@ -28,9 +28,12 @@ export type Settings = {
 };
 type Work = { report: (step: number, token?: number) => Promise<void>; end: (worked: boolean) => void };
 
-function onlyTheOldVersion(newServer: McpServerFactory): Pick<ReturnType<typeof createMcpHandler>, "fetch"> {
+type Handler = Pick<ReturnType<typeof createMcpHandler>, "fetch"> & { forgetSessions?: () => void };
+
+function onlyTheOldVersion(newServer: McpServerFactory): Handler {
   const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
   return {
+    forgetSessions: () => sessions.clear(),
     async fetch(request, options) {
       const known = sessions.get(request.headers.get("mcp-session-id") ?? "");
       if (known) return known.handleRequest(request, options);
@@ -188,7 +191,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     if (settings.official) addOfficialTools(server, !!settings.old);
     return server;
   };
-  const mcp = settings.old ? onlyTheOldVersion(newServer) : createMcpHandler(newServer);
+  const mcp: Handler = settings.old ? onlyTheOldVersion(newServer) : createMcpHandler(newServer);
 
   const ownServer = createServer(async (request, response) => {
     if (request.url === "/connections") {
@@ -281,6 +284,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
     response.writeHead(answer.status, Object.fromEntries(answer.headers)).flushHeaders();
     await pipeline(answer.body ?? [], response).catch(theAppLeft);
   });
+  ownServer.on("close", () => mcp.forgetSessions?.());
   return ownServer;
 }
 

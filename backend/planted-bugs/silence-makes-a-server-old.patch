@@ -1,0 +1,12 @@
+Must fail: a_silent_server_is_used_but_only_an_unknown_one_counts_as_old
+diff --git a/backend/src/upstream/versions.rs b/backend/src/upstream/versions.rs
+index a698dd9..4632a91 100644
+--- a/backend/src/upstream/versions.rs
++++ b/backend/src/upstream/versions.rs
+@@ -93,5 +93,5 @@ where
+             Ok(Err(NotOpened::InAnyVersion(_))) | Err(_) => {}
+         }
+     }
+-    Ok((in_old, known.unwrap_or(Old)))
++    Ok((in_old, Old))
+ }

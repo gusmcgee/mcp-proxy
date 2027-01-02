@@ -1,0 +1,14 @@
+Must fail: a_row_says_who_called_what_when_and_how_long
+diff --git a/backend/src/prompts.rs b/backend/src/prompts.rs
+index 51d4a4e..409b62c 100644
+--- a/backend/src/prompts.rs
++++ b/backend/src/prompts.rs
+@@ -619,7 +619,7 @@ fn no_answer(login: &Login, what: &str, reason: Reason) -> Failed {
+     tracing::warn!("{message}");
+     Failed {
+         told: ErrorData::internal_error(message, None),
+-        outcome: Outcome::NotKnown(reason),
++        outcome: Outcome::NotDone(reason),
+     }
+ }
+ 

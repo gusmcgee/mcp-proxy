@@ -1,0 +1,14 @@
+Must fail: progress_of_another_call_doesnt_count
+diff --git a/backend/src/upstream/listener.rs b/backend/src/upstream/listener.rs
+index 79d91f3..2ed2e57 100644
+--- a/backend/src/upstream/listener.rs
++++ b/backend/src/upstream/listener.rs
+@@ -213,7 +213,7 @@ impl ClientHandler for Listener {
+         let waiting = self.oldest_call_first.lock().await;
+         let call = waiting
+             .iter()
+-            .find(|call| call.progress_token == progress.progress_token);
++            .find(|call| !call.hears.is_closed());
+         if let Some(call) = call
+             && call.hears.try_send(Heard::Progress(progress)).is_err()
+         {

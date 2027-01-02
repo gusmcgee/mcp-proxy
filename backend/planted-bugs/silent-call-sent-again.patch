@@ -1,0 +1,22 @@
+Must fail: nothing_gets_mixed_up_when_servers_and_the_proxy_fail
+diff --git a/backend/src/prompts.rs b/backend/src/prompts.rs
+index ea48322..3ad6bdb 100644
+--- a/backend/src/prompts.rs
++++ b/backend/src/prompts.rs
+@@ -337,6 +337,7 @@ async fn send_once(
+     let mut about_the_app = RequestMetaObject::new();
+     about_the_app.set_client_capabilities(capabilities(for_app.shows_forms));
+     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
++    let again = ClientRequest::CallToolRequest(CallToolRequest::new(call.clone()));
+     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
+     let mut named_no_request = false;
+     let answer = match connection.send(tool, request, options).await {
+@@ -348,6 +349,8 @@ async fn send_once(
+             }
+             Err(GaveUp::Silence) => {
+                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
++                let options = PeerRequestOptions::no_options();
++                drop(connection.send(tool, again, options).await);
+                 tools::see_if_the_server_answers(app, login.clone());
+                 let what = "said nothing for four minutes";
+                 return Err(no_answer(login, what, Reason::Silent).into());
