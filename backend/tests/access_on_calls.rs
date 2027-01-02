@@ -419,6 +419,46 @@ async fn only_the_login_that_ended_needs_a_new_sign_in() {
 }
 
 #[tokio::test]
+async fn an_ended_login_asks_for_new_access_once_a_minute() {
+    let it = Setup::start(Habits {
+        asks: true,
+        ..Habits::default()
+    })
+    .await;
+    let work = it.add("work", "work").await;
+    let app = OldApp::open(&it.proxy, APP_KEY).await;
+    let mut with_older_access = app.begin(&Call::new("work", "delete", "late")).await;
+    let question = with_older_access.question().await;
+    it.both_wait_an_hour().await;
+    assert!(it.search("work", "before").await.worked());
+    assert_eq!(it.server.renewals().await, 1);
+    it.server.end_access("work").await;
+    let five_at_once = async || {
+        for reply in join_all((0..5).map(|_| it.search("work", "ended"))).await {
+            assert!(says_to_sign_in(&reply, "work"), "{reply:?}");
+        }
+    };
+    five_at_once().await;
+    five_at_once().await;
+    it.proxy.wait(45);
+    five_at_once().await;
+    assert_eq!(it.server.renewals().await, 2);
+    it.proxy.wait(16);
+    five_at_once().await;
+    app.answer(&question, "accept").await;
+    let refused = with_older_access.next().await.unwrap().to_string();
+    assert!(refused.contains("Sign in again"), "{refused}");
+    five_at_once().await;
+    assert_eq!(it.server.renewals().await, 3);
+
+    let again = it.server.signed_in("work").await;
+    it.store.replace_sign_in(work, &again).await.unwrap();
+    it.server.wait(3601).await;
+    assert!(it.search("work", "again").await.worked());
+    assert_eq!(it.server.renewals().await, 4);
+}
+
+#[tokio::test]
 async fn access_that_cant_be_renewed_is_used_until_the_server_refuses_it() {
     let it = Setup::start(Habits::default()).await;
     let mut new = it.server.login("work", "work").await;
@@ -795,19 +835,26 @@ async fn a_server_cant_ask_for_endless_access() {
 }
 
 #[tokio::test]
-async fn a_refused_client_id_says_so() {
+async fn a_refused_client_id_says_so_until_it_is_corrected() {
     let it = Setup::start(Habits::default()).await;
     let mut new = it.server.login("work", "work").await;
     let Credential::SignIn(sign_in) = &mut new.credential else {
         unreachable!()
     };
+    let mut corrected = sign_in.clone();
+    corrected.client.registered = false;
     sign_in.client.registered = false;
     sign_in.client.id = "unknown".into();
-    it.store.add_login(&new).await.unwrap().unwrap();
+    let work = it.store.add_login(&new).await.unwrap().unwrap();
     it.both_wait_an_hour().await;
-    let refused = it.search("work", "refused").await;
-    assert!(why(&refused).contains("client ID"), "{refused:?}");
+    for _ in 0..2 {
+        let refused = it.search("work", "refused").await;
+        assert!(why(&refused).contains("client ID"), "{refused:?}");
+        assert_eq!(it.server.renewals().await, 1);
+    }
     assert_eq!(it.problem_of("work").await, "client_id");
+    it.store.replace_sign_in(work, &corrected).await.unwrap();
+    assert!(it.search("work", "corrected").await.worked());
 }
 
 #[tokio::test]
