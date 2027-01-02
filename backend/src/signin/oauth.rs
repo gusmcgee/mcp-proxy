@@ -62,6 +62,12 @@ pub struct Client {
     pub registered: bool,
 }
 
+impl Client {
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.issuer == other.issuer && self.id == other.id && self.registered == other.registered
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Wrong {
     NoAnswer,

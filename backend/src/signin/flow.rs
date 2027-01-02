@@ -115,11 +115,13 @@ pub enum OwnClient {
 struct Started {
     once: Once,
     goal: Goal,
+    client_was_typed: bool,
 }
 
 #[derive(Clone)]
 pub struct Finished {
     pub goal: Goal,
+    pub client_was_typed: bool,
     pub sign_in: SignIn,
     pub tools: Option<(Vec<Tool>, Speaks)>,
     pub before: Option<Account>,
@@ -140,6 +142,7 @@ pub async fn start(
     let back = Url::parse(&return_address(app)).map_err(anyhow::Error::from)?;
     let found = discover(&app.clients, goal.url()).await.map_err(refuse)?;
     let found = found.ok_or_else(|| refused("This server has no sign-in page."))?;
+    let client_was_typed = matches!(own, Some(OwnClient::Typed { .. }));
     let client = match (own, &goal) {
         (Some(own), _) => Some(own_client(app, own, &found).await?),
         (None, Goal::Again(login)) => login.own_client().cloned(),
@@ -154,7 +157,11 @@ pub async fn start(
     let once = Once::new(found, client, asked, back).map_err(refuse)?;
     let page = once.page();
     let state = once.state().to_owned();
-    let started = Started { once, goal };
+    let started = Started {
+        once,
+        goal,
+        client_was_typed,
+    };
     app.sign_ins.started.add(&state, session, started);
     Ok(page)
 }
@@ -226,6 +233,7 @@ pub async fn finish(
     let compared = compare(app, &goal, &sign_in).await?;
     let finished = Finished {
         goal,
+        client_was_typed: started.client_was_typed,
         sign_in,
         tools,
         before: compared.before,
@@ -391,6 +399,25 @@ fn is_same_server(one: &Url, other: &Url) -> bool {
 }
 
 async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
+    let id = save_login(app, finished).await?;
+    if finished.client_was_typed
+        && let Err(error) = correct_the_others(app, &finished.sign_in.client).await
+    {
+        tracing::warn!("Other logins with the same client ID keep their old secret: {error:#}");
+    }
+    Ok(id)
+}
+
+async fn correct_the_others(app: &App, client: &Client) -> anyhow::Result<()> {
+    for login in app.store.every_login().await? {
+        if login.own_client().is_some_and(|own| own.is_same(client)) {
+            app.store.correct_client(login.id, client).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn save_login(app: &App, finished: &Finished) -> Result<i64, Problem> {
     let tools = finished.tools.as_ref();
     match &finished.goal {
         Goal::New(new) => {
@@ -405,6 +432,9 @@ async fn save(app: &App, finished: &Finished) -> Result<i64, Problem> {
                 let now = app.store.sign_in(login.id).await?;
                 let (now, version) = now.ok_or_else(logins::gone)?;
                 let mut new = finished.sign_in.clone();
+                if !finished.client_was_typed && now.client.is_same(&new.client) {
+                    new.client = now.client;
+                }
                 if let Some(at_the_start) = login.sign_in() {
                     keep_what_was_needed_meanwhile(&mut new, &at_the_start.asked, &now.asked);
                 }

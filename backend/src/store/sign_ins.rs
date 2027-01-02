@@ -1,5 +1,5 @@
 use super::Store;
-use crate::signin::oauth::SignIn;
+use crate::signin::oauth::{Client, SignIn};
 use anyhow::anyhow;
 use secrecy::ExposeSecret;
 
@@ -53,6 +53,42 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(access_version)
+    }
+
+    pub async fn correct_client(&self, login: i64, client: &Client) -> anyhow::Result<()> {
+        let mut change = self.pool.begin().await?;
+        let saved: Option<(Option<Vec<u8>>, bool)> = sqlx::query_as(
+            "select sign_in_encrypted, problem is not distinct from 'client_id'
+             from logins where id = $1 for update",
+        )
+        .bind(login)
+        .fetch_optional(&mut *change)
+        .await?;
+        let Some((Some(sealed), is_rejected)) = saved else {
+            return Ok(());
+        };
+        let mut sign_in = self.open_sign_in(login, &sealed)?;
+        let [old, new] = [&sign_in.client, client]
+            .map(|client| client.secret.as_ref().map(ExposeSecret::expose_secret));
+        if !sign_in.client.is_same(client) || (old == new && !is_rejected) {
+            return Ok(());
+        }
+        sign_in.client = client.clone();
+        sqlx::query(
+            "update logins
+             set sign_in_encrypted = $2, sign_in_version = sign_in_version + 1,
+                 access_version = access_version + 1,
+                 problem = case when $3 then null else problem end,
+                 reason = case when $3 then null else reason end
+             where id = $1",
+        )
+        .bind(login)
+        .bind(self.seal_sign_in(login, &sign_in)?)
+        .bind(is_rejected)
+        .execute(&mut *change)
+        .await?;
+        change.commit().await?;
+        Ok(())
     }
 
     pub(super) fn seal_sign_in(&self, login: i64, sign_in: &SignIn) -> anyhow::Result<Vec<u8>> {
