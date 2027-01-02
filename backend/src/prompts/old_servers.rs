@@ -1,16 +1,17 @@
-use super::{asker, label, still_allowed};
+use super::{asker, labeled, still_allowed};
 use crate::{
     api::App,
     calls::Answers,
     signin::access::Access,
     store::Login,
-    upstream::{Connection, Question, cancel},
+    upstream::{ASKS, Connection, Question, cancel},
 };
 use rmcp::{
     RoleServer,
-    model::{ElicitRequestParams, ElicitResult, ElicitationAction},
+    model::{ClientResult, CustomRequest, ElicitResult, ElicitationAction, ServerRequest},
     service::RequestContext,
 };
+use serde_json::Value;
 use std::sync::Arc;
 
 pub struct AsksForServer<'a> {
@@ -25,7 +26,8 @@ impl AsksForServer<'_> {
     pub async fn ask(&self, question: Question) {
         let asked_by_one_of = question.asked_by_one_of.clone();
         let (mut form, mut shown) = question.show();
-        label(&mut form, self.login);
+        let message = form["message"].as_str().unwrap_or_default();
+        form["message"] = labeled(message, self.login).into();
         tokio::select! {
             biased;
             () = shown.is_taken_back() => (),
@@ -33,14 +35,11 @@ impl AsksForServer<'_> {
         }
     }
 
-    async fn answer_that_counts(
-        &self,
-        form: ElicitRequestParams,
-        asked_by_one_of: &[String],
-    ) -> ElicitResult {
-        let answer = self.context.peer.create_elicitation(form).await;
+    async fn answer_that_counts(&self, form: Value, asked_by_one_of: &[String]) -> ElicitResult {
+        let question = ServerRequest::CustomRequest(CustomRequest::new(ASKS, Some(form)));
+        let answer = self.context.peer.send_request(question).await;
         self.renew_access().await;
-        let Ok(answer) = answer else {
+        let Ok(ClientResult::ElicitResult(answer)) = answer else {
             return cancel();
         };
         if answer.action == ElicitationAction::Accept {

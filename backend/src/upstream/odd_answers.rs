@@ -1,5 +1,6 @@
+use super::questions::AsWritten;
 use crate::store::Credential;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use reqwest::{
     StatusCode,
     header::{HeaderName, HeaderValue},
@@ -137,6 +138,7 @@ pub struct CatchesOddAnswers {
     noted: Noted,
     separate_stream: watch::Sender<SeparateStream>,
     credential: watch::Receiver<Credential>,
+    as_written: AsWritten,
     in_use: InUse,
 }
 
@@ -147,6 +149,7 @@ impl CatchesOddAnswers {
         an_error_named_no_request: Arc<AtomicBool>,
         separate_stream: watch::Sender<SeparateStream>,
         credential: watch::Receiver<Credential>,
+        as_written: AsWritten,
         in_use: InUse,
     ) -> Self {
         Self {
@@ -155,6 +158,7 @@ impl CatchesOddAnswers {
             an_error_named_no_request,
             separate_stream,
             credential,
+            as_written,
             in_use,
         }
     }
@@ -168,6 +172,12 @@ impl CatchesOddAnswers {
 
     // rmcp reports an event over the limit like a connection that broke off.
     fn note(&self, events: BoxedSseResponse, answers: Option<RequestId>) -> BoxedSseResponse {
+        let as_written = self.as_written.clone();
+        let note_question = move |event: &<BoxedSseResponse as Stream>::Item| {
+            let text = event.as_ref().ok().and_then(|event| event.data.as_ref());
+            text.into_iter().for_each(|text| as_written.note(text));
+        };
+        let events = events.inspect(note_question).boxed();
         let Some(answers) = answers else {
             return events;
         };

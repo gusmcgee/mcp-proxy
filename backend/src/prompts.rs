@@ -555,8 +555,12 @@ fn labeled_forms(
 
 fn label(form: &mut ElicitRequestParams, login: &Login) {
     if let ElicitRequestParams::FormElicitationParams { message, .. } = form {
-        *message = format!("[{}] {message}", login.label);
+        *message = labeled(message, login);
     }
+}
+
+fn labeled(message: &str, login: &Login) -> String {
+    format!("[{}] {message}", login.label)
 }
 
 async fn ask_in_older_app(
