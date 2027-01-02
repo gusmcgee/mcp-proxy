@@ -186,11 +186,9 @@ A login with a problem shows which one it is, why, and what to do. Only its own 
 | Doesn't work | The server answers, but not like an MCP server, such as with a web page | "Its server gives answers that can't be used. Check that it works." |
 | Doesn't work | The address only leads to another one | "Its address only leads to another one. Add that one instead." |
 | Old tool list | The server's list is too long, or seeing it needs more access than the login has. The tools from before stay | "Its server's list of tools is too long, so its tools are from 12:03." or "Its server's list of tools needs more access than this login has, so its tools are from 12:03." |
-| Old tool list | The server refuses to give its list. The tools from before stay | "Its server refused to give a new list, so its tools are from 12:03." |
 
-- If there's no list from before, the last two are "Doesn't work", and the sentence ends before the time. The last one then says "Its server refused to give its tools."
-- A refused list isn't a lost login, because its calls may still work. So only a refused call, or a refused refresh, leads to "Needs sign-in".
-- "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
+- If there's no list from before, that last one is "Doesn't work" too.
+- "Needs sign-in" and "Client ID rejected" stay until you solve them or a call works. If the server only refused the login when it was asked for its list, a list that works is enough too. After a refused call it isn't, because some servers list their tools to anyone. "Can't reach" goes away by itself when a list or a call works, and the other two when a list works.
 - A login shows one problem. The first two go before the others, and of the others the newest counts.
 - A failed call says which login it is and what to do, with the address of the dashboard. It says that the server didn't answer only if that's so.
 - If only the answer to one call can't be used, the app is told and the login stays as it is, because its other calls may work.
@@ -561,7 +559,7 @@ All of them use made-up servers and accounts. The server's own record decides wh
 
 | Test | Example |
 |---|---|
-| `a_refused_tool_list_is_no_lost_login` | A server refuses to give its list but answers calls. The login isn't marked as "Needs sign-in". It says that its tools are from an earlier time. |
+| `a_login_refused_for_a_moment_comes_back` | A server refuses my key when it's asked for its tools. The login shows "Needs sign-in" before any app calls it. Once the server takes the key again, that goes away by itself. If a call was refused, it stays until a call works. |
 | `a_failed_call_is_on_the_dashboard` | Calls fail in each of these ways: silence, a broken connection, a server that's off, an answer that can't be used, a login with too little access, an app that can't show a new server's question, and one that never answers it. Each has a row with its time, app, login and tool, and says "Not done" or "Not known". The server's record agrees with that word. The menu shows how many there are since I last looked. |
 | `a_call_lost_in_a_restart_is_on_the_dashboard` | One call is cut short because I stop the app, and another because the app is killed. After the start, both are on the dashboard as "Not known". |
 | `ordinary_calls_arent_problems` | A call works, one answers with an error of the tool, I stop one, and I decline one. None has a sign. I see them with "All calls". |

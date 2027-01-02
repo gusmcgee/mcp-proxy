@@ -54,7 +54,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
   const added = new Set<string>();
 
   let silent = false;
-  let refusesListsWith: number | null = null;
+  let refuses: string[] = [];
   let answersCallsWith: string | null = null;
 
   const newServer: McpServerFactory = ({ authInfo }) => {
@@ -200,8 +200,8 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       silent = message;
       return response.end();
     }
-    if (request.url === "/refuse-lists-with") {
-      refusesListsWith = message;
+    if (request.url === "/refuse-methods") {
+      refuses = message;
       return response.end();
     }
     if (request.url === "/answer-calls-with") {
@@ -233,7 +233,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       if (settings.old === "says nothing") return;
       if (settings.old === "answers empty") return response.writeHead(202).end();
     }
-    if (refusesListsWith && message.method === "tools/list") return response.writeHead(refusesListsWith).end();
+    if (refuses.includes(message.method)) return response.writeHead(401).end();
     if (answersCallsWith && message.method === "tools/call") {
       return response.setHeader("content-type", "text/html").end(answersCallsWith);
     }

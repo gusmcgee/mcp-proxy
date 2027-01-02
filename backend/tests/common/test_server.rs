@@ -204,8 +204,8 @@ impl TestServer {
         self.set("silent", &json!(false)).await;
     }
 
-    pub async fn refuse_lists_with(&self, status: Option<u16>) {
-        self.set("refuse-lists-with", &json!(status)).await;
+    pub async fn refuse(&self, methods: &[&str]) {
+        self.set("refuse-methods", &json!(methods)).await;
     }
 
     pub async fn answer_calls_with(&self, page: &str) {

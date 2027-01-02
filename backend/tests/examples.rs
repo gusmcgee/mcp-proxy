@@ -2282,38 +2282,48 @@ async fn a_shared_client_id_is_corrected_once() {
 }
 
 #[tokio::test]
-async fn a_refused_tool_list_is_no_lost_login() {
-    let server = TestServer::open_and_working().await;
+async fn a_login_refused_for_a_moment_comes_back() {
+    let server = TestServer::locked().await;
     let proxy = Proxy::start_empty().await;
     let mut me = Browser::first_visit(&proxy);
     let url = me.make_profile("Garden");
-    me.add_server(&server.url(), "notes", "Garden");
-    me.see_in("Garden", "notes");
+    let error = me.add_key(&server.url(), &key_of("work"), "mail", "Garden");
+    assert_eq!(error, None);
     let app = proxy.key_for(&url);
+    let call =
+        async |text: &str| Proxy::call_at(&url, &app, &Call::new("mail", "search", text)).await;
 
-    for status in [401, 403] {
-        server.refuse_lists_with(Some(status)).await;
-        proxy.wait(61);
-        let login = wait_for("The problem", async || {
-            let login = me.login("notes");
-            assert!(!login.contains("Needs sign-in"), "{status}: {login}");
-            login.contains("Old tool list").then_some(login)
-        })
-        .await;
-        assert!(login.contains("so its tools are from"), "{login}");
-        me.go("/");
-        me.see_in("Garden", "Old tool list");
-        let call = Call::new("notes", "search", &status.to_string());
-        let reply = Proxy::call_at(&url, &app, &call).await;
-        assert!(reply.worked(), "{reply:?}");
+    server.refuse(&["tools/list"]).await;
+    proxy.wait(61);
+    wait_for("The problem", async || {
+        me.login("mail").contains("Needs sign-in").then_some(())
+    })
+    .await;
+    assert!(me.login("mail").contains("The server refused its key."));
+    server.refuse(&[]).await;
+    proxy.wait(61);
+    wait_for("The end of the problem", async || {
+        (!me.login("mail").contains("Needs sign-in")).then_some(())
+    })
+    .await;
+    assert_eq!(server.calls().await.len(), 0);
 
-        server.refuse_lists_with(None).await;
+    server.refuse(&["tools/call"]).await;
+    assert!(!call("refused").await.worked());
+    for _the_first_is_saved_before_the_second_starts in 0..2 {
+        let lists = server.lists_asked_for().await;
         proxy.wait(61);
-        wait_for("The end of the problem", async || {
-            (!me.login("notes").contains("Old tool list")).then_some(())
+        wait_for("A list that works", async || {
+            me.go("/logins");
+            (server.lists_asked_for().await > lists).then_some(())
         })
         .await;
     }
+    assert!(me.login("mail").contains("Needs sign-in"));
+    server.refuse(&[]).await;
+    let reply = call("works again").await;
+    assert!(reply.worked(), "{reply:?}");
+    assert!(!me.login("mail").contains("Needs sign-in"));
 }
 
 const NOT_DONE: &str = "Not done";
