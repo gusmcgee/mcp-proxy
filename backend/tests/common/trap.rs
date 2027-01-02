@@ -21,7 +21,7 @@ impl Trap {
         let connections = Arc::<AtomicUsize>::default();
         let seen = connections.clone();
         tokio::spawn(async move {
-            while listener.accept().await.is_ok() {
+            while let Ok(_still_open) = listener.accept().await {
                 seen.fetch_add(1, SeqCst);
             }
         });
