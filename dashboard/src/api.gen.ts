@@ -19,6 +19,15 @@ export type Approval = {
   says: string;
 };
 
+export type CallReason = "silent" | "cut_off" | "server_error" | "unusable" | "too_large" | "app_ended" | "unreachable" | "refused" | "more_access" | "cant_show" | "not_supported" | "nobody_answered" | "not_allowed_anymore" | "own_problem";
+
+export type Calls = {
+  calls: Array<SavedCall>;
+  has_older: boolean;
+  missing: number;
+  newest_end: string | null;
+};
+
 export type CameBack = {
   query: string;
 };
@@ -126,9 +135,16 @@ export type NewSignIn = {
   url: string;
 };
 
+export type News = {
+  newest_end: string | null;
+  problems: number;
+};
+
 export type Next = {
   go: string;
 };
+
+export type OutcomeWord = "worked" | "asked" | "tool_error" | "stopped" | "not_done" | "not_known";
 
 export type Profile = {
   apps: Array<ConnectedApp>;
@@ -153,6 +169,19 @@ export type Refusal = {
 export type Reusable = {
   login: number;
   name: string;
+};
+
+export type SavedCall = {
+  app: string;
+  began_at: string;
+  id: number;
+  login: string;
+  login_id: number | null;
+  outcome: OutcomeWord;
+  profile: string;
+  reason: CallReason | null;
+  took_ms: number | null;
+  tool: string;
 };
 
 export type Session = {
@@ -191,6 +220,8 @@ export type Requests = {
   "GET /api/approval": { answer: Approval };
   "POST /api/approval": { body: Answer; answer: Next };
   "DELETE /api/apps/{id}": { path: { id: string }; answer: undefined };
+  "GET /api/calls": { answer: Calls };
+  "GET /api/calls/news": { answer: News };
   "GET /api/logins": { answer: Array<Login> };
   "POST /api/logins": { body: NewLogin; answer: Login };
   "POST /api/logins/check": { body: Address; answer: Checked };

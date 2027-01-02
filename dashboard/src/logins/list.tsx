@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import type * as Api from "../api.gen";
 import { Button } from "../components/button";
@@ -9,6 +9,8 @@ import { useSend } from "../send";
 import { ACCESS, Actions, type Question, signInAgain } from "./actions";
 
 const ROW = "mx-px border-b border-border px-3 lg:col-span-full lg:grid-cols-subgrid lg:gap-x-6 xl:gap-x-10";
+
+const scrollTo = (row: HTMLElement | null) => row?.scrollIntoView({ block: "center" });
 
 export function List({ logins, profiles }: { logins: Login[]; profiles: Api.Profile[] }) {
   const columns = { account: anyAccount(logins), note: logins.some(({ note }) => note) };
@@ -62,10 +64,12 @@ function Row({
   const signsIn = kind === "sign_in";
   const isSolvedByAccess = signsIn ? problem === "client_id" && own_client : needsAccess(login);
   const isSolvedBySignIn = signsIn && !isSolvedByAccess && (needsAccess(login) || problem === "client_id");
+  const isLinkedTo = useLocation({ select: ({ hash }) => hash === `login-${id}` });
   return (
     <section
+      ref={isLinkedTo ? scrollTo : undefined}
       aria-label={name}
-      className={`grid grid-cols-[fit-content(50%)_minmax(0,1fr)_fit-content(50%)_auto] items-baseline gap-x-3 py-1.5 wrap-anywhere ${ROW}`}
+      className={`grid grid-cols-[fit-content(50%)_minmax(0,1fr)_fit-content(50%)_auto] items-baseline gap-x-3 py-1.5 wrap-anywhere ${ROW} ${isLinkedTo ? "bg-muted" : ""}`}
     >
       <h3>{name}</h3>
       <div className="flex flex-wrap items-baseline gap-x-3 max-lg:col-span-2 max-lg:row-start-2 lg:contents">

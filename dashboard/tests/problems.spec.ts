@@ -119,6 +119,7 @@ test.describe("an open page", () => {
     }
     const pausesOf = await pauses.jsonValue();
     expect(Object.keys(pausesOf).sort()).toEqual([
+      "http://localhost:4173/api/calls/news",
       "http://localhost:4173/api/logins",
       "http://localhost:4173/api/profiles",
     ]);
