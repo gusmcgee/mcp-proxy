@@ -186,6 +186,7 @@ pub async fn explain_failure(
     let (name, logins) = (&login.label, page_of_the_logins(app));
     let unreachable = format!("The server of the login {name:?} can't be reached.");
     let state = state(app);
+    let effect = answers.effect();
     let message = match failure {
         Failure::ServerError(status) => format!(
             "The server of the login {name:?} answers with an error{}. \
@@ -230,7 +231,7 @@ pub async fn explain_failure(
             "The server of the login {name:?} refuses its client ID or secret. Correct them in the dashboard, at {logins}."
         ),
         Failure::Deleted => {
-            return explain(format!("The login {name:?} was deleted, {}", answers.so()));
+            return explain(format!("The login {name:?} was deleted, so {effect}"));
         }
         Failure::OwnProblem => return explain(answers.own_problem()),
         Failure::NeedsMoreAccess { .. } => {
@@ -243,8 +244,7 @@ pub async fn explain_failure(
                 }
             };
             return explain(format!(
-                "The login {name:?} doesn't have enough access for this, {} {what_to_do}",
-                answers.so()
+                "The login {name:?} doesn't have enough access for this, so {effect} {what_to_do}"
             ));
         }
         Failure::LeadsToAnotherServer => format!(
@@ -290,13 +290,11 @@ fn didnt_work(login: &Login) -> String {
 
 pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> Failed {
     let (reason, what_happened) = match failure {
-        Failure::ServerError(status) => (
-            calls::Reason::ServerError,
-            format!(
-                "got an error from its server instead of an answer{}",
-                in_brackets(*status)
-            ),
-        ),
+        Failure::ServerError(status) => {
+            let status = in_brackets(*status);
+            let what = format!("got an error from its server instead of an answer{status}");
+            (calls::Reason::ServerError, what)
+        }
         _ if matches!(failure.problem(), Some((LoginProblem::NoAnswer, _))) => {
             (calls::Reason::CutOff, LOST_THE_CONNECTION.into())
         }

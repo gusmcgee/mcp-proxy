@@ -223,7 +223,7 @@ async fn still_allowed(
     let lets_in = app.store.still_lets_in(caller).await;
     let lets_in = lets_in.map_err(failed_before_any_call);
     if !lets_in.map_err(own_problem)? {
-        let message = format!("This app was disconnected, {}", answers.so());
+        let message = format!("This app was disconnected, so {}", answers.effect());
         return Err(not_allowed(ErrorData::internal_error(message, None)).into());
     }
     let profile = profile(context).map_err(own_problem)?;
@@ -418,12 +418,8 @@ async fn ask_in_older_app(
 }
 
 fn nobody_answered(login: &Login, answers: Answers) -> Failed {
-    failed(
-        login,
-        "asked a question that nobody answered",
-        Reason::NobodyAnswered,
-        answers,
-    )
+    let what = "asked a question that nobody answered";
+    failed(login, what, Reason::NobodyAnswered, answers)
 }
 
 fn needs_no_question(error: &ErrorData) -> bool {
@@ -479,7 +475,11 @@ fn failed(login: &Login, what: &str, reason: Reason, answers: Answers) -> Failed
 }
 
 fn explain(login: &Login, what: &str, answers: Answers) -> ErrorData {
-    let message = format!("The login {:?} {what}, {}", login.label, answers.so());
+    let message = format!(
+        "The login {:?} {what}, so {}",
+        login.label,
+        answers.effect()
+    );
     tracing::warn!("{message}");
     ErrorData::internal_error(message, None)
 }

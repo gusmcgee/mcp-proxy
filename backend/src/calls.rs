@@ -102,7 +102,7 @@ impl Answers {
         }
     }
 
-    fn effect(self) -> String {
+    pub fn effect(self) -> String {
         let unknown =
             "it isn't known whether the call went through. Check that before you try again.";
         match (self.one_waits, self.one_arrived) {
@@ -111,10 +111,6 @@ impl Answers {
             (false, true) => unknown.into(),
             (true, true) => format!("your answer wasn't passed on, and {unknown}"),
         }
-    }
-
-    pub fn so(self) -> String {
-        format!("so {}", self.effect())
     }
 
     pub fn also(self) -> String {
@@ -128,8 +124,8 @@ impl Answers {
         if self == Self::default() {
             return OWN_PROBLEM.to_owned();
         }
-        let so = self.so();
-        format!("The proxy itself has a problem, or too much to do, {so} Its log says more.")
+        let effect = self.effect();
+        format!("The proxy itself has a problem, or too much to do, so {effect} Its log says more.")
     }
 }
 
