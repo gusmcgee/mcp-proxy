@@ -26,8 +26,9 @@ impl SignInServer {
         let server = Url::parse(&self.url()).unwrap();
         let back = Url::parse("http://localhost:8800/signed-in").unwrap();
         let found = discover(&clients, &server).await.unwrap().unwrap();
-        let client = register(&clients, &server, &found, &back).await.unwrap();
-        let once = Once::new(found, client, Asked::default(), back).unwrap();
+        let asked = Asked::default();
+        let client = register(&clients, &server, &found, &asked, &back).await;
+        let once = Once::new(found, client.unwrap(), asked, back).unwrap();
         let browser = reqwest::Client::builder().redirect(Policy::none());
         let pressed = format!("press={account}&password={SERVER_PASSWORD}");
         let page = browser.build().unwrap().post(once.page()).body(pressed);

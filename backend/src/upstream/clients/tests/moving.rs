@@ -87,11 +87,11 @@ async fn sign_in(clients: &Clients) -> Result<Option<SignIn>, Wrong> {
     let Some(found) = discover(clients, &server).await? else {
         return Ok(None);
     };
-    let client = register(clients, &server, &found, &back).await?;
     let asked = Asked {
         scopes: vec!["openid".into()],
         ..Asked::default()
     };
+    let client = register(clients, &server, &found, &asked, &back).await?;
     let once = Once::new(found, client, asked, back)?;
     let answer = Answer {
         code: Some("made-up".into()),
