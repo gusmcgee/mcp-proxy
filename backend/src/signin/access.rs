@@ -5,11 +5,13 @@ use crate::{
     store::{Credential, Login, Store, hash},
     upstream::{Failure, PATIENCE},
 };
+use serde::Serialize;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+use time::OffsetDateTime;
 use tokio::{
     sync::{RwLock, watch},
     time::{sleep, timeout},
@@ -17,6 +19,7 @@ use tokio::{
 
 const MOST_SCOPES: usize = 50;
 const PAUSE_WHEN_IT_CANT_BE_SAVED: Duration = Duration::from_secs(1);
+const PAUSE_AFTER_A_NO: Duration = Duration::from_secs(60);
 
 type Renewed = Result<Newer, Failure>;
 
@@ -30,6 +33,7 @@ enum Newer {
 pub struct ServerAccess {
     renewals: Mutex<HashMap<i64, Renewal>>,
     unsaved: Mutex<HashMap<i64, Unsaved>>,
+    refusals: Mutex<HashMap<i64, Refusal>>,
     has_stopped: RwLock<bool>,
 }
 
@@ -51,10 +55,16 @@ struct Unsaved {
     tokens: Tokens,
 }
 
+struct Refusal {
+    of: Mark,
+    at: OffsetDateTime,
+    failure: Failure,
+}
+
 type Mark = Vec<u8>;
 
-fn mark(tokens: &Tokens) -> anyhow::Result<Mark> {
-    Ok(hash(&serde_json::to_string(tokens)?))
+fn mark(secrets: &impl Serialize) -> anyhow::Result<Mark> {
+    Ok(hash(&serde_json::to_string(secrets)?))
 }
 
 impl ServerAccess {
@@ -64,6 +74,17 @@ impl ServerAccess {
 
     fn unsaved(&self) -> MutexGuard<'_, HashMap<i64, Unsaved>> {
         self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn refusals(&self) -> MutexGuard<'_, HashMap<i64, Refusal>> {
+        self.refusals.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn refused_lately(&self, login: i64, asks_with: &Mark) -> Option<Failure> {
+        let refusals = self.refusals();
+        let last = refusals.get(&login)?;
+        let is_lately = (clock::now() - last.at).abs() <= PAUSE_AFTER_A_NO;
+        (is_lately && last.of == *asks_with).then(|| last.failure.clone())
     }
 
     fn use_unsaved(&self, login: i64, saved: &mut SignIn) -> anyhow::Result<()> {
@@ -260,9 +281,20 @@ async fn renew_if_still_old(app: &App, id: i64, old: &Mark) -> Renewed {
     if mark(&now.tokens).map_err(own_problem)? != *old {
         return Ok(Newer::WasThere);
     }
-    let tokens = renew(&app.clients, &url, &now)
-        .await
-        .map_err(Failure::from)?;
+    let asks_with = mark(&(&now.client, &now.tokens)).map_err(own_problem)?;
+    if let Some(failure) = app.access.refused_lately(id, &asks_with) {
+        return Err(failure);
+    }
+    let answer = renew(&app.clients, &url, &now).await.map_err(Failure::from);
+    if let Err(failure @ (Failure::SignIn | Failure::ClientId)) = &answer {
+        let refusal = Refusal {
+            of: asks_with,
+            at: clock::now(),
+            failure: failure.clone(),
+        };
+        app.access.refusals().insert(id, refusal);
+    }
+    let tokens = answer?;
     let instead_of = [saved, old.clone()];
     let new = Unsaved { instead_of, tokens };
     app.access.unsaved().insert(id, new);
