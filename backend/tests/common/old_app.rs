@@ -1,5 +1,5 @@
 use super::{CLIENT_FOR_CALLS_AT_ONCE, Call, Proxy, TestServer, key_of};
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderValue};
 use serde_json::{Value, json};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -18,9 +18,10 @@ pub struct OldApp {
 }
 
 pub struct Running {
-    pub id: u64,
+    pub id: Value,
     response: Response,
     unread: Vec<u8>,
+    last_event: Option<HeaderValue>,
 }
 
 impl TestServer {
@@ -79,6 +80,11 @@ impl OldApp {
     }
 
     pub async fn send(&self, method: Method, body: Option<&Value>) -> Response {
+        let sent = self.request(method, body).send().await;
+        sent.expect("the proxy didn't answer")
+    }
+
+    fn request(&self, method: Method, body: Option<&Value>) -> RequestBuilder {
         let mut request = CLIENT_FOR_CALLS_AT_ONCE
             .request(method, &self.url)
             .header("authorization", format!("Bearer {}", self.key))
@@ -90,7 +96,19 @@ impl OldApp {
         if let Some(body) = body {
             request = request.json(body);
         }
-        request.send().await.expect("the proxy didn't answer")
+        request
+    }
+
+    pub async fn ask_for_the_rest(&self, call: &mut Running) {
+        while call.last_event.is_none() {
+            call.next_event().await.expect("no event had a number");
+        }
+        let last_event = call.last_event.as_ref().unwrap();
+        let request = self.request(Method::GET, None);
+        let rest = request.header("last-event-id", last_event).send().await;
+        call.response = rest.expect("the proxy didn't answer");
+        call.unread.clear();
+        assert_eq!(call.response.status(), StatusCode::OK);
     }
 
     async fn post(&self, message: &Value) -> Response {
@@ -99,6 +117,10 @@ impl OldApp {
 
     async fn start(&self, method: &str, parameters: Value) -> Running {
         let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        self.start_as(json!(id), method, parameters).await
+    }
+
+    async fn start_as(&self, id: Value, method: &str, parameters: Value) -> Running {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": parameters });
         let response = self.post(&message).await;
         assert_eq!(response.status(), StatusCode::OK, "{method}");
@@ -106,12 +128,18 @@ impl OldApp {
             id,
             response,
             unread: Vec::new(),
+            last_event: None,
         }
     }
 
     pub async fn begin(&self, call: &Call) -> Running {
         let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
         self.start("tools/call", parameters).await
+    }
+
+    pub async fn begin_as(&self, id: Value, call: &Call) -> Running {
+        let parameters = json!({ "name": call.name(), "arguments": { "text": call.text } });
+        self.start_as(id, "tools/call", parameters).await
     }
 
     pub async fn begin_with_progress(&self, call: &Call) -> Running {
@@ -181,15 +209,30 @@ pub fn answer(action: &str) -> Value {
 impl Running {
     pub async fn next(&mut self) -> Option<Value> {
         loop {
-            while let Some(end) = self.unread.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<_> = self.unread.drain(..=end).collect();
-                let data = line.strip_prefix(b"data:");
-                if let Some(message) = data.and_then(|data| serde_json::from_slice(data).ok()) {
-                    return Some(message);
-                }
+            if let Some(message) = self.next_event().await? {
+                return Some(message);
+            }
+        }
+    }
+
+    async fn next_event(&mut self) -> Option<Option<Value>> {
+        let length = loop {
+            if let Some(end) = self.unread.windows(2).position(|bytes| bytes == b"\n\n") {
+                break end + 2;
             }
             self.unread.extend(self.response.chunk().await.ok()??);
+        };
+        let event: Vec<_> = self.unread.drain(..length).collect();
+        let mut message = None;
+        for line in event.split(|byte| *byte == b'\n') {
+            if let Some(number) = line.strip_prefix(b"id:") {
+                let number = HeaderValue::from_bytes(number.trim_ascii());
+                self.last_event = Some(number.expect("no header can hold the number"));
+            } else if let Some(data) = line.strip_prefix(b"data:") {
+                message = serde_json::from_slice(data).ok();
+            }
         }
+        Some(message)
     }
 
     pub async fn hear(&mut self) -> Value {

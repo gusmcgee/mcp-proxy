@@ -86,7 +86,7 @@ pub async fn tidy(app: &App) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use axum::body::Body;
+    use axum::body::{Body, to_bytes};
     use rmcp::{
         model::InitializeRequestParams,
         transport::streamable_http_server::session::{
@@ -164,6 +164,41 @@ mod tests {
         }
         assert_eq!(answers, BTreeMap::from([(200, 40)]));
         assert_eq!(started.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn numbers_from_before_a_session_ended_never_meet_a_later_call() {
+        let mut config = StreamableHttpServerConfig::default().with_legacy_session_mode(true);
+        config.session_store = Some(Arc::new(EverySessionSaved));
+        let routes = routes::<_, ()>(|| Nothing, config).with_state(());
+        let send = async |method: &str, last_event: Option<&str>, body: String| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/p/any/mcp")
+                .header("host", "localhost")
+                .header("accept", "application/json, text/event-stream")
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", "2025-11-25")
+                .header(SESSION, "saved");
+            if let Some(last_event) = last_event {
+                request = request.header("last-event-id", last_event);
+            }
+            let request = request.body(Body::from(body)).unwrap();
+            let response = routes.clone().oneshot(request).await.unwrap();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            String::from_utf8(body.into()).unwrap()
+        };
+        let list = |id: u8| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/list"}}"#);
+
+        let first = send("POST", None, list(1)).await;
+        let number = first.lines().find_map(|line| line.strip_prefix("id: "));
+        send("DELETE", None, String::new()).await;
+        send("POST", None, list(2)).await;
+        let rest = send("GET", number, String::new()).await;
+        assert!(
+            rest.contains(r#""id":1,"error""#) && !rest.contains(r#""id":2"#),
+            "{rest}"
+        );
     }
 
     #[tokio::test]

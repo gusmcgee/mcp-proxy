@@ -20,6 +20,7 @@ mod profiles;
 mod prompts;
 mod proxy;
 mod repeated_keys;
+mod restarts;
 mod sign_in_server;
 mod sign_ins;
 mod store;
