@@ -112,6 +112,12 @@ async fn a_silent_call_is_stopped_at_its_server() {
         })
         .await;
     }
+    let record = old.record().await;
+    let mut methods = record.iter().filter_map(|it| it.method.as_deref());
+    assert!(
+        methods.any(|it| it == "notifications/cancelled"),
+        "{record:?}"
+    );
 }
 
 #[tokio::test]
