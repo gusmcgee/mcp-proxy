@@ -172,7 +172,10 @@ impl Setup {
     }
 
     pub async fn start_on(database: Database, habits: Habits) -> Self {
-        let server = SignInServer::start(habits).await;
+        Self::start_with(SignInServer::start(habits).await, database).await
+    }
+
+    pub async fn start_with(server: SignInServer, database: Database) -> Self {
         let store = open(&database).await;
         let profiles = json!([{ "id": PROFILE, "logins": [], "key": APP_KEY }]);
         let setup = json!({ "logins": [], "profiles": profiles });
@@ -183,6 +186,15 @@ impl Setup {
             me: proxy.signed_in().await,
             proxy,
         }
+    }
+
+    pub async fn with_an_old_server() -> (Self, i64) {
+        let settings = json!({ "asks": true, "works": true, "old": "refuses" });
+        let server = SignInServer::start_with(Habits::default(), settings).await;
+        let it = Self::start_with(server, empty_database().await).await;
+        let login = it.add("work", "work").await;
+        it.proxy.tools().await;
+        (it, login)
     }
 
     pub async fn add(&self, label: &str, account: &str) -> i64 {

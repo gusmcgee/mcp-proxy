@@ -1,10 +1,11 @@
 use super::Store;
-use crate::{callers::Caller, clock};
+use crate::{callers::Caller, clock, upstream::Place};
 use async_trait::async_trait;
 use rmcp::transport::streamable_http_server::session::{
     SessionState, SessionStore, SessionStoreError,
 };
 use sqlx::types::Json;
+use std::collections::HashSet;
 use time::{Duration, OffsetDateTime};
 
 fn a_week_ago() -> OffsetDateTime {
@@ -45,6 +46,26 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
         Ok(lets_in)
+    }
+
+    pub(crate) async fn still_needed(&self, places: &HashSet<Place>) -> anyhow::Result<Vec<Place>> {
+        let (app_sessions, logins): (Vec<_>, Vec<_>) = places
+            .iter()
+            .map(|place| (&*place.app_session, place.login))
+            .unzip();
+        let needed: Vec<(String, i64)> = sqlx::query_as(
+            "select app_session, login from unnest($1::text[], $2::bigint[]) as kept (app_session, login)
+             join app_sessions on app_sessions.id = app_session
+             join logins on logins.id = login
+             where caller in (select id::text from app_access
+                              union all select 'key-' || encode(hash, 'hex') from app_keys)",
+        )
+        .bind(app_sessions)
+        .bind(logins)
+        .fetch_all(&self.pool)
+        .await?;
+        let place = |(app_session, login)| Place { app_session, login };
+        Ok(needed.into_iter().map(place).collect())
     }
 
     pub async fn delete_expired_app_sessions(&self) -> anyhow::Result<()> {

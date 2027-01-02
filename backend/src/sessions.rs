@@ -18,7 +18,7 @@ use questions::Sessions;
 // rmcp would take only 4 MiB.
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
 
-const SESSION: &str = "mcp-session-id";
+pub const SESSION: &str = "mcp-session-id";
 
 pub fn service(app: &Arc<App>) -> Router<Arc<App>> {
     let proxy = Proxy::new(app.clone());

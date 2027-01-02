@@ -245,7 +245,7 @@ async fn an_old_app_that_loses_its_connection_has_cancelled_nothing() {
 }
 
 #[tokio::test]
-async fn a_cancelled_call_on_a_hanging_server_leaves_no_connection() {
+async fn a_cancelled_call_on_a_hanging_server_gives_its_connection_back() {
     let new = TestServer::open_and_working().await;
     let old = TestServer::old_that("refuses").await;
     let (_proxy, app) = with_logins(&[("new", &new), ("old", &old)]).await;
@@ -256,9 +256,10 @@ async fn a_cancelled_call_on_a_hanging_server_leaves_no_connection() {
         assert!(server.connections_of_others().await > 0);
         app.cancel(&call).await;
     }
-    for server in [&new, &old] {
-        wait_for("The end of all connections", async || {
-            (server.connections_of_others().await == 0).then_some(())
+    let kept_for_the_apps_next_call = 1;
+    for (server, stay) in [(&new, 0), (&old, kept_for_the_apps_next_call)] {
+        wait_for("The end of the call's connection", async || {
+            (server.connections_of_others().await == stay).then_some(())
         })
         .await;
     }

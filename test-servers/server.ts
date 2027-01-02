@@ -278,7 +278,7 @@ export function testServer(accountsByKey: Record<string, string>, settings: Sett
       authInfo: { token: key, clientId: account ?? "anyone", scopes: [] },
       parsedBody: message,
     });
-    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    response.writeHead(answer.status, Object.fromEntries(answer.headers)).flushHeaders();
     await pipeline(answer.body ?? [], response).catch(theAppLeft);
   });
   return ownServer;

@@ -1,3 +1,4 @@
+use crate::store::Credential;
 use futures_util::StreamExt;
 use reqwest::{
     StatusCode,
@@ -16,6 +17,7 @@ use rmcp::{
         },
     },
 };
+use secrecy::ExposeSecret;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -106,11 +108,20 @@ impl Drop for OneAnswer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum SeparateStream {
+    NotOpenYet,
+    OpenOrNotOffered,
+    Lost,
+}
+
 #[derive(Clone)]
 pub struct CatchesOddAnswers {
     client: reqwest::Client,
     an_error_named_no_request: Arc<AtomicBool>,
     too_large: TooLarge,
+    separate_stream: watch::Sender<SeparateStream>,
+    credential: watch::Receiver<Credential>,
     in_use: InUse,
 }
 
@@ -119,13 +130,24 @@ impl CatchesOddAnswers {
         client: reqwest::Client,
         too_large: TooLarge,
         an_error_named_no_request: Arc<AtomicBool>,
+        separate_stream: watch::Sender<SeparateStream>,
+        credential: watch::Receiver<Credential>,
         in_use: InUse,
     ) -> Self {
         Self {
             client,
             too_large,
             an_error_named_no_request,
+            separate_stream,
+            credential,
             in_use,
+        }
+    }
+
+    fn newest(&self, access: Option<String>) -> Option<String> {
+        match &*self.credential.borrow() {
+            Credential::SignIn(now) => Some(now.tokens.access.expose_secret().to_owned()),
+            Credential::Open | Credential::Key { .. } => access,
         }
     }
 
@@ -204,7 +226,7 @@ impl StreamableHttpClient for CatchesOddAnswers {
         headers: Headers,
     ) -> Answer<StreamableHttpPostResponse> {
         self.client
-            .post_message(uri, message, session, key, headers)
+            .post_message(uri, message, session, self.newest(key), headers)
             .await
     }
 
@@ -226,13 +248,29 @@ impl StreamableHttpClient for CatchesOddAnswers {
             JsonRpcMessage::Notification(sent) => (None, is_initialized(sent)),
             _ => (None, false),
         };
-        let posting = self
-            .client
-            .post_message_with_response_limits(uri, message, session, key, headers, limits);
+        let starts = matches!(&message, JsonRpcMessage::Request(asked)
+            if matches!(asked.request, ClientRequest::InitializeRequest(_)));
+        let posting = self.client.post_message_with_response_limits(
+            uri,
+            message,
+            session,
+            self.newest(key),
+            headers,
+            limits,
+        );
         let answer = select! {
             answer = posting => answer,
             () = self.in_use.clone().ends() => Err(StreamableHttpError::TransportChannelClosed),
         };
+        if let Ok(
+            StreamableHttpPostResponse::Json(_, None) | StreamableHttpPostResponse::Sse(_, None),
+        ) = &answer
+            && starts
+        {
+            // rmcp opens this stream only for a server that gives a session.
+            self.separate_stream
+                .send_replace(SeparateStream::OpenOrNotOffered);
+        }
         match answer {
             // rmcp loses the reason when this message fails. The next one gets the same answer.
             _ if says_it_started => Ok(StreamableHttpPostResponse::Accepted),
@@ -273,7 +311,9 @@ impl StreamableHttpClient for CatchesOddAnswers {
         key: Option<String>,
         headers: Headers,
     ) -> Answer<()> {
-        self.client.delete_session(uri, session, key, headers).await
+        self.client
+            .delete_session(uri, session, self.newest(key), headers)
+            .await
     }
 
     async fn get_stream(
@@ -285,7 +325,7 @@ impl StreamableHttpClient for CatchesOddAnswers {
         headers: Headers,
     ) -> Answer<BoxedSseResponse> {
         self.client
-            .get_stream(uri, session, last_event, key, headers)
+            .get_stream(uri, session, last_event, self.newest(key), headers)
             .await
     }
 
@@ -302,17 +342,44 @@ impl StreamableHttpClient for CatchesOddAnswers {
             .as_deref()
             .and_then(|event| self.too_large.request_to_pick_up(event));
         let goes_on = last_event.is_some();
+        let is_first = *self.separate_stream.borrow() == SeparateStream::NotOpenYet;
         let events = self
             .client
-            .get_stream_with_max_sse_event_size(uri, session, last_event, key, headers, longest)
+            .get_stream_with_max_sse_event_size(
+                uri,
+                session,
+                last_event,
+                self.newest(key),
+                headers,
+                longest,
+            )
             .await;
-        match events {
-            Ok(events) => Ok(self.note(events, answers)),
+        let events = match events {
             // rmcp asks again without end.
             Err(StreamableHttpError::Client(error)) if goes_on && has_forgotten(&error) => {
                 Err(StreamableHttpError::SessionExpired)
             }
-            Err(error) => Err(error),
+            events => events,
+        };
+        match &events {
+            Ok(_) | Err(StreamableHttpError::ServerDoesNotSupportSse) => {
+                if is_first {
+                    self.separate_stream
+                        .send_replace(SeparateStream::OpenOrNotOffered);
+                }
+            }
+            // rmcp never opens the stream again after these.
+            Err(error) if is_first || matches!(error, StreamableHttpError::SessionExpired) => {
+                self.separate_stream.send_replace(SeparateStream::Lost);
+            }
+            Err(_) => {}
         }
+        let separate_stream = self.separate_stream.clone();
+        let note = move |event: &Result<_, _>| {
+            if event.as_ref().is_err_and(is_over_the_limit) {
+                separate_stream.send_replace(SeparateStream::Lost);
+            }
+        };
+        Ok(self.note(events?.inspect(note).boxed(), answers))
     }
 }
