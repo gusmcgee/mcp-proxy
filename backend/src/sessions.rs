@@ -1,4 +1,4 @@
-use crate::{api::App, callers::Caller, http::unavailable, proxy::Proxy, upstream::MAX_MESSAGE};
+use crate::{api::App, callers::Caller, http::unavailable, proxy::Proxy};
 use axum::{
     Extension, Router,
     extract::{Request, State},
@@ -15,6 +15,9 @@ use std::sync::Arc;
 mod questions;
 use questions::Sessions;
 
+// rmcp would take only 4 MiB.
+const MAX_REQUEST: usize = 16 * 1024 * 1024;
+
 const SESSION: &str = "mcp-session-id";
 
 pub fn service(app: &Arc<App>) -> Router<Arc<App>> {
@@ -30,7 +33,7 @@ fn config_without_store(own_host: &str) -> StreamableHttpServerConfig {
         .enforce_origin_validation()
         .with_allowed_hosts([own_host])
         .with_legacy_session_mode(true)
-        .with_max_request_body_bytes(MAX_MESSAGE)
+        .with_max_request_body_bytes(MAX_REQUEST)
 }
 
 fn routes<Handler, S>(

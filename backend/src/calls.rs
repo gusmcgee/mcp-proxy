@@ -52,6 +52,7 @@ pub enum Reason {
     CutOff,
     ServerError,
     Unusable,
+    TooLarge,
     AppEnded,
     Unreachable,
     Refused,
