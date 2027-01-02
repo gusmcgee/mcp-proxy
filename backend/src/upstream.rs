@@ -7,7 +7,7 @@ mod versions;
 
 use crate::store::{Credential, Login, Store};
 use listener::Listener;
-use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse};
+use odd_answers::{CatchesOddAnswers, EndsUseWhenDropped, InUse, TooLarge};
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
@@ -41,8 +41,6 @@ pub use failure::{
 };
 pub use listener::{Heard, Sent};
 
-pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
-
 const MAX_LIST: usize = 2 * 1024 * 1024;
 
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -56,8 +54,8 @@ pub enum Speaks {
 
 pub struct Connection {
     running: RunningService<RoleClient, Listener>,
-    an_answer_was_too_long: Arc<AtomicBool>,
     an_error_named_no_request: Arc<AtomicBool>,
+    too_large: TooLarge,
     _in_use: EndsUseWhenDropped,
 }
 
@@ -82,7 +80,10 @@ pub async fn tools(
     known: Option<Speaks>,
 ) -> Result<(Vec<Tool>, Speaks), Failure> {
     let deadline = Instant::now() + PATIENCE;
-    let open = |version| open(clients, url, credential, MAX_LIST, version, deadline);
+    let config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
+        .max_json_response_size(MAX_LIST)
+        .max_sse_event_size(MAX_LIST);
+    let open = |version| open(clients, url, credential, config.clone(), version, deadline);
     let list = async {
         let (connection, speaks) = open_in_either(Speaks::New, known, open).await?;
         let listed = timeout_at(deadline, whole_list(&connection)).await;
@@ -102,9 +103,7 @@ async fn whole_list(connection: &Connection) -> Result<Vec<Tool>, Failure> {
         let asked = PaginatedRequestParams::default().with_cursor(cursor);
         let page = match connection.list_tools(Some(asked)).await {
             Ok(page) => page,
-            Err(_) if connection.an_answer_was_too_long.load(SeqCst) => {
-                return Err(Failure::ListTooLong);
-            }
+            Err(_) if connection.too_large.any() => return Err(Failure::ListTooLong),
             Err(error) => return Err(error.into()),
         };
         let text = serde_json::to_vec(&page.tools).map_err(|_| Failure::Unusable)?;
@@ -132,7 +131,8 @@ pub async fn learn_headers(connection: &Connection) -> Result<(), Failure> {
 pub async fn connect_for_one_call(clients: &Clients, login: &Login) -> Result<Connection, Failure> {
     let deadline = Instant::now() + PATIENCE;
     let (url, credential) = (&login.url, &login.credential);
-    let open = |version| open(clients, url, credential, MAX_MESSAGE, version, deadline);
+    let config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
+    let open = |version| open(clients, url, credential, config.clone(), version, deadline);
     let first = login.speaks.unwrap_or(Speaks::New);
     match open_in_either(first, Some(first), open).await {
         Ok((connection, _)) => Ok(connection),
@@ -155,15 +155,12 @@ async fn open(
     clients: &Clients,
     url: &Url,
     credential: &Credential,
-    longest_answer: usize,
+    config: StreamableHttpClientTransportConfig,
     version: Speaks,
     deadline: Instant,
 ) -> Result<Connection, NotOpened> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-        .max_json_response_size(longest_answer)
-        .max_sse_event_size(longest_answer)
-        // rmcp would send a call again when the server has ended the session.
-        .reinit_on_expired_session(false);
+    // rmcp would send a call again when the server has ended the session.
+    let mut config = config.reinit_on_expired_session(false);
     match credential {
         Credential::Open => {}
         Credential::Key { header: None, key } => config = config.auth_header(key.expose_secret()),
@@ -180,12 +177,12 @@ async fn open(
         }
     }
     let client = clients.for_server(url).map_err(NotOpened::InAnyVersion)?;
-    let an_answer_was_too_long = Arc::<AtomicBool>::default();
+    let too_large = TooLarge::default();
     let (guard, in_use) = InUse::until_dropped();
     let an_error_named_no_request = Arc::<AtomicBool>::default();
     let client = CatchesOddAnswers::new(
         client.clone(),
-        Arc::clone(&an_answer_was_too_long),
+        too_large.clone(),
         Arc::clone(&an_error_named_no_request),
         in_use,
     );
@@ -201,8 +198,8 @@ async fn open(
     match timeout_at(deadline, opening).await {
         Ok(opened) => Ok(Connection {
             running: opened?,
-            an_answer_was_too_long,
             an_error_named_no_request,
+            too_large,
             _in_use: guard,
         }),
         Err(_) => Err(NotOpened::InThisOne(Failure::Silent)),

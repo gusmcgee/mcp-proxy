@@ -1,4 +1,4 @@
-use super::{Connection, own_name};
+use super::{Connection, odd_answers::OneAnswer, own_name};
 use crate::prompts;
 use rmcp::{
     ClientHandler, RoleClient,
@@ -33,6 +33,7 @@ pub enum Heard {
 pub struct Sent {
     pub request: RequestHandle<RoleClient>,
     pub heard: mpsc::Receiver<Heard>,
+    answer: OneAnswer,
 }
 
 impl Connection {
@@ -49,11 +50,20 @@ impl Connection {
             progress_token: request.progress_token.clone(),
             hears,
         });
-        Ok(Sent { request, heard })
+        let answer = self.too_large.of(request.id.clone());
+        Ok(Sent {
+            request,
+            heard,
+            answer,
+        })
     }
 }
 
 impl Sent {
+    pub fn answer_was_too_large(&self) -> bool {
+        self.answer.was_too_large()
+    }
+
     pub fn cancel_in_the_background(self, connection: Arc<Connection>, reason: &'static str) {
         tokio::spawn(async move {
             let cancelling = self.request.cancel(Some(reason.to_owned()));
