@@ -2,6 +2,7 @@ pub(crate) mod access;
 mod dashboard;
 
 mod app_sessions;
+mod calls;
 mod logins;
 mod profiles;
 mod sign_ins;

@@ -12,6 +12,7 @@ use anyhow::{Context, bail, ensure};
 use backend::{
     access,
     api::{self, App, password, password::Password},
+    calls::Calls,
     forward, http, sessions,
     settings::{self, Addresses, Settings},
     signin::access::ServerAccess,
@@ -28,6 +29,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    join,
     net::TcpListener,
     select,
     signal::unix::{SignalKind, signal},
@@ -77,6 +79,7 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         clients: Clients::new(settings::localhost_socket())?,
         password: Password::start(&store).await?,
+        calls: Calls::start(store.clone()).await?,
         addresses,
         store,
         lists: ToolLists::default(),
@@ -100,7 +103,7 @@ async fn serve() -> anyhow::Result<()> {
         ended = served => { ended?; }
         _ = stop.recv() => {}
     }
-    app.access.finish_and_stop().await;
+    join!(app.access.finish_and_stop(), app.calls.finish());
     Ok(())
 }
 

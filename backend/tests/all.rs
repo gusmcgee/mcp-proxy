@@ -5,6 +5,7 @@ mod api;
 mod attacks;
 mod browser;
 mod callers;
+mod calls;
 mod check;
 mod common;
 mod examples;
