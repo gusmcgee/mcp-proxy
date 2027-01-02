@@ -66,8 +66,8 @@ pub async fn call(
     });
     let ended = until_it_ends(app, &route, &request.name, call, asked_by, &context).await;
     running.end(match &ended {
-        _ if context.ct.is_cancelled() => Outcome::Stopped,
         Ok(answer) => Outcome::of(answer),
+        Err(_) if context.ct.is_cancelled() => Outcome::Stopped,
         Err(_) => Outcome::NotKnown,
     });
     ended

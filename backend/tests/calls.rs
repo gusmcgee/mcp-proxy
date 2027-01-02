@@ -114,7 +114,7 @@ async fn a_row_says_who_called_what_when_and_how_long() {
 }
 
 #[tokio::test]
-async fn a_call_stopped_at_work_is_saved_as_stopped() {
+async fn a_result_is_saved_although_the_app_cancelled_its_call() {
     let server = TestServer::open_and_working().await;
     let login = json!({ "label": "notes", "url": server.url(), "key": "" });
     let profile = json!({ "id": PROFILE, "logins": ["notes"], "key": APP_KEY });
@@ -124,6 +124,18 @@ async fn a_call_stopped_at_work_is_saved_as_stopped() {
     server.works_on(&["stopped"]).await;
     app.cancel(&call).await;
     server.finish("stopped").await;
+    let saved = proxy.ended_calls(1).await;
+    assert_eq!(endings(&saved), ["worked"]);
+}
+
+#[tokio::test]
+async fn a_call_cancelled_during_its_question_is_saved_as_stopped() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let mut call = app.begin(&send(&json!([question("Sure?"), done()]))).await;
+    call.question().await;
+    app.cancel(&call).await;
     let saved = proxy.ended_calls(1).await;
     assert_eq!(endings(&saved), ["stopped"]);
 }
