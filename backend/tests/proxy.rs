@@ -213,6 +213,37 @@ async fn an_app_sees_which_version_of_the_proxy_it_uses() {
 }
 
 #[tokio::test]
+async fn new_apps_use_the_old_version_while_a_profile_has_an_old_server() {
+    let new = TestServer::start(&["work"]).await;
+    let old = TestServer::old(&["home"]).await;
+    let proxy = Proxy::start_with(&setup(&[("work", &new.url()), ("home", &old.url())])).await;
+    proxy.tools().await;
+    let key = format!("Bearer {APP_KEY}");
+    let discover = async || proxy.send(Some(&key), "server/discover", json!({})).await;
+
+    let refused = discover().await;
+    assert_eq!(refused.status, 404, "{refused:?}");
+    assert_eq!(refused.message["error"]["code"], -32601, "{refused:?}");
+    for login in ["work", "home"] {
+        let reply = proxy.call(&Call::new(login, "search", login)).await;
+        assert!(reply.worked(), "{reply:?}");
+    }
+    let unasked = proxy.call(&Call::new("home", "delete", "unasked")).await;
+    assert!(unasked.text.contains("did not declare"), "{unasked:?}");
+    assert_eq!(old.deleted().await, [""; 0]);
+
+    let me = proxy.signed_in().await;
+    let logins = me.api("GET", "/api/logins", &Value::Null).await;
+    let mut logins = logins.message.as_array().unwrap().iter();
+    let work = &logins.find(|login| login["name"] == "work").unwrap()["id"];
+    let path = format!("/api/profiles/{PROFILE}/logins");
+    let left = me.api("PUT", &path, &json!({ "logins": [work] })).await;
+    assert_eq!(left.status, 200, "{left:?}");
+    let found = discover().await;
+    assert!(found.message["result"].is_object(), "{found:?}");
+}
+
+#[tokio::test]
 async fn a_server_sees_which_version_of_the_proxy_calls_it() {
     let seen: Texts = Arc::default();
     let knows_no_method = async |State(seen): State<Texts>, Json(message): Json<Value>| {
