@@ -9,6 +9,7 @@ import unittest
 from contextlib import suppress
 from pathlib import Path
 from threading import Thread
+from unittest import mock
 from urllib.error import HTTPError
 
 from started import PASSWORD, ROOT, Copy, docker, run
@@ -200,6 +201,26 @@ class TheApp(unittest.TestCase):
         }
         self.assertEqual(volumes["localhost"], {"localhost"}, "the forwarder gets more than it needs")
         self.assertEqual({part for part in volumes if "localhost" in volumes[part]}, {"backend", "localhost"})
+
+    def test_its_parts_talk_directly_when_dockers_settings_name_a_proxy(self):
+        settings = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, settings)
+        proxy = "http://someone:made-up-key-proxy@127.0.0.1:9"
+        (settings / "config.json").write_text(json.dumps({"proxies": {"default": {"httpProxy": proxy}}}))
+        APP.works("build")
+        with mock.patch.dict(APP.environment, DOCKER_CONFIG=str(settings)):
+            APP.works("up", "--wait")
+        for part in ("backend", "dashboard"):
+            self.assertIn(proxy, docker("inspect", APP.container(part)))
+        secret = APP.set_password(APP.works("logs", "backend"))
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            asked = []
+            Thread(target=note_what_it_is_asked, args=[server, asked], daemon=True).start()
+            with self.assertRaises(HTTPError) as no_mcp_server:
+                APP.api("logins/check", {"url": f"http://localhost:{server.getsockname()[1]}/mcp"}, secret)
+            no_mcp_server.exception.close()
+        self.assertTrue(asked)
+        self.assertNotIn("proxy", asked[0].lower())
 
     def test_the_backend_has_a_database_user_of_its_own(self):
         APP.works("up", "--wait")
