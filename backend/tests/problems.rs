@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use common::*;
@@ -22,7 +22,7 @@ struct Mood {
 }
 
 #[derive(Clone)]
-struct MoodyServer {
+pub(crate) struct MoodyServer {
     url: String,
     held: Arc<Semaphore>,
     let_go: Arc<Semaphore>,
@@ -30,7 +30,7 @@ struct MoodyServer {
 }
 
 impl MoodyServer {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = Self {
@@ -49,20 +49,25 @@ impl MoodyServer {
         server
     }
 
-    fn set(&self, calls: &'static str, everything_else: &'static str) {
+    pub fn set(&self, calls: &'static str, everything_else: &'static str) {
         let mut mood = self.for_work.lock().unwrap();
         mood.calls = calls;
         mood.everything_else = everything_else;
     }
 
-    async fn answer(State(server): State<Self>, headers: HeaderMap, body: String) -> Response {
+    async fn answer(
+        State(server): State<Self>,
+        kind: Method,
+        headers: HeaderMap,
+        body: String,
+    ) -> Response {
         let message: Value = serde_json::from_str(&body).unwrap_or_default();
         let method = message["method"].as_str().unwrap_or_default();
         let is_work = headers["authorization"] == format!("Bearer {}", key_of("work"));
         let mut mood = "works";
         if is_work {
             let work = server.for_work.lock().unwrap();
-            mood = if method == "tools/call" {
+            mood = if method == "tools/call" || kind == Method::GET {
                 work.calls
             } else {
                 work.everything_else
@@ -100,6 +105,15 @@ impl MoodyServer {
                 let answer = json!({ "jsonrpc": "2.0", "id": message["id"], "error": error });
                 return Json(answer).into_response();
             }
+            "restarts and answers 404" if kind == Method::GET => {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            "restarts and answers 400" if kind == Method::GET => {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            "restarts and answers 404" | "restarts and answers 400" => {
+                return (events, "id: 1\ndata:\n\n").into_response();
+            }
             other => panic!("nobody taught it that it {other}"),
         }
         let mut result = match method {
@@ -122,7 +136,7 @@ impl MoodyServer {
         Json(json!({ "jsonrpc": "2.0", "id": message["id"], "result": result })).into_response()
     }
 
-    async fn proxy(&self) -> (Proxy, Session) {
+    pub async fn proxy(&self) -> (Proxy, Session) {
         let logins = ["work", "home"]
             .map(|label| json!({ "label": label, "url": self.url, "key": key_of(label) }));
         let profile = json!({ "id": PROFILE, "logins": ["work", "home"], "key": APP_KEY });

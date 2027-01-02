@@ -14,6 +14,7 @@ use axum::{
 use backend::{
     api::{self, App, password::Password},
     callers::{Caller, Profile, check},
+    calls::Calls,
     http,
     settings::{Addresses, Settings},
     signin::flow::SignIns,
@@ -41,6 +42,7 @@ async fn app_with_profiles_a_and_b(database: &Database, address: &str) -> Arc<Ap
     Arc::new(App {
         clients: Clients::new(None).unwrap(),
         password: Password::start(&store).await.unwrap(),
+        calls: Calls::start(store.clone()).await.unwrap(),
         addresses,
         store,
         lists: ToolLists::default(),

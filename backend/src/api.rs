@@ -6,6 +6,7 @@ mod sign_ins;
 mod tools;
 
 use crate::{
+    calls::Calls,
     http::asks_for,
     settings::Addresses,
     signin::access::ServerAccess,
@@ -40,6 +41,7 @@ pub struct App {
     pub lists: ToolLists,
     pub sign_ins: SignIns,
     pub access: ServerAccess,
+    pub calls: Calls,
 }
 
 impl App {

@@ -1,5 +1,8 @@
 use futures_util::StreamExt;
-use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::{
+    StatusCode,
+    header::{HeaderName, HeaderValue},
+};
 use rmcp::{
     model::ClientJsonRpcMessage,
     transport::{
@@ -71,6 +74,13 @@ impl NotesTooLongAnswers {
 fn is_over_the_limit(error: &impl ToString) -> bool {
     let text = error.to_string();
     text.contains("SSE event exceeded the maximum size")
+}
+
+fn has_forgotten(error: &reqwest::Error) -> bool {
+    matches!(
+        error.status(),
+        Some(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)
+    )
 }
 
 impl StreamableHttpClient for NotesTooLongAnswers {
@@ -150,10 +160,18 @@ impl StreamableHttpClient for NotesTooLongAnswers {
         headers: Headers,
         longest: usize,
     ) -> Answer<BoxedSseResponse> {
+        let goes_on = last_event.is_some();
         let events = self
             .client
             .get_stream_with_max_sse_event_size(uri, session, last_event, key, headers, longest)
-            .await?;
-        Ok(self.note(events))
+            .await;
+        match events {
+            Ok(events) => Ok(self.note(events)),
+            // rmcp asks again without end.
+            Err(StreamableHttpError::Client(error)) if goes_on && has_forgotten(&error) => {
+                Err(StreamableHttpError::SessionExpired)
+            }
+            Err(error) => Err(error),
+        }
     }
 }

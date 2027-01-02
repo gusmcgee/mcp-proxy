@@ -1,5 +1,7 @@
 use crate::{
     api::App,
+    callers::Caller,
+    calls::{NewCall, Outcome},
     clock,
     proxy::{failed_before_any_call, found_by_the_check, profile},
     signin::access::Access,
@@ -19,6 +21,7 @@ use rmcp::{
         ProtocolVersion, RequestMetaObject, ServerResult,
     },
     service::{PeerRequestOptions, RequestContext, ServiceError},
+    transport::streamable_http_client::StreamableHttpError,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
@@ -38,7 +41,7 @@ pub async fn call(
     request: CallToolRequestParams,
     context: RequestContext<RoleServer>,
 ) -> Result<CallToolResponse, ErrorData> {
-    let mut call = CallToolRequestParams::new(route.name_on_server);
+    let mut call = CallToolRequestParams::new(route.name_on_server.clone());
     call.arguments = request.arguments;
     call.input_responses = request.input_responses;
     let mut asked_by = None;
@@ -52,6 +55,32 @@ pub async fn call(
             "got an answer without the `requestState` that came with its question",
         ));
     }
+    let caller: &Caller = found_by_the_check(&context)?;
+    let running = app.calls.begin(NewCall {
+        began_at: clock::now(),
+        login_id: route.login.id,
+        login: route.login.label.clone(),
+        profile: profile(&context)?.to_owned(),
+        caller: caller.clone(),
+        tool: call.name.to_string(),
+    });
+    let ended = until_it_ends(app, &route, &request.name, call, asked_by, &context).await;
+    running.end(match &ended {
+        _ if context.ct.is_cancelled() => Outcome::Stopped,
+        Ok(answer) => Outcome::of(answer),
+        Err(_) => Outcome::NotKnown,
+    });
+    ended
+}
+
+async fn until_it_ends(
+    app: &Arc<App>,
+    route: &Route,
+    tool: &str,
+    mut call: CallToolRequestParams,
+    mut asked_by: Option<String>,
+    context: &RequestContext<RoleServer>,
+) -> Result<CallToolResponse, ErrorData> {
     let app_asks_and_calls_again = context
         .protocol_version()
         .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
@@ -76,7 +105,7 @@ pub async fn call(
                 Some(connection) => connection,
                 None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
             };
-            let now = still_allowed(app, login, &request.name, &context).await?;
+            let now = still_allowed(app, login, tool, context).await?;
             if asked_by
                 .as_ref()
                 .is_some_and(|before| *before != asker(&now))
@@ -119,7 +148,7 @@ pub async fn call(
             sleep(PAUSE_WHEN_NOT_READY).await;
             call.input_responses = None;
         } else {
-            call.input_responses = Some(ask_in_older_app(forms, login, &context).await?);
+            call.input_responses = Some(ask_in_older_app(forms, login, context).await?);
         }
         call.request_state = wanted.request_state;
         asked_by = Some(asker);
@@ -241,6 +270,9 @@ async fn send_once(
                 cant_show(login)
             }
         }
+        Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
+            unanswered(app, login, &Failure::Unreachable).await
+        }
         Err(ServiceError::McpError(error)) => error,
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
             return Err(NoResult::NotDone(error.into()));
@@ -254,6 +286,12 @@ async fn send_once(
         },
     };
     Err(NoResult::Explained(error))
+}
+
+// rmcp answers a call in the server's name when the server has forgotten its session.
+fn is_from_rmcp(error: &ErrorData) -> bool {
+    let session_expired = StreamableHttpError::<reqwest::Error>::SessionExpired;
+    error.code == ErrorCode::INTERNAL_ERROR && error.message == session_expired.to_string()
 }
 
 async fn answer_before_silence(sent: &mut Sent) -> Option<Result<ServerResult, ServiceError>> {

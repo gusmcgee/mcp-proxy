@@ -255,6 +255,19 @@ impl Proxy {
         fs::read_to_string(self.folder.join("log")).unwrap() + &self.database.logs()
     }
 
+    pub async fn saved_calls(&self) -> Vec<Value> {
+        self.database.calls().await
+    }
+
+    pub async fn ended_calls(&self, count: usize) -> Vec<Value> {
+        wait_for("The end of every call in the database", async || {
+            let calls = self.saved_calls().await;
+            let ended = calls.iter().filter(|call| call["outcome"].is_string());
+            (ended.count() == count).then_some(calls)
+        })
+        .await
+    }
+
     pub fn stored(&self) -> String {
         self.database.stored()
     }

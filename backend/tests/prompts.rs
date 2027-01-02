@@ -665,7 +665,7 @@ type HasArrived = bool;
 
 pub(crate) type Calls = Arc<Mutex<Vec<Value>>>;
 
-fn asking_for(requests: Value) -> Value {
+pub(crate) fn asking_for(requests: Value) -> Value {
     json!({ "resultType": "input_required", "inputRequests": requests })
 }
 
@@ -698,7 +698,7 @@ impl ScriptedServer {
         self.held.lock().unwrap().remove(&request);
     }
 
-    async fn proxy(&self) -> Proxy {
+    pub async fn proxy(&self) -> Proxy {
         let login = json!({ "label": "work", "url": self.url, "key": key_of("work") });
         let profile = json!({ "id": PROFILE, "logins": ["work"], "key": APP_KEY });
         Proxy::start_with(&json!({ "logins": [login], "profiles": [profile] })).await

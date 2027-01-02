@@ -163,6 +163,14 @@ impl Database {
         psql
     }
 
+    pub async fn calls(&self) -> Vec<Value> {
+        let mut connection = PgConnection::connect(&self.url()).await.unwrap();
+        sqlx::query_scalar("select to_jsonb(calls) from calls order by id")
+            .fetch_all(&mut connection)
+            .await
+            .unwrap()
+    }
+
     pub fn stored(&self) -> String {
         let container = &self.postgres().container;
         docker(&[
