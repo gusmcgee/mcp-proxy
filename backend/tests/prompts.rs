@@ -777,15 +777,20 @@ impl ScriptedServer {
         let says = &result["says"];
         let report = |step| {
             let progress = json!({ "progressToken": token, "progress": step, "message": says });
-            json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": progress })
+            let report =
+                json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": progress });
+            (format!("report {step}"), report)
         };
-        let event = |message: Value| Ok::<_, Infallible>(format!("data: {message}\n\n"));
-        let reports: Vec<_> = steps.iter().map(report).map(event).collect();
-        let answer = stream::once(async move {
-            server.wait_while_held(&query, "the answer").await;
-            event(answer)
+        let mut messages: Vec<_> = steps.iter().map(report).collect();
+        messages.push(("the answer".to_owned(), answer));
+        let events = stream::iter(messages).then(move |(name, message)| {
+            let (server, query) = (server.clone(), query.clone());
+            async move {
+                server.wait_while_held(&query, &name).await;
+                Ok::<_, Infallible>(format!("data: {message}\n\n"))
+            }
         });
-        let events = Body::from_stream(stream::iter(reports).chain(answer));
+        let events = Body::from_stream(events);
         ([("content-type", "text/event-stream")], events).into_response()
     }
 }

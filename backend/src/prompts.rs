@@ -12,6 +12,7 @@ use crate::{
         explain_failure, learn_headers, never_connected, unanswered, unusable,
     },
 };
+use futures_util::future::{BoxFuture, FutureExt};
 use rmcp::{
     ErrorData, RoleServer,
     model::{
@@ -114,8 +115,8 @@ async fn until_it_ends(
     let mut for_app = ForApp {
         context,
         shows_forms,
-        longest_wait: LONGEST_WAIT_FOR_THE_APP,
         furthest_progress: f64::NEG_INFINITY,
+        unread_progress: None,
     };
     let mut connection = None;
     let mut times_not_ready = 0;
@@ -368,8 +369,8 @@ fn is_from_rmcp(error: &ErrorData) -> bool {
 struct ForApp<'a> {
     context: &'a RequestContext<RoleServer>,
     shows_forms: bool,
-    longest_wait: Duration,
     furthest_progress: f64,
+    unread_progress: Option<BoxFuture<'a, Result<(), ServiceError>>>,
 }
 
 enum GaveUp {
@@ -410,12 +411,18 @@ impl ForApp<'_> {
         if progress.progress <= self.furthest_progress {
             return;
         }
+        if let Some(unread) = &mut self.unread_progress
+            && unread.now_or_never().is_none()
+        {
+            return;
+        }
         self.furthest_progress = progress.progress;
         progress.progress_token = token;
-        let passing_on = self.context.peer.notify_progress(progress);
-        if timeout(self.longest_wait, passing_on).await.is_err() && !self.longest_wait.is_zero() {
+        let mut passing_on = self.context.peer.notify_progress(progress).boxed();
+        let passed_on = timeout(LONGEST_WAIT_FOR_THE_APP, &mut passing_on).await;
+        self.unread_progress = passed_on.is_err().then_some(passing_on);
+        if self.unread_progress.is_some() {
             tracing::info!("An app doesn't read the progress of its call, so it can miss some.");
-            self.longest_wait = Duration::ZERO;
         }
     }
 }

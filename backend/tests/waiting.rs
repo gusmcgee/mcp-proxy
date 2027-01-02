@@ -159,20 +159,35 @@ async fn progress_goes_on_where_it_was_before_a_question() {
 }
 
 #[tokio::test]
-async fn a_call_ends_although_its_app_reads_no_progress() {
+async fn progress_isnt_kept_for_an_app_that_doesnt_read() {
     let server = ScriptedServer::start().await;
     let proxy = server.proxy().await;
     let app = OldApp::open(&proxy, APP_KEY).await;
-    let steps: Vec<_> = (0..60).collect();
+    let steps: Vec<_> = (0..46).collect();
     let script = json!({
         "resultType": "complete",
         "content": [],
         "reports": steps,
         "says": "x".repeat(1_000_000),
     });
-    let call = Call::new("work", "send", &script.to_string());
-    let _unread = app.begin_with_progress(&call).await;
+    server.hold("", "report 30");
+    let mut call = app
+        .begin_with_progress(&Call::new("work", "send", &script.to_string()))
+        .await;
+    wait_for("An app that falls behind", async || {
+        proxy.logs().contains("doesn't read").then_some(())
+    })
+    .await;
+    server.change_while_held("", "report 30", || ()).await;
     assert_eq!(proxy.ended_calls(1).await[0]["outcome"], "worked");
+    loop {
+        let heard = call.hear().await;
+        if heard.get("result").is_some() {
+            break;
+        }
+        let step = heard["params"]["progress"].as_f64().unwrap();
+        assert!(step < 30.0, "{step}");
+    }
 }
 
 #[tokio::test]
