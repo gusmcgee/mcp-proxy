@@ -3,8 +3,9 @@ use crate::common;
 use axum::{
     Json, Router,
     body::Body,
-    extract::Path,
-    http::StatusCode,
+    extract::{Path, Request},
+    http::{StatusCode, header::USER_AGENT},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::post,
 };
@@ -176,9 +177,12 @@ async fn odd_server() -> String {
 }
 
 async fn odd_server_at(address: &str) -> String {
+    serve_at(address, Router::new().route("/{*how}", post(answer))).await
+}
+
+async fn serve_at(address: &str, router: Router) -> String {
     let listener = TcpListener::bind((address, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let router = Router::new().route("/{*how}", post(answer));
     tokio::spawn(async { axum::serve(listener, router).await });
     format!("http://{address}:{port}")
 }
@@ -348,6 +352,25 @@ async fn a_server_that_can_be_used_shows_its_tools() {
     assert_eq!(shown.as_str(), server.url());
     let expected = ["delete", "delete_all", "search", "send", "visit"];
     assert_eq!(tools, expected);
+}
+
+#[tokio::test]
+async fn a_server_that_turns_away_programs_without_a_name_can_be_used() {
+    let forwarder = Forwarder::start().await;
+    let clients = Clients::new(Some(forwarder.socket.clone())).unwrap();
+    let strict = middleware::from_fn(async |request: Request, next: Next| {
+        if request.headers().contains_key(USER_AGENT) {
+            next.run(request).await
+        } else {
+            StatusCode::FORBIDDEN.into_response()
+        }
+    });
+    let router = Router::new().route("/{*how}", post(answer)).layer(strict);
+    for address in ["127.0.0.1", &outside().to_string()] {
+        let server = serve_at(address, router.clone()).await;
+        let found = usable(&clients, &format!("{server}/tools/works")).await;
+        assert!(found.is_ok(), "{address}: {:?}", found.err());
+    }
 }
 
 #[tokio::test]
