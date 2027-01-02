@@ -1,0 +1,14 @@
+Must fail: an_old_server_remembers_each_app_session_by_itself
+diff --git a/backend/src/upstream/kept.rs b/backend/src/upstream/kept.rs
+index 7b2ca3c..3c40d45 100644
+--- a/backend/src/upstream/kept.rs
++++ b/backend/src/upstream/kept.rs
+@@ -46,7 +46,7 @@ impl KeptConnections {
+         shows_forms: bool,
+     ) -> Result<Arc<Connection>, Failure> {
+         let place = Place {
+-            app_session: app_session.to_owned(),
++            app_session: String::new(),
+             login: login.id,
+         };
+         let shared = Arc::clone(self.places().entry(place).or_default());

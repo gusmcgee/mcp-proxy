@@ -1,4 +1,5 @@
 use super::*;
+use reqwest::Response;
 use sqlx::PgConnection;
 use std::collections::BTreeSet;
 
@@ -314,7 +315,28 @@ impl Proxy {
         method: &str,
         parameters: Value,
     ) -> Reply {
-        let mut parameters = parameters;
+        let sent = Self::try_send_to(url, headers, method, parameters).await;
+        let response = sent.expect("the proxy didn't answer");
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        let last_event = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .next_back();
+        let answer = last_event.unwrap_or(&text);
+        Reply {
+            status,
+            message: serde_json::from_str(answer).unwrap_or_default(),
+            text,
+        }
+    }
+
+    pub async fn try_send_to(
+        url: &str,
+        headers: &[(&str, &str)],
+        method: &str,
+        mut parameters: Value,
+    ) -> reqwest::Result<Response> {
         let about_the_app = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0.0" },
@@ -335,23 +357,7 @@ impl Proxy {
             request = request.header(*name, *value);
         }
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": parameters });
-        let response = request
-            .json(&message)
-            .send()
-            .await
-            .expect("the proxy didn't answer");
-        let status = response.status();
-        let text = response.text().await.unwrap();
-        let last_event = text
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .next_back();
-        let answer = last_event.unwrap_or(&text);
-        Reply {
-            status,
-            message: serde_json::from_str(answer).unwrap_or_default(),
-            text,
-        }
+        request.json(&message).send().await
     }
 
     pub async fn tools_of(url: &str, token: &str) -> Vec<String> {

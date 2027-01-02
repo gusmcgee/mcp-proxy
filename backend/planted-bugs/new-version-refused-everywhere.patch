@@ -1,0 +1,18 @@
+Must fail: old_and_new_servers_share_a_profile
+diff --git a/backend/src/proxy.rs b/backend/src/proxy.rs
+index 9be2909..2d368ec 100644
+--- a/backend/src/proxy.rs
++++ b/backend/src/proxy.rs
+@@ -80,6 +80,12 @@ impl ServerHandler for Proxy {
+         request: CallToolRequestParams,
+         context: RequestContext<RoleServer>,
+     ) -> Result<CallToolResponse, ErrorData> {
++        let logins = self.logins(&context).await?;
++        if context.protocol_version() >= Some(rmcp::model::ProtocolVersion::V_2026_07_28)
++            && logins.iter().any(|login| login.speaks == Some(Speaks::Old))
++        {
++            return Err(ErrorData::method_not_found::<DiscoverRequestMethod>());
++        }
+         let found = tools::find(&self.app, profile(&context)?, &request.name).await?;
+         prompts::call(&self.app, found, request, context).await
+     }

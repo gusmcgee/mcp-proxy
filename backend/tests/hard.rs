@@ -1,5 +1,7 @@
 use crate::{access_on_calls::Setup, common};
 
+mod failures;
+
 use axum::{Json, Router, extract::State, routing::post};
 use backend::store::{Credential, NewLogin};
 use common::*;
