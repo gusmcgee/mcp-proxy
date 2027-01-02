@@ -486,7 +486,9 @@ async fn information_for_another_server_is_refused() {
         at.url("/mc"),
         at.here.replace("http:", "https:"),
         format!("http://localhost{}", at.mcp),
-        at.here.replace("localhost", "127.0.0.1"),
+        format!("http://127.0.0.1{}", at.mcp),
+        at.here.replace("http://localhost", "https://127.0.0.1"),
+        at.here.replace("localhost", "127.0.0.2"),
         format!("https://example.com{}", at.mcp),
         "mcp".into(),
         String::new(),
@@ -522,6 +524,8 @@ async fn the_resource_is_used_as_published() {
         at.url(&format!("{}/", at.mcp)),
         upper,
         at.url(&format!("{}?team=a", at.mcp)),
+        at.here.replace("localhost", "127.0.0.1"),
+        at.url(&at.mcp).replace("localhost", "[::1]"),
     ] {
         at.says(
             &about,
@@ -623,6 +627,44 @@ async fn only_a_host_may_end_with_a_slash_or_not() {
                 at.url(said),
                 "the one to compare with later"
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_server_may_call_this_computer_by_another_name() {
+    let at = MadeUp::start().await;
+    let about = at.about();
+    let [number, longer_number, other_port, other_number, elsewhere] = [
+        at.here.replace("localhost", "127.0.0.1"),
+        at.here.replace("localhost", "[::1]"),
+        "http://127.0.0.1".to_owned(),
+        at.here.replace("localhost", "127.0.0.2"),
+        at.here.replace("localhost", "example.com"),
+    ];
+    for (asked_for, said, same) in [
+        ("", number.clone(), true),
+        ("", format!("{number}/"), true),
+        ("/team", format!("{longer_number}/team"), true),
+        ("/team", format!("{number}/team/"), false),
+        ("/team", format!("{number}/other"), false),
+        ("", format!("{number}/?team"), false),
+        ("", number.replace("http:", "https:"), false),
+        ("", other_port, false),
+        ("", other_number, false),
+        ("", elsewhere, false),
+    ] {
+        let servers = json!([at.url(asked_for)]);
+        at.says(
+            &about,
+            &with(at.about_server(), "authorization_servers", servers),
+        );
+        let place = format!("{OAUTH}{asked_for}");
+        at.says(&place, &with(at.about_sign_in(), "issuer", json!(said)));
+        let found = at.discover().await;
+        assert_eq!(found.is_ok(), same, "{asked_for} {said}: {found:?}");
+        if let Ok(found) = found {
+            assert_eq!(found.unwrap().issuer, said, "the one to compare with later");
         }
     }
 }

@@ -177,6 +177,7 @@ async fn use_server(
                     id: by_hand.client_id.clone(),
                     secret: Some(by_hand.client_secret.as_str().into()),
                     registered: false,
+                    secret_in: None,
                 },
                 None => register(&clients, &server, &found, &asked, &back).await?,
             };

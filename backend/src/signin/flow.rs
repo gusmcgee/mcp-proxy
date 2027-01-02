@@ -179,6 +179,7 @@ async fn own_client(app: &App, own: OwnClient, at: &AuthServer) -> Result<Client
                 id: id.to_owned(),
                 secret: (!secret.is_empty()).then(|| secret.into()),
                 registered: false,
+                secret_in: None,
             })
         }
         OwnClient::OfLogin(id) => {
