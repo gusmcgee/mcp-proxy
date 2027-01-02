@@ -210,8 +210,8 @@ A call that went wrong is over, so it isn't shown at the login but on "Activity"
 | The server answered with an error of its own, such as 503 | Not known | "The server answered with an error instead of a result." |
 | The answer can't be used | Not known | "The server's answer couldn't be used." |
 | The answer is larger than 16 MiB | Not known | "The server's answer was larger than 16 MB. Ask for less at once." |
-| You stopped or updated the app | Not known, or Not done if a new server was only waiting for your answer | "The app was stopped before the answer came." |
-| The app ended without warning, such as in a power cut | Not known | "The app ended without warning before the answer came." |
+| You stopped or updated the proxy | Not known, or Not done if a new server was only waiting for your answer | "The proxy was stopped before the answer came." |
+| The proxy ended without warning, such as in a power cut | Not known | "The proxy ended without warning before the answer came." |
 | The server can't be reached, or refuses the login | Not done | "The server couldn't be reached." or "The server refused this login.", with a link to the login |
 | The server's first answers can't be used, or its address only leads to another one | Not done | "The server couldn't be used.", with a link to the login |
 | The login may not do this | Not done | "The login doesn't have enough access for this tool. Sign in again to ask for more." |
@@ -223,7 +223,7 @@ A call that went wrong is over, so it isn't shown at the login but on "Activity"
 
 - These have the sign for a problem. Other calls have none: one that worked ("Worked"), one where the tool itself answers with an error, such as "file not found" ("Error from the tool"), one that you stopped ("Stopped"), and one that ended with a question, which a new app answers in a call of its own ("Asked you"). Your no to a prompt isn't a problem either.
 - An old server asks while its tool already runs. So if its prompt isn't answered, only the tool's own answer says what happened.
-- The app is told the same as the page.
+- The app is told the same as the page. If its connection broke and the proxy no longer has the answer, such as after a restart, it hears: "The connection to the proxy broke off before the answer came."
 
 ### Dashboard
 
@@ -326,7 +326,7 @@ Two more containers do one job at every start and then end:
 - An optional `.env` file next to `compose.yaml` changes the ports.
 - The database, the key and the passwords are in Docker volumes, the key in one of its own. Only a command that deletes volumes deletes them. Another engine has volumes of its own, so there the app starts empty.
 - To update, get the newer version and run the same command. It builds what changed, and it fails if that can't be built or the new backend doesn't come up. A release can need one more step, which its notes give. That step keeps the data from before until you delete it.
-- **Stopping and updating let running calls finish,** for up to seven seconds. A call that takes longer ends with a message that its result isn't known, and its server is told to stop it. When nothing runs, the app stops within two seconds, also with apps connected.
+- **Stopping and updating let running calls finish,** for up to seven seconds. A call that takes longer ends with a message that its result isn't known, and its server is told to stop it. One that waits for your answer to a prompt ends at once, because the answer couldn't arrive anymore. When nothing runs, the app stops within two seconds, also with apps connected.
 - A second copy with test servers and made-up accounts starts the same way, from a Compose file of its own. It has its own name, ports and volumes, so it can run beside the real one.
 - **Servers on this computer** work by their `localhost` address, also one that only this computer can reach. Inside a container, `localhost` means the container. So the backend hands such requests, address unchanged, to a small forwarder in the computer's own network.
   - The forwarder has no key, no password, no database and no port. The backend reaches it through a Unix socket in a volume that only those two share.
