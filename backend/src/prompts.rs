@@ -1,15 +1,15 @@
 use crate::{
     api::App,
     callers::Caller,
-    calls::{NewCall, Outcome},
+    calls::{Answers, Failed, NewCall, Outcome, Reason},
     clock,
     proxy::{failed_before_any_call, found_by_the_check, profile},
     signin::access::Access,
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, Heard, Sent, connect_for_one_call, explain_failure, learn_headers,
-        never_connected, unanswered, unusable,
+        Connection, Failure, Heard, LOST_THE_CONNECTION, Sent, connect_for_one_call,
+        explain_failure, learn_headers, never_connected, unanswered, unusable,
     },
 };
 use rmcp::{
@@ -30,6 +30,7 @@ const MAX_TIMES_NOT_READY: usize = 10;
 const PAUSE_WHEN_NOT_READY: Duration = Duration::from_millis(250);
 const LONGEST_SILENCE: Duration = Duration::from_mins(4);
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
+const AN_ANSWER_ARRIVED: char = '+';
 
 pub fn capabilities_without_an_app() -> ClientCapabilities {
     ClientCapabilities::default()
@@ -45,16 +46,17 @@ pub async fn call(
     call.arguments = request.arguments;
     call.input_responses = request.input_responses;
     let mut asked_by = None;
+    let mut answers = Answers::default();
     if let Some(state) = request.request_state {
         let (asker, state) = without_asker(&state);
-        asked_by = Some(asker);
+        answers.one_arrived = asker.ends_with(AN_ANSWER_ARRIVED);
+        asked_by = Some(asker.trim_end_matches(AN_ANSWER_ARRIVED).to_owned());
         call.request_state = state;
     } else if call.input_responses.is_some() {
-        return Err(explain(
-            &route.login,
-            "got an answer without the `requestState` that came with its question",
-        ));
+        let what = "got an answer without the `requestState` that came with its question";
+        return Err(explain(&route.login, what, answers));
     }
+    answers.one_waits = call.input_responses.is_some();
     let caller: &Caller = found_by_the_check(&context)?;
     let running = app.calls.begin(NewCall {
         began_at: clock::now(),
@@ -64,23 +66,37 @@ pub async fn call(
         caller: caller.clone(),
         tool: call.name.to_string(),
     });
-    let ended = until_it_ends(app, &route, &request.name, call, asked_by, &context).await;
+    let next = ToSend {
+        call,
+        asked_by,
+        answers,
+    };
+    let ended = until_it_ends(app, &route, &request.name, next, &context).await;
     running.end(match &ended {
         Ok(answer) => Outcome::of(answer),
-        Err(_) if context.ct.is_cancelled() => Outcome::Stopped,
-        Err(_) => Outcome::NotKnown,
+        Err(failed) => failed.outcome,
     });
-    ended
+    ended.map_err(|failed| failed.told)
+}
+
+struct ToSend {
+    call: CallToolRequestParams,
+    asked_by: Option<String>,
+    answers: Answers,
 }
 
 async fn until_it_ends(
     app: &Arc<App>,
     route: &Route,
     tool: &str,
-    mut call: CallToolRequestParams,
-    mut asked_by: Option<String>,
+    next: ToSend,
     context: &RequestContext<RoleServer>,
-) -> Result<CallToolResponse, ErrorData> {
+) -> Result<CallToolResponse, Failed> {
+    let ToSend {
+        mut call,
+        mut asked_by,
+        mut answers,
+    } = next;
     let app_asks_and_calls_again = context
         .protocol_version()
         .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
@@ -92,63 +108,71 @@ async fn until_it_ends(
     let login = &route.login;
     let mut access = match Access::of(app, login.clone()).await {
         Ok(access) => access,
-        Err(failure) => return Err(explain_failure(app, login, &failure).await),
+        Err(failure) => return Err(not_done(app, login, &failure, answers).await),
     };
     let mut connection = None;
     let mut times_not_ready = 0;
     loop {
         if context.ct.is_cancelled() {
-            return Err(explain(login, "isn't needed anymore"));
+            return Err(Failed {
+                told: explain(login, "isn't needed anymore", answers),
+                outcome: Outcome::Stopped,
+            });
         }
         let sent = async {
             let connection = match &connection {
                 Some(connection) => connection,
                 None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
             };
-            let now = still_allowed(app, login, tool, context).await?;
+            let now = still_allowed(app, login, tool, context, answers).await?;
             if asked_by
                 .as_ref()
                 .is_some_and(|before| *before != asker(&now))
             {
-                return Err(asked_by_another(login).into());
+                return Err(asked_by_another(login, answers).into());
             }
-            send_once(app, connection, login, call.clone(), shows_forms).await
+            send_once(app, connection, login, call.clone(), shows_forms, answers).await
         };
         let answer = match sent.await {
             Ok(answer) => answer,
-            Err(NoResult::Explained(error)) => return Err(error),
+            Err(NoResult::Failed(failed)) => return Err(failed),
             Err(NoResult::NotDone(failure)) => {
                 if let Err(failure) = access.allows_another_try(failure).await {
-                    return Err(explain_failure(app, login, &failure).await);
+                    return Err(not_done(app, login, &failure, answers).await);
                 }
                 connection = None;
                 continue;
             }
         };
         access.worked();
+        answers = answers.after_sending();
         let mut wanted = match answer {
             CallToolResponse::InputRequired(wanted) => wanted,
             answer @ CallToolResponse::Complete(_) => return Ok(answer),
-            _ => return Err(unusable(login)),
+            _ => return Err(unusable(login, answers)),
         };
-        let forms = labeled_forms(&mut wanted, login)?;
+        let forms = labeled_forms(&mut wanted, login, answers)?;
         if !forms.is_empty() && !shows_forms {
-            return Err(cant_show(login));
+            return Err(cant_show(login, answers));
         }
-        let asker = asker(access.login());
+        let mut asker = asker(access.login());
         if app_asks_and_calls_again {
+            if answers.one_arrived {
+                asker.push(AN_ANSWER_ARRIVED);
+            }
             wanted.request_state = Some(with_asker(&asker, wanted.request_state));
             return Ok(wanted.into());
         }
         if forms.is_empty() {
             if times_not_ready == MAX_TIMES_NOT_READY {
-                return Err(unusable(login));
+                return Err(unusable(login, answers));
             }
             times_not_ready += 1;
             sleep(PAUSE_WHEN_NOT_READY).await;
             call.input_responses = None;
         } else {
-            call.input_responses = Some(ask_in_older_app(forms, login, context).await?);
+            call.input_responses = Some(ask_in_older_app(forms, login, context, answers).await?);
+            answers.one_waits = true;
         }
         call.request_state = wanted.request_state;
         asked_by = Some(asker);
@@ -173,18 +197,45 @@ fn without_asker(state: &str) -> (String, Option<String>) {
     }
 }
 
+async fn not_done(app: &App, login: &Login, failure: &Failure, answers: Answers) -> Failed {
+    Failed {
+        told: explain_failure(app, login, failure, answers).await,
+        outcome: answers.outcome(failure.reason_for_no_call()),
+    }
+}
+
 async fn still_allowed(
     app: &Arc<App>,
     login: &Login,
     tool: &str,
     context: &RequestContext<RoleServer>,
+    answers: Answers,
 ) -> Result<Login, NoResult> {
-    let lets_in = app.store.still_lets_in(found_by_the_check(context)?).await;
-    if !lets_in.map_err(failed_before_any_call)? {
-        let message = "This app was disconnected, so nothing was done.";
-        return Err(ErrorData::internal_error(message, None).into());
+    let own_problem = |_logged: ErrorData| Failed {
+        told: ErrorData::internal_error(answers.own_problem(), None),
+        outcome: answers.outcome(Reason::OwnProblem),
+    };
+    let not_allowed = |told| Failed {
+        told,
+        outcome: answers.outcome(Reason::NotAllowedAnymore),
+    };
+    let caller = found_by_the_check(context).map_err(own_problem)?;
+    let lets_in = app.store.still_lets_in(caller).await;
+    let lets_in = lets_in.map_err(failed_before_any_call);
+    if !lets_in.map_err(own_problem)? {
+        let message = format!("This app was disconnected, {}", answers.so());
+        return Err(not_allowed(ErrorData::internal_error(message, None)).into());
     }
-    let now = tools::find(app, profile(context)?, tool).await?;
+    let profile = profile(context).map_err(own_problem)?;
+    let found = tools::find(app, profile, tool).await;
+    let now = found.map_err(|mut error| {
+        if error.code == ErrorCode::INVALID_PARAMS {
+            error.message = format!("{}{}", error.message, answers.also()).into();
+            not_allowed(error)
+        } else {
+            own_problem(error)
+        }
+    })?;
     if now.login.id == login.id {
         Ok(now.login)
     } else {
@@ -194,12 +245,12 @@ async fn still_allowed(
 
 enum NoResult {
     NotDone(Failure),
-    Explained(ErrorData),
+    Failed(Failed),
 }
 
-impl From<ErrorData> for NoResult {
-    fn from(error: ErrorData) -> Self {
-        Self::Explained(error)
+impl From<Failed> for NoResult {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
     }
 }
 
@@ -227,6 +278,7 @@ async fn send_once(
     login: &Login,
     call: CallToolRequestParams,
     shows_forms: bool,
+    answers: Answers,
 ) -> Result<CallToolResponse, NoResult> {
     let mut can = capabilities_without_an_app();
     if shows_forms {
@@ -243,7 +295,8 @@ async fn send_once(
             None => {
                 sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
                 tools::see_if_the_server_answers(app, login.clone());
-                return Err(said_nothing(login).into());
+                let what = "said nothing for four minutes";
+                return Err(no_answer(login, what, Reason::Silent).into());
             }
         },
         Err(error) => Err(error),
@@ -251,27 +304,37 @@ async fn send_once(
     if answer.is_ok() {
         app.report_working_call(login).await;
     }
-    let error = match answer {
+    let answers = answers.after_sending();
+    Err(NoResult::Failed(match answer {
         Ok(ServerResult::CallToolResult(result)) => return Ok(result.into()),
         Ok(ServerResult::InputRequiredResult(wanted)) => return Ok(wanted.into()),
         // rmcp reads a tool's result that has no `content` as one of these.
         Ok(ServerResult::EmptyResult(_) | ServerResult::TaskAckResult(_)) => {
             return Ok(CallToolResult::success(Vec::new()).into());
         }
-        Ok(ServerResult::CreateTaskResult(_)) => unusable(login),
+        Ok(ServerResult::CreateTaskResult(_)) => unusable(login, answers),
         Err(ServiceError::McpError(error))
             if error.code == ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY =>
         {
             if needs_no_question(&error) {
-                needs_more_than_forms(login)
+                needs_more_than_forms(login, answers)
             } else if shows_forms {
-                not_a_form(login)
+                not_a_form(login, answers)
             } else {
-                cant_show(login)
+                cant_show(login, answers)
             }
         }
-        Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => lost_the_connection(login),
-        Err(ServiceError::McpError(error)) => error,
+        Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
+            no_answer(login, LOST_THE_CONNECTION, Reason::CutOff)
+        }
+        Err(ServiceError::McpError(error)) => Failed {
+            told: error,
+            outcome: if connection.an_error_named_no_request() {
+                Outcome::NotKnown(Reason::ServerError)
+            } else {
+                Outcome::ToolError
+            },
+        },
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
             return Err(NoResult::NotDone(error.into()));
         }
@@ -282,8 +345,7 @@ async fn send_once(
             }
             failure => unanswered(app, login, &failure).await,
         },
-    };
-    Err(NoResult::Explained(error))
+    }))
 }
 
 // rmcp answers a call in the server's name when the server has forgotten its session.
@@ -313,7 +375,8 @@ async fn answer_before_silence(sent: &mut Sent) -> Option<Result<ServerResult, S
 fn labeled_forms(
     wanted: &mut InputRequiredResult,
     login: &Login,
-) -> Result<Vec<(String, ElicitRequestParams)>, ErrorData> {
+    answers: Answers,
+) -> Result<Vec<(String, ElicitRequestParams)>, Failed> {
     let questions = wanted.input_requests.iter_mut().flatten();
     questions
         .map(|(name, question)| match question {
@@ -322,9 +385,9 @@ fn labeled_forms(
                     *message = format!("[{}] {message}", login.label);
                     Ok((name.clone(), question.params.clone()))
                 }
-                _ => Err(not_a_form(login)),
+                _ => Err(not_a_form(login, answers)),
             },
-            _ => Err(not_a_form(login)),
+            _ => Err(not_a_form(login, answers)),
         })
         .collect()
 }
@@ -333,25 +396,34 @@ async fn ask_in_older_app(
     forms: Vec<(String, ElicitRequestParams)>,
     login: &Login,
     context: &RequestContext<RoleServer>,
-) -> Result<InputResponses, ErrorData> {
-    let mut answers = InputResponses::new();
+    answers: Answers,
+) -> Result<InputResponses, Failed> {
+    let mut given = InputResponses::new();
     for (name, form) in forms {
         let answer = tokio::select! {
             biased;
-            () = context.ct.cancelled() => return Err(nobody_answered(login)),
+            () = context.ct.cancelled() => return Err(Failed {
+                outcome: Outcome::Stopped,
+                ..nobody_answered(login, answers)
+            }),
             answer = context.peer.create_elicitation(form) => answer,
         };
         let answer = answer
             .ok()
             .and_then(|answer| serde_json::to_value(answer).ok())
-            .ok_or_else(|| nobody_answered(login))?;
-        answers.insert(name, answer);
+            .ok_or_else(|| nobody_answered(login, answers))?;
+        given.insert(name, answer);
     }
-    Ok(answers)
+    Ok(given)
 }
 
-fn nobody_answered(login: &Login) -> ErrorData {
-    explain(login, "asked a question that nobody answered")
+fn nobody_answered(login: &Login, answers: Answers) -> Failed {
+    failed(
+        login,
+        "asked a question that nobody answered",
+        Reason::NobodyAnswered,
+        answers,
+    )
 }
 
 fn needs_no_question(error: &ErrorData) -> bool {
@@ -362,61 +434,52 @@ fn needs_no_question(error: &ErrorData) -> bool {
     needed.is_some_and(|needed| needed.get("elicitation").is_none())
 }
 
-fn needs_more_than_forms(login: &Login) -> ErrorData {
-    explain(
-        login,
-        "needs an app that can do more than show forms, such as run tools as tasks. The proxy only passes on forms",
-    )
+fn needs_more_than_forms(login: &Login, answers: Answers) -> Failed {
+    let what = "needs an app that can do more than show forms, such as run tools as tasks. The proxy only passes on forms";
+    failed(login, what, Reason::NotSupported, answers)
 }
 
-fn cant_show(login: &Login) -> ErrorData {
-    explain(login, "asked a question, but this app can't show any")
+fn cant_show(login: &Login, answers: Answers) -> Failed {
+    let what = "asked a question, but this app can't show any";
+    failed(login, what, Reason::CantShow, answers)
 }
 
-fn not_a_form(login: &Login) -> ErrorData {
-    explain(
-        login,
-        "asked for something that isn't a form. The proxy only passes on forms",
-    )
+fn not_a_form(login: &Login, answers: Answers) -> Failed {
+    let what = "asked for something that isn't a form. The proxy only passes on forms";
+    failed(login, what, Reason::NotSupported, answers)
 }
 
-fn asked_by_another(login: &Login) -> ErrorData {
-    explain_and_advise(
-        login,
-        "was changed or replaced after it asked",
-        " Call the tool again.",
-    )
+fn asked_by_another(login: &Login, answers: Answers) -> Failed {
+    let what = "was changed or replaced after it asked";
+    let mut failed = failed(login, what, Reason::NotAllowedAnymore, answers);
+    if !answers.one_arrived {
+        failed.told.message = format!("{} Call the tool again.", failed.told.message).into();
+    }
+    failed
 }
 
-fn lost_the_connection(login: &Login) -> ErrorData {
+fn no_answer(login: &Login, what: &str, reason: Reason) -> Failed {
     let message = format!(
-        "The login {:?} lost the connection to its server before the answer came, \
-         so it isn't known whether the call went through. Check that before you try again.",
-        login.label
-    );
-    tracing::warn!("{message}");
-    ErrorData::internal_error(message, None)
-}
-
-fn said_nothing(login: &Login) -> ErrorData {
-    let message = format!(
-        "The login {:?} said nothing for four minutes, so it isn't known whether the call went through. \
+        "The login {:?} {what}, so it isn't known whether the call went through. \
          Check that before you try again.",
         login.label
     );
     tracing::warn!("{message}");
-    ErrorData::internal_error(message, None)
+    Failed {
+        told: ErrorData::internal_error(message, None),
+        outcome: Outcome::NotKnown(reason),
+    }
 }
 
-fn explain(login: &Login, what: &str) -> ErrorData {
-    explain_and_advise(login, what, "")
+fn failed(login: &Login, what: &str, reason: Reason, answers: Answers) -> Failed {
+    Failed {
+        told: explain(login, what, answers),
+        outcome: answers.outcome(reason),
+    }
 }
 
-fn explain_and_advise(login: &Login, what: &str, advice: &str) -> ErrorData {
-    let message = format!(
-        "The login {:?} {what}, so nothing was done.{advice}",
-        login.label
-    );
+fn explain(login: &Login, what: &str, answers: Answers) -> ErrorData {
+    let message = format!("The login {:?} {what}, {}", login.label, answers.so());
     tracing::warn!("{message}");
     ErrorData::internal_error(message, None)
 }

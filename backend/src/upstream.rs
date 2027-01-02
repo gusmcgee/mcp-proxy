@@ -36,7 +36,8 @@ use versions::{NotOpened, open_in_either};
 
 pub use clients::{Clients, NotAllowed, is_localhost};
 pub use failure::{
-    Failure, explain_failure, in_brackets, never_connected, nothing_answers, unanswered, unusable,
+    Failure, LOST_THE_CONNECTION, explain_failure, in_brackets, never_connected, nothing_answers,
+    unanswered, unusable,
 };
 pub use listener::{Heard, Sent};
 
@@ -56,7 +57,14 @@ pub enum Speaks {
 pub struct Connection {
     running: RunningService<RoleClient, Listener>,
     an_answer_was_too_long: Arc<AtomicBool>,
+    an_error_named_no_request: Arc<AtomicBool>,
     _in_use: EndsUseWhenDropped,
+}
+
+impl Connection {
+    pub fn an_error_named_no_request(&self) -> bool {
+        self.an_error_named_no_request.load(SeqCst)
+    }
 }
 
 impl Deref for Connection {
@@ -174,8 +182,13 @@ async fn open(
     let client = clients.for_server(url).map_err(NotOpened::InAnyVersion)?;
     let an_answer_was_too_long = Arc::<AtomicBool>::default();
     let (guard, in_use) = InUse::until_dropped();
-    let noted = Arc::clone(&an_answer_was_too_long);
-    let client = CatchesOddAnswers::new(client.clone(), noted, in_use);
+    let an_error_named_no_request = Arc::<AtomicBool>::default();
+    let client = CatchesOddAnswers::new(
+        client.clone(),
+        Arc::clone(&an_answer_was_too_long),
+        Arc::clone(&an_error_named_no_request),
+        in_use,
+    );
     let transport = StreamableHttpClientTransport::with_client(client, config);
     let transport = HidesSecrets::new(transport, url, credential);
     let mode = match version {
@@ -189,6 +202,7 @@ async fn open(
         Ok(opened) => Ok(Connection {
             running: opened?,
             an_answer_was_too_long,
+            an_error_named_no_request,
             _in_use: guard,
         }),
         Err(_) => Err(NotOpened::InThisOne(Failure::Silent)),

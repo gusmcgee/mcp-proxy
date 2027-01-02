@@ -1,5 +1,5 @@
-use crate::{callers::Caller, clock, store::Store};
-use rmcp::model::CallToolResponse;
+use crate::{callers::Caller, clock, proxy::OWN_PROBLEM, store::Store};
+use rmcp::{ErrorData, model::CallToolResponse};
 use std::{
     sync::{
         Arc, OnceLock,
@@ -19,14 +19,32 @@ const LONGEST_WAIT_AT_A_STOP: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_TRIES_TO_FORGET: Duration = Duration::from_secs(10);
 const PAUSE_BETWEEN_DELETIONS: Duration = Duration::from_hours(1);
 
-#[derive(Clone, Copy, Debug, PartialEq, sqlx::Type)]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
     Worked,
     Asked,
     ToolError,
     Stopped,
-    NotKnown,
+    NotDone(Reason),
+    NotKnown(Reason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Reason {
+    Silent,
+    CutOff,
+    ServerError,
+    Unusable,
+    AppEnded,
+    Unreachable,
+    Refused,
+    MoreAccess,
+    CantShow,
+    NotSupported,
+    NobodyAnswered,
+    NotAllowedAnymore,
+    OwnProblem,
 }
 
 impl Outcome {
@@ -36,6 +54,82 @@ impl Outcome {
             CallToolResponse::Complete(result) if result.is_error == Some(true) => Self::ToolError,
             _ => Self::Worked,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Worked => "worked",
+            Self::Asked => "asked",
+            Self::ToolError => "tool_error",
+            Self::Stopped => "stopped",
+            Self::NotDone(_) => "not_done",
+            Self::NotKnown(_) => "not_known",
+        }
+    }
+
+    pub fn reason(self) -> Option<Reason> {
+        match self {
+            Self::NotDone(reason) | Self::NotKnown(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
+pub struct Failed {
+    pub told: ErrorData,
+    pub outcome: Outcome,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Answers {
+    pub one_waits: bool,
+    pub one_arrived: bool,
+}
+
+impl Answers {
+    pub fn after_sending(self) -> Self {
+        Self {
+            one_waits: false,
+            one_arrived: self.one_arrived || self.one_waits,
+        }
+    }
+
+    pub fn outcome(self, reason: Reason) -> Outcome {
+        if self.one_arrived {
+            Outcome::NotKnown(reason)
+        } else {
+            Outcome::NotDone(reason)
+        }
+    }
+
+    fn effect(self) -> String {
+        let unknown =
+            "it isn't known whether the call went through. Check that before you try again.";
+        match (self.one_waits, self.one_arrived) {
+            (false, false) => "nothing was done.".into(),
+            (true, false) => "your answer wasn't passed on.".into(),
+            (false, true) => unknown.into(),
+            (true, true) => format!("your answer wasn't passed on, and {unknown}"),
+        }
+    }
+
+    pub fn so(self) -> String {
+        format!("so {}", self.effect())
+    }
+
+    pub fn also(self) -> String {
+        if self == Self::default() {
+            return String::new();
+        }
+        format!(" Because of that, {}", self.effect())
+    }
+
+    pub fn own_problem(self) -> String {
+        if self == Self::default() {
+            return OWN_PROBLEM.to_owned();
+        }
+        let so = self.so();
+        format!("The proxy itself has a problem, or too much to do, {so} Its log says more.")
     }
 }
 

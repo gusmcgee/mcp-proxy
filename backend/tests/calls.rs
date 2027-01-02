@@ -1,10 +1,13 @@
 use crate::{
     common,
     problems::MoodyServer,
-    prompts::{ScriptedServer, asking_for, new_app},
+    prompts::{ScriptedServer, answer_to, asking_for, new_app},
 };
 
-use common::{old_app::OldApp, *};
+use common::{
+    old_app::{OldApp, answer},
+    *,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
@@ -13,7 +16,8 @@ const NOT_KNOWN: &str =
     "it isn't known whether the call went through. Check that before you try again.";
 
 fn endings(calls: &[Value]) -> Vec<Value> {
-    calls.iter().map(|call| call["outcome"].clone()).collect()
+    let ending = |call: &Value| json!([call["outcome"], call["reason"]]);
+    calls.iter().map(ending).collect()
 }
 
 fn why(answer: &Value) -> &str {
@@ -38,16 +42,53 @@ fn send(script: &Value) -> Call {
 
 #[tokio::test]
 async fn each_end_of_a_call_is_saved() {
-    let server = ScriptedServer::start().await;
-    let proxy = server.proxy().await;
-    let failed = json!({ "resultType": "complete", "content": [], "isError": true });
-    let nonsense = json!({ "resultType": "something else" });
-    for end in [done(), failed, question("Sure?"), nonsense] {
-        new_app(&proxy, &send(&end), json!({})).await;
+    let server = MoodyServer::start().await;
+    let (proxy, _) = server.proxy().await;
+    let cases = [
+        ("works", "works", "worked", None),
+        ("says no", "works", "tool_error", None),
+        ("is busy", "works", "not_known", Some("server_error")),
+        (
+            "says no to nobody",
+            "works",
+            "not_known",
+            Some("server_error"),
+        ),
+        ("ends early", "works", "not_known", Some("cut_off")),
+        ("cuts off", "works", "not_known", Some("cut_off")),
+        ("talks nonsense", "works", "not_known", Some("unusable")),
+        ("refuses", "works", "not_done", Some("refused")),
+        (
+            "wants more access",
+            "works",
+            "not_done",
+            Some("more_access"),
+        ),
+        ("works", "refuses", "not_done", Some("refused")),
+        (
+            "works",
+            "wants more access",
+            "not_done",
+            Some("more_access"),
+        ),
+        ("works", "is busy", "not_done", Some("unreachable")),
+        ("works", "cuts off", "not_done", Some("unreachable")),
+        ("works", "talks nonsense", "not_done", Some("unusable")),
+        ("works", "leads elsewhere", "not_done", Some("unusable")),
+    ];
+    for (calls, everything_else, ..) in cases {
+        server.set(calls, everything_else);
+        proxy.call(&Call::new("work", "send", calls)).await;
     }
-    let saved = proxy.ended_calls(4).await;
-    let expected = ["worked", "tool_error", "asked", "not_known"];
-    assert_eq!(endings(&saved), expected);
+    let saved = proxy.ended_calls(cases.len()).await;
+    for (call, (calls, everything_else, outcome, reason)) in saved.iter().zip(cases) {
+        let ending = json!([call["outcome"], call["reason"]]);
+        assert_eq!(
+            ending,
+            json!([outcome, reason]),
+            "{calls}, {everything_else}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -61,8 +102,11 @@ async fn a_call_whose_server_restarts_ends_within_seconds() {
         let answer = ended.expect(mood).message;
         assert!(why(&answer).contains(NOT_KNOWN), "{mood}: {answer}");
     }
-    let saved = proxy.ended_calls(2).await;
-    assert_eq!(endings(&saved), ["not_known", "not_known"]);
+    let cut_off = json!(["not_known", "cut_off"]);
+    assert_eq!(
+        endings(&proxy.ended_calls(2).await),
+        [cut_off.clone(), cut_off]
+    );
 }
 
 #[tokio::test]
@@ -95,6 +139,7 @@ async fn a_row_says_who_called_what_when_and_how_long() {
         ("app", "Laptop"),
         ("tool", "work"),
         ("outcome", "not_known"),
+        ("reason", "silent"),
     ] {
         assert_eq!(row[column], expected, "{column}");
     }
@@ -114,6 +159,47 @@ async fn a_row_says_who_called_what_when_and_how_long() {
 }
 
 #[tokio::test]
+async fn a_question_that_ends_a_call_is_saved() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let blind = OldApp::open_with(&proxy, APP_KEY, json!({})).await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let asks = send(&json!([question("Sure?"), done()]));
+    let page = json!({ "mode": "url", "message": "Open", "url": "https://example.com", "elicitationId": "1" });
+    let other = asking_for(json!({ "other": { "method": "elicitation/create", "params": page } }));
+
+    blind.call(&asks).await;
+    app.call(&send(&other)).await;
+    let asks = send(&json!([question("Surely?"), done()]));
+    new_app(&proxy, &asks, json!({})).await;
+    let asks = send(&json!([question("Really?"), done()]));
+    let mut ignored = app.begin(&asks).await;
+    let asked = ignored.question().await;
+    app.answer_with_an_error(&asked).await;
+    ignored.end().await;
+    let asks = send(&json!([question("Certain?"), done()]));
+    let mut stopped = app.begin(&asks).await;
+    stopped.question().await;
+    app.cancel(&stopped).await;
+    let wrong = json!({ "resultType": "complete", "content": [], "isError": true });
+    app.call(&send(&wrong)).await;
+
+    let sent = server.calls.lock().unwrap().clone();
+    assert_eq!(sent.len(), 6);
+    assert!(sent.iter().all(|call| call["inputResponses"].is_null()));
+    let saved = proxy.ended_calls(6).await;
+    let expected = [
+        json!(["not_done", "cant_show"]),
+        json!(["not_done", "not_supported"]),
+        json!(["asked", null]),
+        json!(["not_done", "nobody_answered"]),
+        json!(["stopped", null]),
+        json!(["tool_error", null]),
+    ];
+    assert_eq!(endings(&saved), expected);
+}
+
+#[tokio::test]
 async fn a_result_is_saved_although_the_app_cancelled_its_call() {
     let server = TestServer::open_and_working().await;
     let login = json!({ "label": "notes", "url": server.url(), "key": "" });
@@ -125,19 +211,183 @@ async fn a_result_is_saved_although_the_app_cancelled_its_call() {
     app.cancel(&call).await;
     server.finish("stopped").await;
     let saved = proxy.ended_calls(1).await;
-    assert_eq!(endings(&saved), ["worked"]);
+    assert_eq!(endings(&saved), [json!(["worked", null])]);
+}
+
+const CHANGES: [(&str, &str); 3] = [
+    (
+        "delete from logins where label = 'work';
+         update logins set label = 'work' where label = 'spare'",
+        "was deleted",
+    ),
+    ("delete from profile_logins", "No single login has a tool"),
+    (
+        "alter table tools_off rename to gone",
+        "itself has a problem",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_answer_nothing_done_is_only_said_when_its_certain() {
+    for (rounds, earlier_answer_arrived) in [(1, false), (2, true)] {
+        for (change, what) in CHANGES {
+            let server = ScriptedServer::start().await;
+            let login = |label| json!({ "label": label, "url": server.url, "key": key_of("work") });
+            let profile = json!({ "id": PROFILE, "logins": ["work", "spare"], "key": APP_KEY });
+            let setup = json!({ "logins": [login("work"), login("spare")], "profiles": [profile] });
+            let proxy = Proxy::start_with(&setup).await;
+            let app = OldApp::open(&proxy, APP_KEY).await;
+            let call = send(&json!([question("First?"), question("Second?"), done()]));
+            let mut running = app.begin(&call).await;
+            let mut asked = running.question().await;
+            for _ in 1..rounds {
+                app.answer(&asked, "accept").await;
+                asked = running.question().await;
+            }
+            proxy.sql(change);
+            app.answer(&asked, "accept").await;
+            let end = running.end().await;
+
+            let message = why(&end);
+            assert!(message.contains(what), "{change}: {end}");
+            assert!(message.contains("our answer wasn't passed on"), "{end}");
+            assert!(!message.contains("nothing was done"), "{end}");
+            assert!(!message.contains("safe to try again"), "{end}");
+            assert_eq!(
+                message.contains(NOT_KNOWN),
+                earlier_answer_arrived,
+                "{change}: {end}"
+            );
+            assert_eq!(server.calls.lock().unwrap().len(), rounds);
+            let outcome = if earlier_answer_arrived {
+                "not_known"
+            } else {
+                "not_done"
+            };
+            let reason = if change.contains("tools_off") {
+                "own_problem"
+            } else {
+                "not_allowed_anymore"
+            };
+            let saved = proxy.ended_calls(1).await;
+            assert_eq!(endings(&saved), [json!([outcome, reason])], "{change}");
+        }
+    }
 }
 
 #[tokio::test]
-async fn a_call_cancelled_during_its_question_is_saved_as_stopped() {
+async fn an_unanswered_second_question_leaves_it_unknown() {
     let server = ScriptedServer::start().await;
     let proxy = server.proxy().await;
     let app = OldApp::open(&proxy, APP_KEY).await;
-    let mut call = app.begin(&send(&json!([question("Sure?"), done()]))).await;
-    call.question().await;
-    app.cancel(&call).await;
+    let page = json!({ "mode": "url", "message": "Open", "url": "https://example.com", "elicitationId": "1" });
+    let other = asking_for(json!({ "other": { "method": "elicitation/create", "params": page } }));
+    let needs_more = json!({ "error": { "code": -32021, "message": "More", "data": {} } });
+    for (second, what) in [
+        (question("Second?"), "asked a question that nobody answered"),
+        (other, "asked for something that isn't a form"),
+        (needs_more, "asked for something that isn't a form"),
+    ] {
+        let call = send(&json!([question("First?"), second]));
+        let mut running = app.begin(&call).await;
+        let first = running.question().await;
+        app.answer(&first, "accept").await;
+        let mut end = running.hear().await;
+        if end["method"] == "elicitation/create" {
+            app.answer_with_an_error(&end).await;
+            end = running.end().await;
+        }
+        let message = why(&end);
+        assert!(message.contains(what), "{end}");
+        assert!(message.contains(NOT_KNOWN), "{end}");
+        assert!(!message.contains("nothing was done"), "{end}");
+    }
+    let saved = proxy.ended_calls(3).await;
+    let expected = [
+        json!(["not_known", "nobody_answered"]),
+        json!(["not_known", "not_supported"]),
+        json!(["not_known", "not_supported"]),
+    ];
+    assert_eq!(endings(&saved), expected);
+}
+
+#[tokio::test]
+async fn an_app_that_is_removed_after_its_answer_leaves_it_unknown() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let app = OldApp::open(&proxy, APP_KEY).await;
+    let later = json!({ "resultType": "input_required", "requestState": "later" });
+    let call = send(&json!([question("First?"), later, done()]));
+    let mut running = app.begin(&call).await;
+    let asked = running.question().await;
+    server.hold("", "tools/call");
+    app.answer(&asked, "accept").await;
+    let remove = || proxy.sql("delete from app_keys");
+    server.change_while_held("", "tools/call", remove).await;
+    let end = running.end().await;
+    assert_eq!(
+        why(&end),
+        format!("This app was disconnected, so {NOT_KNOWN}")
+    );
+    assert_eq!(server.calls.lock().unwrap().len(), 2);
     let saved = proxy.ended_calls(1).await;
-    assert_eq!(endings(&saved), ["stopped"]);
+    assert_eq!(
+        endings(&saved),
+        [json!(["not_known", "not_allowed_anymore"])]
+    );
+}
+
+#[tokio::test]
+async fn a_new_app_hears_it_too() {
+    let server = ScriptedServer::start().await;
+    let proxy = server.proxy().await;
+    let call = send(&json!([question("First?"), question("Second?"), done()]));
+    let first = new_app(&proxy, &call, json!({})).await;
+    let second = new_app(&proxy, &call, answer_to(&first, "accept")).await;
+    proxy.sql("update logins set access_version = access_version + 1");
+
+    let end = new_app(&proxy, &call, answer_to(&first, "accept")).await;
+    let refused = "The login \"work\" was changed or replaced after it asked, so your answer wasn't passed on. Call the tool again.";
+    assert_eq!(why(&end.message), refused);
+    let end = new_app(&proxy, &call, answer_to(&second, "accept")).await;
+    let unknown = format!(
+        "The login \"work\" was changed or replaced after it asked, so your answer wasn't passed on, and {NOT_KNOWN}"
+    );
+    assert_eq!(why(&end.message), unknown);
+
+    assert_eq!(server.calls.lock().unwrap().len(), 2);
+    let saved = proxy.ended_calls(4).await;
+    let expected = [
+        json!(["asked", null]),
+        json!(["asked", null]),
+        json!(["not_done", "not_allowed_anymore"]),
+        json!(["not_known", "not_allowed_anymore"]),
+    ];
+    assert_eq!(endings(&saved), expected);
+}
+
+#[tokio::test]
+async fn an_answer_that_a_server_cant_get_isnt_said_to_arrive() {
+    let server = MoodyServer::start().await;
+    let (proxy, _) = server.proxy().await;
+    server.set("works", "refuses");
+    let call = Call::new("work", "send", "");
+    let answers = json!({ "sure": answer("accept") });
+    let unknown = format!(" Because of that, your answer wasn't passed on, and {NOT_KNOWN}");
+    for (state, ending) in [
+        ("1-1", " Because of that, your answer wasn't passed on."),
+        ("1-1+", &unknown),
+    ] {
+        let more = json!({ "requestState": state, "inputResponses": answers });
+        let end = new_app(&proxy, &call, more).await;
+        assert!(why(&end.message).ends_with(ending), "{end:?}");
+    }
+    let saved = proxy.ended_calls(2).await;
+    let expected = [
+        json!(["not_done", "refused"]),
+        json!(["not_known", "refused"]),
+    ];
+    assert_eq!(endings(&saved), expected);
 }
 
 #[tokio::test]
@@ -191,9 +441,9 @@ async fn a_start_finishes_the_record() {
         (tools == ["work", "newer"]).then_some(())
     })
     .await;
-    let saved = proxy.saved_calls().await;
-    assert_eq!(endings(&saved), ["not_known", "worked"]);
-    assert_eq!(saved[0]["reason"], "app_ended");
+    let ended = json!(["not_known", "app_ended"]);
+    let untouched = json!(["worked", null]);
+    assert_eq!(endings(&proxy.saved_calls().await), [ended, untouched]);
 }
 
 #[tokio::test]
@@ -276,7 +526,7 @@ async fn a_call_works_when_it_cant_be_saved() {
     proxy.sql("alter table gone rename to calls");
     proxy.call(&send(&done())).await;
     let saved = proxy.ended_calls(1).await;
-    assert_eq!(endings(&saved), ["worked"]);
+    assert_eq!(endings(&saved), [json!(["worked", null])]);
 }
 
 #[tokio::test]
@@ -293,7 +543,7 @@ async fn a_call_doesnt_wait_until_its_saved_but_a_stop_does() {
     drop(lock);
     proxy.stopped().await;
     let saved = proxy.saved_calls().await;
-    assert_eq!(endings(&saved), ["worked"]);
+    assert_eq!(endings(&saved), [json!(["worked", null])]);
 }
 
 #[tokio::test]

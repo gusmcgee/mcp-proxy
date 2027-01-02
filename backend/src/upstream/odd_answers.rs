@@ -51,14 +51,21 @@ impl InUse {
 pub struct CatchesOddAnswers {
     client: reqwest::Client,
     one_was_too_long: Arc<AtomicBool>,
+    an_error_named_no_request: Arc<AtomicBool>,
     in_use: InUse,
 }
 
 impl CatchesOddAnswers {
-    pub fn new(client: reqwest::Client, one_was_too_long: Arc<AtomicBool>, in_use: InUse) -> Self {
+    pub fn new(
+        client: reqwest::Client,
+        one_was_too_long: Arc<AtomicBool>,
+        an_error_named_no_request: Arc<AtomicBool>,
+        in_use: InUse,
+    ) -> Self {
         Self {
             client,
             one_was_too_long,
+            an_error_named_no_request,
             in_use,
         }
     }
@@ -167,6 +174,14 @@ impl StreamableHttpClient for CatchesOddAnswers {
             Ok(StreamableHttpPostResponse::Sse(events, session)) => {
                 let events = events.take_until(self.in_use.clone().ends()).boxed();
                 Ok(StreamableHttpPostResponse::Sse(self.note(events), session))
+            }
+            // rmcp fills in the request's id.
+            Ok(StreamableHttpPostResponse::Json(JsonRpcMessage::Error(error), session))
+                if error.id.is_none() =>
+            {
+                self.an_error_named_no_request.store(true, SeqCst);
+                let error = JsonRpcMessage::Error(error);
+                Ok(StreamableHttpPostResponse::Json(error, session))
             }
             Err(error @ StreamableHttpError::ResponseBodyTooLarge { .. }) => {
                 self.one_was_too_long.store(true, SeqCst);
