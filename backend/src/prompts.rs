@@ -328,20 +328,25 @@ async fn send_once(
         Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
             no_answer(login, LOST_THE_CONNECTION, Reason::CutOff)
         }
+        Err(ServiceError::McpError(error)) if connection.an_error_named_no_request() => {
+            let mut failed = unanswered(app, login, &Failure::ServerError(None)).await;
+            failed.told.message =
+                format!("{} The server said: {}", failed.told.message, error.message).into();
+            failed
+        }
         Err(ServiceError::McpError(error)) => Failed {
             told: error,
-            outcome: if connection.an_error_named_no_request() {
-                Outcome::NotKnown(Reason::ServerError)
-            } else {
-                Outcome::ToolError
-            },
+            outcome: Outcome::ToolError,
         },
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
             return Err(NoResult::NotDone(error.into()));
         }
         Ok(_) => unanswered(app, login, &Failure::Unusable).await,
         Err(error) => match error.into() {
-            refused @ (Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. }) => {
+            refused @ (Failure::SignIn
+            | Failure::Forbidden
+            | Failure::NeedsMoreAccess { .. }
+            | Failure::Refused) => {
                 return Err(NoResult::NotDone(refused));
             }
             failure => unanswered(app, login, &failure).await,

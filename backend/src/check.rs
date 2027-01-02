@@ -1,7 +1,9 @@
 use crate::{
     settings::Addresses,
     store::Credential,
-    upstream::{self, Clients, Failure, Speaks, in_brackets, is_localhost, nothing_answers},
+    upstream::{
+        self, Clients, FORWARDER_GONE, Failure, Speaks, in_brackets, is_localhost, nothing_answers,
+    },
 };
 use rmcp::model::Tool;
 use url::Url;
@@ -19,6 +21,7 @@ pub async fn tools(
 pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &Failure) -> String {
     match failure {
         Failure::NothingOnLocalhost { port } => return nothing_answers(*port),
+        Failure::ForwarderGone => FORWARDER_GONE,
         Failure::LeadsToThisMachine if !clients.reach_localhost() => NO_LOCALHOST,
         Failure::LeadsToThisMachine if is_localhost(url) => LOCALHOST_WITHOUT_HTTPS,
         Failure::LeadsToThisMachine => ONLY_LOCALHOST,
@@ -32,7 +35,7 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
         }
         Failure::Silent => "This server didn't answer within 10 seconds. Check that it's running, then try again.",
         Failure::Unreachable => "This server can't be reached. Check the address, and that the server is running.",
-        Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. } => match credential {
+        Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. } | Failure::Refused => match credential {
             Credential::Open if url.query().is_some() => "The server refuses this address. If its key is in there, check that it's complete and still valid.",
             Credential::Open => "This server needs a sign-in, so it can't be added without one.",
             Credential::Key { .. } => "The server refuses this key. Check that it's complete and still valid.",

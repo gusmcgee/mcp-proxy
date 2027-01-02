@@ -104,6 +104,18 @@ for (const [what, broken, word, why] of [
     "Nothing answers at localhost:3000. Check that the server is running, and that it listens on 127.0.0.1 and not only on [::1].",
   ],
   [
+    "the proxy's own part for localhost that isn't running",
+    { problem: "no_answer", reason: "forwarder_gone", server: "http://localhost:3000" },
+    "Can't reach",
+    "The proxy's part for localhost isn't running. docker compose ps --all shows it.",
+  ],
+  [
+    "a refusal only of the list",
+    { problem: "sign_in", reason: "refused_list", kind: "sign_in" },
+    "Needs sign-in",
+    "The server refused its access.",
+  ],
+  [
     "a bad certificate",
     { problem: "no_answer", reason: "invalid_certificate" },
     "Can't reach",
@@ -143,13 +155,13 @@ for (const [what, broken, word, why] of [
     "a new list that's too long",
     { problem: "old_list", reason: "list_too_long", tools_from: AN_OLD_LIST },
     "Old tool list",
-    "Its server's list of tools is too long, so these are from 12:03 PM.",
+    "Its server's list of tools is too long, so its tools are from 12:03 PM.",
   ],
   [
     "a new list that needs more access",
     { problem: "old_list", reason: "list_needs_access", tools_from: YESTERDAY },
     "Old tool list",
-    "Its server's list of tools needs more access than this login has, so these are from Dec 31, 2026.",
+    "Its server's list of tools needs more access than this login has, so its tools are from Dec 31, 2026.",
   ],
 ] as const satisfies [string, Partial<Login>, string, string][]) {
   test(`${what} is explained below the login, here and on its profile's page`, async ({ page }) => {

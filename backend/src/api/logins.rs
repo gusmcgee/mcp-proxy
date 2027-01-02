@@ -140,13 +140,19 @@ async fn check_server(
         (Ok(Some(page)), _) if page.register.is_some() => (Needs::Browser, None),
         (Ok(Some(_)), _) => (Needs::OwnClient, None),
         (_, Ok(_)) => (Needs::Nothing, None),
-        (_, Err(Failure::SignIn | Failure::Forbidden | Failure::NeedsMoreAccess { .. })) => {
-            match &page {
-                Err(Wrong::NoAnswer) => return Err(refused(flow::explain(&Wrong::NoAnswer))),
-                Err(wrong) => (Needs::Key, Some(flow::explain(wrong).to_owned())),
-                Ok(_) => (Needs::Key, None),
-            }
-        }
+        (
+            _,
+            Err(
+                Failure::SignIn
+                | Failure::Forbidden
+                | Failure::NeedsMoreAccess { .. }
+                | Failure::Refused,
+            ),
+        ) => match &page {
+            Err(Wrong::NoAnswer) => return Err(refused(flow::explain(&Wrong::NoAnswer))),
+            Err(wrong) => (Needs::Key, Some(flow::explain(wrong).to_owned())),
+            Ok(_) => (Needs::Key, None),
+        },
         (_, Err(failure)) => {
             let why = check::why_not(&app.clients, &url, &Credential::Open, failure);
             return Err(refused(why));

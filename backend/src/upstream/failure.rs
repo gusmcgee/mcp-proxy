@@ -9,6 +9,7 @@ use crate::{
 };
 use rmcp::{
     ErrorData,
+    model::ErrorCode,
     service::{ClientInitializeError, ServiceError},
     transport::{DynamicTransportError, streamable_http_client::StreamableHttpError},
 };
@@ -25,10 +26,12 @@ pub enum Failure {
     Silent,
     ServerError(Option<u16>),
     NothingOnLocalhost { port: u16 },
+    ForwarderGone,
     SignIn,
     Forbidden,
     ClientId,
     NeedsMoreAccess { scope: Option<String> },
+    Refused,
     Deleted,
     OwnProblem,
     LeadsToAnotherServer,
@@ -41,6 +44,7 @@ impl From<ClientInitializeError> for Failure {
         match error {
             ClientInitializeError::TransportError { error, .. } => error.into(),
             ClientInitializeError::ConnectionClosed(_) => Self::Unreachable,
+            ClientInitializeError::JsonRpcError(error) => error.into(),
             _ => Self::Unusable,
         }
     }
@@ -51,7 +55,17 @@ impl From<ServiceError> for Failure {
         match error {
             ServiceError::TransportSend(error) => error.into(),
             ServiceError::TransportClosed => Self::Unreachable,
+            ServiceError::McpError(error) => error.into(),
             _ => Self::Unusable,
+        }
+    }
+}
+
+impl From<ErrorData> for Failure {
+    fn from(error: ErrorData) -> Self {
+        match error.code {
+            ErrorCode::METHOD_NOT_FOUND => Self::Unusable,
+            _ => Self::ServerError(None),
         }
     }
 }
@@ -83,6 +97,12 @@ impl From<DynamicTransportError> for Failure {
                 scope: error.required_scope.clone(),
             },
             // rmcp passes on the other statuses only as text: "HTTP 404 Not Found: " and the answer.
+            // It doesn't say if a header that isn't ASCII came with a 401 or a 403.
+            StreamableHttpError::UnexpectedServerResponse(text)
+                if text == "invalid www-authenticate header value" =>
+            {
+                Self::Refused
+            }
             StreamableHttpError::UnexpectedServerResponse(text) => {
                 match text.strip_prefix("HTTP ").and_then(|text| text.get(..3)) {
                     Some("401") => Self::SignIn,
@@ -129,6 +149,9 @@ pub fn never_connected(error: &DynamicTransportError) -> bool {
     )
 }
 
+pub const FORWARDER_GONE: &str =
+    "The proxy's part for localhost isn't running. `docker compose ps --all` shows it.";
+
 pub fn nothing_answers(port: u16) -> String {
     format!(
         "Nothing answers at localhost:{port}. Check that the server is running, and that it listens on 127.0.0.1 and \
@@ -146,20 +169,35 @@ impl Failure {
             Self::Unreachable | Self::Silent => (NoAnswer, None),
             Self::ServerError(_) => (NoAnswer, Some(ServerError)),
             Self::NothingOnLocalhost { .. } => (NoAnswer, Some(NothingOnLocalhost)),
+            Self::ForwarderGone => (NoAnswer, Some(ForwarderGone)),
             Self::InvalidCertificate => (NoAnswer, Some(InvalidCertificate)),
             Self::LeadsToThisMachine | Self::LeadsNowhere => (NoAnswer, Some(BadAddress)),
             Self::LeadsToAnotherServer => (Unusable, Some(LeadsElsewhere)),
             Self::ListTooLong => (Unusable, Some(ListTooLong)),
             Self::Unusable => (Unusable, Some(BadAnswers)),
-            Self::NeedsMoreAccess { .. } | Self::Deleted | Self::OwnProblem => return None,
+            Self::NeedsMoreAccess { .. } | Self::Refused | Self::Deleted | Self::OwnProblem => {
+                return None;
+            }
         })
+    }
+
+    fn problem_of_a_list(&self) -> Option<(LoginProblem, Option<Reason>)> {
+        match self {
+            Self::SignIn | Self::Forbidden => {
+                Some((LoginProblem::SignIn, Some(Reason::RefusedList)))
+            }
+            Self::NeedsMoreAccess { .. } | Self::Refused => {
+                Some((LoginProblem::OldList, Some(Reason::ListNeedsAccess)))
+            }
+            _ => self.problem(),
+        }
     }
 
     pub fn reason_for_no_call(&self) -> calls::Reason {
         use calls::Reason::*;
         match self {
             Self::SignIn | Self::Forbidden | Self::ClientId => Refused,
-            Self::NeedsMoreAccess { .. } => MoreAccess,
+            Self::NeedsMoreAccess { .. } | Self::Refused => MoreAccess,
             Self::Deleted => NotAllowedAnymore,
             Self::OwnProblem => OwnProblem,
             Self::LeadsToAnotherServer | Self::ListTooLong | Self::Unusable => Unusable,
@@ -169,7 +207,8 @@ impl Failure {
             | Self::Unreachable
             | Self::Silent
             | Self::ServerError(_)
-            | Self::NothingOnLocalhost { .. } => Unreachable,
+            | Self::NothingOnLocalhost { .. }
+            | Self::ForwarderGone => Unreachable,
         }
     }
 }
@@ -183,6 +222,17 @@ pub async fn explain_failure(
     if let Some((problem, reason)) = failure.problem() {
         app.report_problem(login, problem, reason).await;
     }
+    explanation(app, login, failure, answers)
+}
+
+pub async fn explain_failed_list(app: &App, login: &Login, failure: &Failure) -> ErrorData {
+    if let Some((problem, reason)) = failure.problem_of_a_list() {
+        app.report_problem(login, problem, reason).await;
+    }
+    explanation(app, login, failure, Answers::default())
+}
+
+fn explanation(app: &App, login: &Login, failure: &Failure, answers: Answers) -> ErrorData {
     let (name, logins) = (&login.label, page_of_the_logins(app));
     let unreachable = format!("The server of the login {name:?} can't be reached.");
     let state = state(app);
@@ -199,6 +249,7 @@ pub async fn explain_failure(
         Failure::NothingOnLocalhost { port } => {
             format!("{unreachable} {} {state}", nothing_answers(*port))
         }
+        Failure::ForwarderGone => format!("{unreachable} {FORWARDER_GONE} {state}"),
         Failure::LeadsToThisMachine => format!(
             "{unreachable} Its address leads to the computer that the proxy runs on. \
              Add it again by its localhost address in the dashboard, at {logins}."
@@ -234,7 +285,7 @@ pub async fn explain_failure(
             return explain(format!("The login {name:?} was deleted, so {effect}"));
         }
         Failure::OwnProblem => return explain(answers.own_problem()),
-        Failure::NeedsMoreAccess { .. } => {
+        Failure::NeedsMoreAccess { .. } | Failure::Refused => {
             let what_to_do = match login.credential {
                 Credential::SignIn(_) => {
                     format!("Sign in again in the dashboard, at {logins}, to ask for more.")

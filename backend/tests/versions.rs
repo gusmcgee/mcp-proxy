@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::State,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use backend::{
@@ -110,6 +110,11 @@ impl Scripted {
                     "with an error" => (status, error(message["id"].clone())).into_response(),
                     "with its id as text" => {
                         (status, error(json!(message["id"].to_string()))).into_response()
+                    }
+                    "in German" => {
+                        let why =
+                            HeaderValue::from_bytes(b"Bearer error_description=\"ung\xfcltig\"");
+                        (status, [("www-authenticate", why.unwrap())]).into_response()
                     }
                     "without an id" => (status, error(Value::Null)).into_response(),
                     "with a foreign id" => (status, error(json!("server-error"))).into_response(),
@@ -279,6 +284,8 @@ async fn a_refused_login_isnt_tried_in_the_old_version() {
         ("401", "needs a sign-in"),
         ("403", "needs a sign-in"),
         ("307", "leads to another one"),
+        ("401 in German", "needs a sign-in"),
+        ("403 in German", "needs a sign-in"),
     ] {
         let server = Scripted::start(&[answer], &["works"]).await;
         assert!(why_not(&server).await.contains(expected), "{answer}");
@@ -325,8 +332,16 @@ async fn the_reason_is_the_old_versions_unless_that_got_no_answer() {
             "400 with a foreign id",
             "answers with an error of its own. Try",
         ),
-        ("404", "400 with an error", "isn't an MCP server"),
-        ("404", "400 with its id as text", "isn't an MCP server"),
+        (
+            "404",
+            "400 with an error",
+            "answers with an error of its own. Try",
+        ),
+        (
+            "404",
+            "400 with its id as text",
+            "answers with an error of its own. Try",
+        ),
     ];
     let cases = cases.map(async |(discover, initialize, expected)| {
         let server = Scripted::start(&[discover], &[initialize]).await;
@@ -345,10 +360,15 @@ async fn the_reason_is_the_old_versions_unless_that_got_no_answer() {
 }
 
 #[tokio::test]
-async fn a_server_that_wants_a_key_only_after_the_start_says_so() {
-    let server = Scripted::start(&["404"], &["works"]).await;
-    server.answers_the_rest(&["401"]);
-    assert!(why_not(&server).await.contains("needs a sign-in"));
+async fn a_server_that_fails_only_after_the_start_says_why() {
+    for (answer, expected) in [
+        ("401", "needs a sign-in"),
+        ("200 with an error", "answers with an error of its own. Try"),
+    ] {
+        let server = Scripted::start(&["404"], &["works"]).await;
+        server.answers_the_rest(&["202", answer]);
+        assert!(why_not(&server).await.contains(expected), "{answer}");
+    }
 }
 
 #[tokio::test]

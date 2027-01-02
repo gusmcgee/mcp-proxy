@@ -114,12 +114,16 @@ impl Clients {
         self.localhost.is_some()
     }
 
-    pub async fn silent_port_on_localhost(&self, url: &Url) -> Option<u16> {
+    pub async fn failure_on_localhost(&self, url: &Url) -> Option<Failure> {
         let localhost = self.localhost.as_ref().filter(|_| is_localhost(url))?;
-        let answer = localhost.servers.head(url.clone()).send().await.ok()?;
+        let answer = match localhost.servers.head(url.clone()).send().await {
+            Ok(answer) => answer,
+            Err(error) => return error.is_connect().then_some(Failure::ForwarderGone),
+        };
         let (name, value) = NO_CONNECTION;
         let is_silent = answer.headers().get(name).is_some_and(|it| it == value);
-        is_silent.then(|| url.port_or_known_default()).flatten()
+        let port = url.port_or_known_default().filter(|_| is_silent)?;
+        Some(Failure::NothingOnLocalhost { port })
     }
 
     pub async fn for_sign_in(

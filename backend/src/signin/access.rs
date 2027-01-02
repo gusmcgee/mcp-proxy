@@ -121,14 +121,23 @@ impl<'a> Access<'a> {
     }
 
     pub async fn allows_another_try(&mut self, failure: Failure) -> Result<(), Failure> {
-        let has_a_sign_in = matches!(self.login.credential, Credential::SignIn(_));
+        let sign_in = match &self.login.credential {
+            Credential::SignIn(sign_in) => Some(sign_in),
+            _ => None,
+        };
+        let has_a_sign_in = sign_in.is_some();
+        let may_renew = match failure {
+            Failure::Refused => sign_in.is_some_and(|sign_in| sign_in.tokens.refresh.is_some()),
+            _ => has_a_sign_in,
+        };
         match &failure {
-            Failure::SignIn if has_a_sign_in && !self.was_just_renewed => {
+            Failure::SignIn | Failure::Refused if may_renew && !self.was_just_renewed => {
                 let (login, newer) = renewed(self.app, &self.login).await?;
                 self.login = login;
                 self.was_just_renewed = newer == Newer::CameFromTheServer;
                 Ok(())
             }
+            Failure::Refused => Err(Failure::NeedsMoreAccess { scope: None }),
             Failure::Forbidden if has_a_sign_in => Err(Failure::NeedsMoreAccess { scope: None }),
             Failure::NeedsMoreAccess { scope: Some(scope) } if has_a_sign_in => {
                 let saved = ask_for_it_next_time(&self.app.store, self.login.id, scope).await;
