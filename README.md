@@ -80,7 +80,7 @@ The backend is written in Rust, the dashboard in React, and the data is in Postg
 - [x] Logins to servers, with several accounts on one server
 - [x] A switch for every tool
 - [x] Servers on `localhost`
-- [ ] Approval prompts from servers on older MCP versions
+- [x] Approval prompts from servers on older MCP versions
 - [ ] Access from your other devices, and backups
 
 The [milestones](https://github.com/gusmcgee/mcp-trunk/milestones) show what is being built now.

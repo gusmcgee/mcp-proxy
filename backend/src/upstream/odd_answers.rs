@@ -27,8 +27,12 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
+    time::Duration,
 };
-use tokio::{select, sync::watch};
+use tokio::{select, sync::watch, time::sleep};
+
+const MORE_TRIES_TO_ANSWER: usize = 3;
+const PAUSE_BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type Answer<T> = Result<T, StreamableHttpError<reqwest::Error>>;
@@ -258,14 +262,23 @@ impl StreamableHttpClient for CatchesOddAnswers {
         };
         let starts = matches!(&message, JsonRpcMessage::Request(asked)
             if matches!(asked.request, ClientRequest::InitializeRequest(_)));
-        let posting = self.client.post_message_with_response_limits(
-            uri,
-            message,
-            session,
-            self.newest(key),
-            headers,
-            limits,
-        );
+        let post = |message| {
+            let (uri, session, headers) = (uri.clone(), session.clone(), headers.clone());
+            let key = self.newest(key.clone());
+            self.client
+                .post_message_with_response_limits(uri, message, session, key, headers, limits)
+        };
+        let posting = async {
+            if matches!(message, JsonRpcMessage::Response(_)) {
+                for _ in 0..MORE_TRIES_TO_ANSWER {
+                    if let Ok(answer) = post(message.clone()).await {
+                        return Ok(answer);
+                    }
+                    sleep(PAUSE_BETWEEN_TRIES).await;
+                }
+            }
+            post(message).await
+        };
         let answer = select! {
             answer = posting => answer,
             () = self.in_use.clone().ends() => Err(StreamableHttpError::TransportChannelClosed),

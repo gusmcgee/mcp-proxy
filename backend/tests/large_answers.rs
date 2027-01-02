@@ -9,7 +9,7 @@ use axum::{
 };
 use backend::{
     store::{Credential, Login},
-    upstream::{Clients, Connection, Sent, connect_for_one_call},
+    upstream::{Clients, Connection, Sent, connect},
 };
 use common::*;
 use rmcp::{
@@ -139,7 +139,7 @@ impl Server {
             speaks: None,
         };
         let clients = Clients::new(None).unwrap();
-        let connection = connect_for_one_call(&clients, &login).await;
+        let connection = connect(&clients, &login, false).await;
         connection.unwrap_or_else(|failure| panic!("{failure:?}"))
     }
 
@@ -215,7 +215,7 @@ async fn begin(connection: &Connection, sent: &str, size: usize) -> Sent {
     let mut params = CallToolRequestParams::new("send");
     params.arguments = arguments.as_object().cloned();
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
-    let sent = connection.send(request, PeerRequestOptions::no_options());
+    let sent = connection.send("send", request, PeerRequestOptions::no_options());
     sent.await.unwrap()
 }
 

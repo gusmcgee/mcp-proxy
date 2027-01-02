@@ -1,5 +1,3 @@
 # Approved examples whose code doesn't exist yet. They must fail until it does.
 # Lines only ever leave this file, except when new examples are approved.
-examples::an_old_servers_question_reaches_me
-examples::two_apps_never_get_each_others_questions
 examples::a_restart_lets_calls_finish
