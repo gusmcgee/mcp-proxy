@@ -19,7 +19,7 @@ const SENTENCES: Record<CallReason, string> = {
   server_error: "The server answered with an error instead of a result.",
   unusable: "The server's answer couldn't be used.",
   too_large: "The server's answer was larger than 16 MB. Ask for less at once.",
-  app_ended: "The app ended without warning before the answer came.",
+  app_ended: "The proxy ended without warning before the answer came.",
   unreachable: "The server couldn't be reached.",
   refused: "The server refused this login.",
   more_access: "The login doesn't have enough access for this tool. Sign in again to ask for more.",

@@ -81,7 +81,7 @@ const SENTENCES: [Api.CallReason, Api.OutcomeWord, sentence: string, leadsToTheL
   ["server_error", "not_known", "The server answered with an error instead of a result."],
   ["unusable", "not_known", "The server's answer couldn't be used."],
   ["too_large", "not_known", "The server's answer was larger than 16 MB. Ask for less at once."],
-  ["app_ended", "not_known", "The app ended without warning before the answer came."],
+  ["app_ended", "not_known", "The proxy ended without warning before the answer came."],
   ["unreachable", "not_done", "The server couldn't be reached.", true],
   ["refused", "not_done", "The server refused this login.", true],
   ["refused", "not_known", "The server refused this login.", true],
