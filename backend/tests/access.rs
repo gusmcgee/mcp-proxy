@@ -231,6 +231,56 @@ async fn a_code_lasts_a_minute() {
 }
 
 #[tokio::test]
+async fn permissions_that_an_app_names_change_nothing() {
+    let server = TestServer::start(&["garden", "kitchen"]).await;
+    let (proxy, me) = start(&server, &["garden", "kitchen"]).await;
+    let (url, other) = (proxy.profile_url("garden"), proxy.profile_url("kitchen"));
+    let permissions = format!("openid email profile {other}");
+    let mut details = registration("mcp-remote");
+    details["scope"] = json!(permissions);
+    let registered = proxy.register(&details).await;
+    assert_eq!(registered.status, 201, "{registered:?}");
+    let id = registered.message["client_id"].as_str().unwrap().to_owned();
+    let app = SmallApp { id };
+
+    let mut asking = app.ask(&url);
+    let show = async |query: &str| {
+        let path = format!("/api/approval?{query}");
+        let shown = me.api("GET", &path, &Value::Null).await;
+        assert_eq!(shown.status, 200, "{shown:?}");
+        shown.message
+    };
+    let without = show(&asking.query).await;
+    asking.query = format!("{}&{}", asking.query, form(&[("scope", &permissions)]));
+    assert_eq!(show(&asking.query).await, without);
+
+    let code = me.approve(&asking).await;
+    let swapped = proxy
+        .token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", &app.id),
+            ("redirect_uri", RETURNS_TO),
+            ("code", &code),
+            ("code_verifier", &asking.verifier),
+            ("scope", &permissions),
+        ])
+        .await;
+    let first = Tokens::from(&swapped);
+    let renewed = proxy
+        .token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", &app.id),
+            ("refresh_token", &first.renewal),
+            ("scope", &permissions),
+        ])
+        .await;
+    for tokens in [first, Tokens::from(&renewed)] {
+        assert!(opens(&url, &tokens.access).await);
+        assert!(!opens(&other, &tokens.access).await);
+    }
+}
+
+#[tokio::test]
 async fn only_a_whole_request_is_shown() {
     let server = TestServer::start(&["garden", "kitchen"]).await;
     let (proxy, me) = start(&server, &["garden", "kitchen"]).await;
@@ -288,7 +338,6 @@ async fn only_a_whole_request_is_shown() {
         changed("client_id", Some(&format!("{public}/health"))),
         changed("client_id", Some("https://machine.example/app.json")),
         changed("code_challenge_method", Some("plain")),
-        changed("scope", Some("everything")),
     ];
     for resource in [&unknown, public, &elsewhere, &longer, "garden", "\0"] {
         wrong.push(changed("resource", Some(resource)));

@@ -150,10 +150,7 @@ async fn checked(app: &App, query: &str) -> Result<Request, Problem> {
         ));
     }
     let is = |name: &str, value: &str| fields.get(name).is_some_and(|it| it == value);
-    if !is("response_type", "code")
-        || !is("code_challenge_method", "S256")
-        || fields.contains_key("scope")
-    {
+    if !is("response_type", "code") || !is("code_challenge_method", "S256") {
         return Err(cant_be_approved(
             "The app asks for something that isn't offered.",
         ));
