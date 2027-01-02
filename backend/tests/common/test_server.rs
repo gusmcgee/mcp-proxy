@@ -204,6 +204,10 @@ impl TestServer {
         self.set("silent", &json!(false)).await;
     }
 
+    pub async fn answer_after(&self, pause: Duration) {
+        self.set("answer-after", &json!(pause.as_millis())).await;
+    }
+
     pub async fn refuse(&self, methods: &[&str]) {
         self.set("refuse-methods", &json!(methods)).await;
     }

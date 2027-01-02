@@ -16,9 +16,13 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 use time::{Duration, OffsetDateTime};
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{
+    task::JoinHandle,
+    time::{Timeout, timeout},
+};
 
 const A_LIST_IS_OLD_AFTER: Duration = Duration::minutes(1);
+const PATIENCE_OF_LATER_APPS: std::time::Duration = std::time::Duration::from_secs(2);
 
 type Answer = Shared<BoxFuture<'static, Result<(), ErrorData>>>;
 
@@ -27,8 +31,20 @@ pub struct ToolLists(Mutex<HashMap<i64, Reading>>);
 
 #[derive(Default)]
 struct Reading {
-    an_app_has_waited: bool,
+    an_app_waited_for: Option<Answer>,
     last: Option<Question>,
+}
+
+impl Reading {
+    fn first_list(&mut self, app: &Arc<App>, login: Login) -> Answer {
+        match &self.last {
+            Some(last) if last.is_waiting() || last.has_worked() => last.answer.clone(),
+            _ => {
+                let question = Question::ask(app, login);
+                self.last.insert(question).answer.clone()
+            }
+        }
+    }
 }
 
 struct Question {
@@ -61,22 +77,26 @@ impl ToolLists {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         change(all.entry(login).or_default())
     }
-
-    fn an_app_waits_for_the_first_time(&self, login: i64) -> bool {
-        self.with(login, |reading| {
-            !std::mem::replace(&mut reading.an_app_has_waited, true)
-        })
-    }
 }
 
 fn first_list(app: &Arc<App>, login: Login) -> Answer {
-    app.lists.with(login.id, |reading| match &reading.last {
-        Some(last) if last.is_waiting() || last.has_worked() => last.answer.clone(),
-        _ => {
-            let question = Question::ask(app, login);
-            reading.last.insert(question).answer.clone()
-        }
-    })
+    let id = login.id;
+    app.lists.with(id, |reading| reading.first_list(app, login))
+}
+
+fn first_list_if_an_app_should_wait(app: &Arc<App>, login: &Login) -> Option<Timeout<Answer>> {
+    app.lists
+        .with(login.id, |reading| match &reading.an_app_waited_for {
+            None => {
+                let answer = reading.first_list(app, login.clone());
+                reading.an_app_waited_for = Some(answer.clone());
+                Some(timeout(PATIENCE, answer))
+            }
+            Some(answer) if answer.peek().is_none() => {
+                Some(timeout(PATIENCE_OF_LATER_APPS, answer.clone()))
+            }
+            Some(_) => None,
+        })
 }
 
 fn read_in_the_background(app: &Arc<App>, login: Login) {
@@ -137,14 +157,15 @@ pub async fn refresh_old_lists(app: &Arc<App>) -> anyhow::Result<()> {
 pub async fn offered(app: &Arc<App>, profile: &str) -> anyhow::Result<Vec<Tool>> {
     let mut first_lists = Vec::new();
     for login in logins_with_an_old_list(app, Some(profile)).await? {
-        if !login.tools_read && app.lists.an_app_waits_for_the_first_time(login.id) {
-            first_lists.push(first_list(app, login));
+        if !login.tools_read
+            && let Some(list) = first_list_if_an_app_should_wait(app, &login)
+        {
+            first_lists.push(list);
         } else {
             read_in_the_background(app, login);
         }
     }
-    let in_time = timeout(PATIENCE, join_all(first_lists)).await;
-    if in_time.is_err() {
+    if join_all(first_lists).await.iter().any(Result::is_err) {
         tracing::info!(
             "A list of tools goes out without the ones of a server that is still silent."
         );
