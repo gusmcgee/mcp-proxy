@@ -12,8 +12,11 @@ export type Setting = {
   canAskForTheAccount: boolean;
   anyoneListsTools: boolean;
   scopeForSend: string | null;
+  givesSecrets?: boolean;
+  onlyRegisteredScopes?: boolean;
+  refusesToRegisterScope?: string | null;
 };
-type App = { callbacks: string[]; secret?: string };
+type App = { callbacks: string[]; secret?: string; scopes?: string[] };
 type SignIn = { account: string; app: string; scopes: string[]; ended?: boolean };
 type Code = { signIn: SignIn; callback: string; challenge: string; nonce?: string; until: number; used?: boolean };
 type Json = Record<string, unknown>;
@@ -84,9 +87,10 @@ export function signInPages(setting: Setting) {
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: setting.appsRegisterThemselves
-      ? ["none"]
-      : ["client_secret_post", "client_secret_basic"],
+    token_endpoint_auth_methods_supported:
+      setting.appsRegisterThemselves && !setting.givesSecrets
+        ? ["none"]
+        : ["client_secret_post", "client_secret_basic"],
     ...lie.server,
   });
 
@@ -109,9 +113,19 @@ export function signInPages(setting: Setting) {
     };
     if (!Array.isArray(callbacks) || !callbacks.length || !callbacks.every(fine))
       throw new Refused("invalid_redirect_uri");
+    const named = typeof app.scope === "string" ? app.scope.split(" ") : [];
+    if (setting.refusesToRegisterScope && named.includes(setting.refusesToRegisterScope))
+      throw new Refused("insufficient_scope", 403);
     const id = `app-${randomBytes(8).toString("hex")}`;
-    apps.set(id, { callbacks });
-    return { ...app, client_id: id, client_id_issued_at: now(), token_endpoint_auth_method: "none" };
+    const client_secret = setting.givesSecrets ? secret("client-secret") : undefined;
+    apps.set(id, { callbacks, secret: client_secret, scopes: setting.onlyRegisteredScopes ? named : undefined });
+    return {
+      ...app,
+      client_id: id,
+      client_id_issued_at: now(),
+      client_secret,
+      token_endpoint_auth_method: client_secret ? app.token_endpoint_auth_method : "none",
+    };
   }
 
   function back(asks: URLSearchParams, answer: Record<string, string>) {
@@ -127,7 +141,10 @@ export function signInPages(setting: Setting) {
     if (asks.get("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(asks.get("code_challenge") ?? ""))
       return "invalid_request";
     if (asks.get("resource") !== mcp) return "invalid_target";
-    if (asked(asks).some((scope) => !scopes.includes(scope) || scope === lie.refusedScope)) return "invalid_scope";
+    const registered = apps.get(asks.get("client_id")!)?.scopes ?? scopes;
+    const isRefused = (scope: string) =>
+      !scopes.includes(scope) || !registered.includes(scope) || scope === lie.refusedScope;
+    if (asked(asks).some(isRefused)) return "invalid_scope";
   }
   const asked = (asks: URLSearchParams) => (asks.get("scope") ?? "read").split(" ").filter(Boolean);
 
@@ -190,7 +207,8 @@ export function signInPages(setting: Setting) {
       ? Buffer.from(basic, "base64").toString().split(":").map(decodeURIComponent)
       : [form.get("client_id") ?? "", form.get("client_secret") ?? undefined];
     const app = apps.get(id);
-    if (!app || app.secret !== password) throw new Refused("invalid_client", 401);
+    const lacksId = setting.givesSecrets && !form.has("client_id");
+    if (!app || app.secret !== password || lacksId) throw new Refused("invalid_client", 401);
     const grant = form.get("grant_type");
     if (grant !== "authorization_code" && grant !== "refresh_token") throw new Refused("unsupported_grant_type");
     if (form.get("resource") !== mcp) throw new Refused("invalid_target");

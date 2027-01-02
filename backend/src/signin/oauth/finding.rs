@@ -246,8 +246,12 @@ async fn read(
         ),
     ];
     let ways_in = "token_endpoint_auth_methods_supported";
-    let only_in_form =
-        lists(ways_in, "client_secret_post") && !lists(ways_in, "client_secret_basic");
+    let secret_in =
+        match ["client_secret_post", "client_secret_basic"].map(|way| lists(ways_in, way)) {
+            [true, true] => SecretIn::Either,
+            [true, false] => SecretIn::Form,
+            [false, _] => SecretIn::Header,
+        };
     Ok(AuthServer {
         issuer: issuer.to_owned(),
         authorize: opened_in_browser(page, "authorization_endpoint")
@@ -269,11 +273,7 @@ async fn read(
             .map(|(name, _)| (*name).into())
             .collect(),
         needs_secret: !page[ways_in].is_null() && !lists(ways_in, "none"),
-        secret_in: if only_in_form {
-            SecretIn::Form
-        } else {
-            SecretIn::Header
-        },
+        secret_in,
         answered_at_home,
     })
 }

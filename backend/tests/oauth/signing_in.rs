@@ -330,7 +330,14 @@ async fn a_secret_is_sent_the_way_the_server_wants() {
     let at = MadeUp::start().await;
     at.says("/token", &tokens(&at));
     let (id, secret) = ("made:up app", "made-up-key-ü+/:%");
-    for secret_in in [SecretIn::Header, SecretIn::Form] {
+    for (secret_in, registered, in_header) in [
+        (SecretIn::Header, false, true),
+        (SecretIn::Header, true, true),
+        (SecretIn::Form, false, false),
+        (SecretIn::Form, true, false),
+        (SecretIn::Either, false, true),
+        (SecretIn::Either, true, false),
+    ] {
         let found = AuthServer {
             secret_in,
             ..at.found().await
@@ -338,6 +345,7 @@ async fn a_secret_is_sent_the_way_the_server_wants() {
         at.asked();
         let client = Client {
             id: id.into(),
+            registered,
             ..client_at(&at, Some(secret))
         };
         let once = Once::new(found, client, Wanted::default(), url(BACK)).unwrap();
@@ -348,7 +356,7 @@ async fn a_secret_is_sent_the_way_the_server_wants() {
             .get("authorization")
             .map(|header| header.to_str().unwrap());
         let form = form(&asked);
-        if secret_in == SecretIn::Header {
+        if in_header {
             let sent = header.unwrap().strip_prefix("Basic ").unwrap();
             let sent = base64::prelude::BASE64_STANDARD.decode(sent).unwrap();
             assert_eq!(sent, b"made%3Aup+app:made-up-key-%C3%BC%2B%2F%3A%25");

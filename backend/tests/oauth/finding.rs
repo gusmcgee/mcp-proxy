@@ -197,8 +197,9 @@ async fn a_secret_goes_where_the_server_wants_it() {
         (
             json!(["client_secret_post", "client_secret_basic"]),
             true,
-            SecretIn::Header,
+            SecretIn::Either,
         ),
+        (json!(["client_secret_basic"]), true, SecretIn::Header),
         (json!(["none", "client_secret_post"]), false, SecretIn::Form),
         (json!(["private_key_jwt"]), true, SecretIn::Header),
     ] {
