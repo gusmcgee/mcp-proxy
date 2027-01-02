@@ -743,8 +743,8 @@ async fn a_failed_call_is_explained_and_not_repeated() {
     let on_localhost = server.url.replace(&outside().to_string(), "localhost");
     let logins = [("work", &*server.url), ("here", &*on_localhost)];
     let proxy = Proxy::start_with(&setup(&logins)).await;
-    let unanswered =
-        "The login \"work\" didn't answer, so it isn't known whether the call went through.";
+    let unanswered = "The login \"work\" lost the connection to its server before the answer came, \
+                      so it isn't known whether the call went through.";
     let failed = "The login \"work\" got an error from its server instead of an answer (502), \
                   so it isn't known whether the call went through.";
     let unusable = "The login \"work\" got an answer from its server that can't be used, \

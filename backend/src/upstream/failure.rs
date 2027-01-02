@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     api::App,
-    proxy::OWN_PROBLEM,
+    calls::{self, Answers, Failed, Outcome},
     store::{Credential, Login, LoginProblem, Reason},
 };
 use rmcp::{
@@ -13,6 +13,8 @@ use rmcp::{
     transport::{DynamicTransportError, streamable_http_client::StreamableHttpError},
 };
 use std::{error::Error, io, iter::successors};
+
+pub const LOST_THE_CONNECTION: &str = "lost the connection to its server before the answer came";
 
 #[derive(Clone, Debug)]
 pub enum Failure {
@@ -152,16 +154,40 @@ impl Failure {
             Self::NeedsMoreAccess { .. } | Self::Deleted | Self::OwnProblem => return None,
         })
     }
+
+    pub fn reason_for_no_call(&self) -> calls::Reason {
+        use calls::Reason::*;
+        match self {
+            Self::SignIn | Self::Forbidden | Self::ClientId => Refused,
+            Self::NeedsMoreAccess { .. } => MoreAccess,
+            Self::Deleted => NotAllowedAnymore,
+            Self::OwnProblem => OwnProblem,
+            Self::LeadsToAnotherServer | Self::ListTooLong | Self::Unusable => Unusable,
+            Self::LeadsToThisMachine
+            | Self::LeadsNowhere
+            | Self::InvalidCertificate
+            | Self::Unreachable
+            | Self::Silent
+            | Self::ServerError(_)
+            | Self::NothingOnLocalhost { .. } => Unreachable,
+        }
+    }
 }
 
-pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> ErrorData {
+pub async fn explain_failure(
+    app: &App,
+    login: &Login,
+    failure: &Failure,
+    answers: Answers,
+) -> ErrorData {
     if let Some((problem, reason)) = failure.problem() {
         app.report_problem(login, problem, reason).await;
     }
     let (name, logins) = (&login.label, page_of_the_logins(app));
     let unreachable = format!("The server of the login {name:?} can't be reached.");
     let state = state(app);
-    explain(match failure {
+    let effect = answers.effect();
+    let message = match failure {
         Failure::ServerError(status) => format!(
             "The server of the login {name:?} answers with an error{}. \
              The login works again when its server does. {state}",
@@ -204,8 +230,10 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
         Failure::ClientId => format!(
             "The server of the login {name:?} refuses its client ID or secret. Correct them in the dashboard, at {logins}."
         ),
-        Failure::Deleted => format!("The login {name:?} was deleted, so nothing was done."),
-        Failure::OwnProblem => OWN_PROBLEM.to_owned(),
+        Failure::Deleted => {
+            return explain(format!("The login {name:?} was deleted, so {effect}"));
+        }
+        Failure::OwnProblem => return explain(answers.own_problem()),
         Failure::NeedsMoreAccess { .. } => {
             let what_to_do = match login.credential {
                 Credential::SignIn(_) => {
@@ -215,9 +243,9 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
                     format!("A key with more access can be entered in the dashboard, at {logins}.")
                 }
             };
-            format!(
-                "The login {name:?} doesn't have enough access for this, so nothing was done. {what_to_do}"
-            )
+            return explain(format!(
+                "The login {name:?} doesn't have enough access for this, so {effect} {what_to_do}"
+            ));
         }
         Failure::LeadsToAnotherServer => format!(
             "The login {name:?} didn't work, because its address only leads to another one. \
@@ -228,7 +256,8 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
              It can have up to 2 MB on 64 pages. {state}"
         ),
         Failure::Unusable => format!("{} {state}", didnt_work(login)),
-    })
+    };
+    explain(message + &answers.also())
 }
 
 pub fn in_brackets(status: Option<u16>) -> String {
@@ -244,8 +273,11 @@ fn page_of_the_logins(app: &App) -> String {
     format!("{}/logins", app.addresses.dashboard)
 }
 
-pub fn unusable(login: &Login) -> ErrorData {
-    explain(didnt_work(login))
+pub fn unusable(login: &Login, answers: Answers) -> Failed {
+    Failed {
+        told: explain(didnt_work(login) + &answers.also()),
+        outcome: Outcome::NotKnown(calls::Reason::Unusable),
+    }
 }
 
 fn didnt_work(login: &Login) -> String {
@@ -256,27 +288,35 @@ fn didnt_work(login: &Login) -> String {
     )
 }
 
-pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> ErrorData {
-    let what_happened = match failure {
+pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> Failed {
+    let (reason, what_happened) = match failure {
         Failure::ServerError(status) => {
             let status = in_brackets(*status);
-            format!("got an error from its server instead of an answer{status}")
+            let what = format!("got an error from its server instead of an answer{status}");
+            (calls::Reason::ServerError, what)
         }
         _ if matches!(failure.problem(), Some((LoginProblem::NoAnswer, _))) => {
-            "didn't answer".into()
+            (calls::Reason::CutOff, LOST_THE_CONNECTION.into())
         }
-        _ => "got an answer from its server that can't be used".into(),
+        _ => (
+            calls::Reason::Unusable,
+            "got an answer from its server that can't be used".into(),
+        ),
     };
     let mut state_if_saved = String::new();
     if let Some((problem @ LoginProblem::NoAnswer, reason)) = failure.problem() {
         app.report_problem(login, problem, reason).await;
         state_if_saved = format!(" {}", state(app));
     }
-    explain(format!(
+    let told = explain(format!(
         "The login {:?} {what_happened}, so it isn't known whether the call went through. \
          Check that before you try again.{state_if_saved}",
         login.label,
-    ))
+    ));
+    Failed {
+        told,
+        outcome: Outcome::NotKnown(reason),
+    }
 }
 
 fn explain(message: String) -> ErrorData {

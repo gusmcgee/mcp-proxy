@@ -230,7 +230,7 @@ const WAYS_TO_FORBID_A_CALL: [(&str, &str); 4] = [
     (
         "delete from logins where label = 'LOGIN';
          update logins set label = 'LOGIN' where label = 'spare-LOGIN'",
-        "was deleted, so nothing was done",
+        "was deleted, so",
     ),
 ];
 
@@ -353,13 +353,20 @@ async fn a_yes_only_reaches_the_login_that_asked() {
             assert!(deleted(&end.message), "{call:?}: {end:?}");
             assert!(deleted(&older_end), "{call:?}: {older_end}");
         } else {
+            let (so, advice) = if *questions == 1 {
+                ("so your answer wasn't passed on.", " Call the tool again.")
+            } else {
+                let unknown = "so your answer wasn't passed on, and it isn't known whether the call went through. \
+                               Check that before you try again.";
+                (unknown, "")
+            };
             let expected = format!(
-                "The login {:?} was changed or replaced after it asked, so nothing was done. Call the tool again.",
+                "The login {:?} was changed or replaced after it asked, {so}{advice}",
                 call.login
             );
             assert_eq!(end.message["error"]["message"], expected, "{change}: {end:?}");
             let expected = match *change {
-                "replaced" => format!("The login {:?} was deleted, so nothing was done.", call.login),
+                "replaced" => format!("The login {:?} was deleted, {so}", call.login),
                 _ => expected,
             };
             assert_eq!(older_end["error"]["message"], expected, "{change}: {older_end}");
@@ -685,12 +692,12 @@ impl ScriptedServer {
         server
     }
 
-    fn hold(&self, query: &str, method: &str) {
+    pub fn hold(&self, query: &str, method: &str) {
         let request = [query, method].map(str::to_owned);
         self.held.lock().unwrap().insert(request, false);
     }
 
-    async fn change_while_held(&self, query: &str, method: &str, change: impl FnOnce()) {
+    pub async fn change_while_held(&self, query: &str, method: &str, change: impl FnOnce()) {
         let request = [query, method].map(str::to_owned);
         let has_arrived = || self.held.lock().unwrap()[&request];
         wait_for("The held request", async || has_arrived().then_some(())).await;

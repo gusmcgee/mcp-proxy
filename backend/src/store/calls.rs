@@ -1,6 +1,6 @@
 use super::Store;
 use crate::{
-    calls::{NewCall, Outcome},
+    calls::{NewCall, Outcome, Reason},
     clock,
 };
 use std::time::Duration;
@@ -33,10 +33,11 @@ impl Store {
         took: Duration,
         outcome: Outcome,
     ) -> anyhow::Result<()> {
-        sqlx::query("update calls set took_ms = $2, outcome = $3 where id = $1")
+        sqlx::query("update calls set took_ms = $2, outcome = $3, reason = $4 where id = $1")
             .bind(id)
             .bind(i64::try_from(took.as_millis())?)
-            .bind(outcome)
+            .bind(outcome.name())
+            .bind(outcome.reason())
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -51,8 +52,10 @@ impl Store {
     }
 
     pub(crate) async fn end_calls_of_the_last_run(&self) -> anyhow::Result<()> {
-        sqlx::query("update calls set outcome = $1, reason = 'app_ended' where outcome is null")
-            .bind(Outcome::NotKnown)
+        let outcome = Outcome::NotKnown(Reason::AppEnded);
+        sqlx::query("update calls set outcome = $1, reason = $2 where outcome is null")
+            .bind(outcome.name())
+            .bind(outcome.reason())
             .execute(&self.pool)
             .await?;
         Ok(())

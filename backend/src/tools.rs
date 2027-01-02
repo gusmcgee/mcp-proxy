@@ -1,5 +1,6 @@
 use crate::{
     api::App,
+    calls::Answers,
     clock,
     proxy::failed_before_any_call,
     signin::access::Access,
@@ -137,7 +138,7 @@ async fn read_and_save(app: Arc<App>, login: Login) -> Result<(), ErrorData> {
                 let (problem, reason) = (LoginProblem::OldList, Reason::ListNeedsAccess);
                 app.report_problem(&login, problem, Some(reason)).await;
             }
-            return Err(explain_failure(&app, &login, &failure).await);
+            return Err(explain_failure(&app, &login, &failure, Answers::default()).await);
         }
     };
     let saved = app

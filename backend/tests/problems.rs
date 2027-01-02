@@ -105,6 +105,11 @@ impl MoodyServer {
                 let answer = json!({ "jsonrpc": "2.0", "id": message["id"], "error": error });
                 return Json(answer).into_response();
             }
+            "says no to nobody" => {
+                let error = json!({ "code": -32600, "message": "What was that?" });
+                let answer = json!({ "jsonrpc": "2.0", "id": null, "error": error });
+                return (StatusCode::BAD_REQUEST, Json(answer)).into_response();
+            }
             "restarts and answers 404" if kind == Method::GET => {
                 return StatusCode::NOT_FOUND.into_response();
             }
@@ -186,16 +191,14 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
              Check that before you try again.{state}"
         )
     };
-    let unanswered = unknown("didn't answer", &format!(" {state}"));
+    let lost = "lost the connection to its server before the answer came";
+    let unanswered = unknown(lost, &format!(" {state}"));
     let got_an_error = unknown(
         "got an error from its server instead of an answer (503)",
         &format!(" {state}"),
     );
     let got_nonsense = unknown("got an answer from its server that can't be used", "");
-    let broke_off = unknown(
-        "lost the connection to its server before the answer came",
-        "",
-    );
+    let broke_off = unknown(lost, "");
     let unreachable = format!(
         "The server of the login \"work\" can't be reached. The login works again when its server does. {state}"
     );
