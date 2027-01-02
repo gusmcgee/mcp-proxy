@@ -38,7 +38,17 @@ pub async fn call(
     let mut call = CallToolRequestParams::new(route.name_on_server);
     call.arguments = request.arguments;
     call.input_responses = request.input_responses;
-    call.request_state = request.request_state;
+    let mut asked_by = None;
+    if let Some(state) = request.request_state {
+        let (asker, state) = without_asker(&state);
+        asked_by = Some(asker);
+        call.request_state = state;
+    } else if call.input_responses.is_some() {
+        return Err(explain(
+            &route.login,
+            "got an answer without the `requestState` that came with its question",
+        ));
+    }
     let app_asks_and_calls_again = context
         .protocol_version()
         .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
@@ -63,7 +73,13 @@ pub async fn call(
                 Some(connection) => connection,
                 None => connection.insert(connect(app, access.login(), route.wants_headers).await?),
             };
-            check_it_is_still_allowed(app, login, &request.name, &context).await?;
+            let now = still_allowed(app, login, &request.name, &context).await?;
+            if asked_by
+                .as_ref()
+                .is_some_and(|before| *before != asker(&now))
+            {
+                return Err(asked_by_another(login).into());
+            }
             send_once(app, connection, login, call.clone(), shows_forms).await
         };
         let answer = match sent.await {
@@ -87,7 +103,9 @@ pub async fn call(
         if !forms.is_empty() && !shows_forms {
             return Err(cant_show(login));
         }
+        let asker = asker(access.login());
         if app_asks_and_calls_again {
+            wanted.request_state = Some(with_asker(&asker, wanted.request_state));
             return Ok(wanted.into());
         }
         if forms.is_empty() {
@@ -101,15 +119,34 @@ pub async fn call(
             call.input_responses = Some(ask_in_older_app(forms, login, &context).await?);
         }
         call.request_state = wanted.request_state;
+        asked_by = Some(asker);
     }
 }
 
-async fn check_it_is_still_allowed(
+fn asker(login: &Login) -> String {
+    format!("{}-{}", login.id, login.access_version)
+}
+
+fn with_asker(asker: &str, state: Option<String>) -> String {
+    match state {
+        Some(state) => format!("{asker}.{state}"),
+        None => asker.to_owned(),
+    }
+}
+
+fn without_asker(state: &str) -> (String, Option<String>) {
+    match state.split_once('.') {
+        Some((asker, state)) => (asker.to_owned(), Some(state.to_owned())),
+        None => (state.to_owned(), None),
+    }
+}
+
+async fn still_allowed(
     app: &Arc<App>,
     login: &Login,
     tool: &str,
     context: &RequestContext<RoleServer>,
-) -> Result<(), NoResult> {
+) -> Result<Login, NoResult> {
     let lets_in = app.store.still_lets_in(found_by_the_check(context)?).await;
     if !lets_in.map_err(failed_before_any_call)? {
         let message = "This app was disconnected, so nothing was done.";
@@ -117,7 +154,7 @@ async fn check_it_is_still_allowed(
     }
     let now = tools::find(app, profile(context)?, tool).await?;
     if now.login.id == login.id {
-        Ok(())
+        Ok(now.login)
     } else {
         Err(Failure::Deleted.into())
     }
@@ -278,8 +315,23 @@ fn not_a_form(login: &Login) -> ErrorData {
     )
 }
 
+fn asked_by_another(login: &Login) -> ErrorData {
+    explain_and_advise(
+        login,
+        "was changed or replaced after it asked",
+        " Call the tool again.",
+    )
+}
+
 fn explain(login: &Login, what: &str) -> ErrorData {
-    let message = format!("The login {:?} {what}, so nothing was done.", login.label);
+    explain_and_advise(login, what, "")
+}
+
+fn explain_and_advise(login: &Login, what: &str, advice: &str) -> ErrorData {
+    let message = format!(
+        "The login {:?} {what}, so nothing was done.{advice}",
+        login.label
+    );
     tracing::warn!("{message}");
     ErrorData::internal_error(message, None)
 }
