@@ -192,6 +192,10 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         &format!(" {state}"),
     );
     let got_nonsense = unknown("got an answer from its server that can't be used", "");
+    let broke_off = unknown(
+        "lost the connection to its server before the answer came",
+        "",
+    );
     let unreachable = format!(
         "The server of the login \"work\" can't be reached. The login works again when its server does. {state}"
     );
@@ -237,6 +241,8 @@ async fn a_problem_is_named_and_lasts_until_a_call_works() {
         ("is busy", "works", Some(&got_an_error), Some(&error)),
         ("ends early", "works", Some(&unanswered), Some(&silent)),
         ("cuts off", "works", Some(&unanswered), Some(&silent)),
+        ("restarts and answers 404", "works", Some(&broke_off), stays),
+        ("restarts and answers 400", "works", Some(&broke_off), stays),
         ("isn't there", "works", Some(&got_nonsense), stays),
         ("talks nonsense", "works", Some(&got_nonsense), stays),
         ("leads elsewhere", "works", Some(&got_nonsense), stays),

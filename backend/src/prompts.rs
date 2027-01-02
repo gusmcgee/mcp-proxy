@@ -270,9 +270,7 @@ async fn send_once(
                 cant_show(login)
             }
         }
-        Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => {
-            unanswered(app, login, &Failure::Unreachable).await
-        }
+        Err(ServiceError::McpError(error)) if is_from_rmcp(&error) => lost_the_connection(login),
         Err(ServiceError::McpError(error)) => error,
         Err(ServiceError::TransportSend(error)) if never_connected(&error) => {
             return Err(NoResult::NotDone(error.into()));
@@ -388,6 +386,16 @@ fn asked_by_another(login: &Login) -> ErrorData {
         "was changed or replaced after it asked",
         " Call the tool again.",
     )
+}
+
+fn lost_the_connection(login: &Login) -> ErrorData {
+    let message = format!(
+        "The login {:?} lost the connection to its server before the answer came, \
+         so it isn't known whether the call went through. Check that before you try again.",
+        login.label
+    );
+    tracing::warn!("{message}");
+    ErrorData::internal_error(message, None)
 }
 
 fn said_nothing(login: &Login) -> ErrorData {
