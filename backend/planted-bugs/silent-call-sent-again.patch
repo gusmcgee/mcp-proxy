@@ -1,4 +1,4 @@
-Must fail: a_silent_call_ends
+Must fail: nothing_gets_mixed_up_when_servers_and_the_proxy_fail
 diff --git a/backend/src/prompts.rs b/backend/src/prompts.rs
 index c955eac..37fee33 100644
 --- a/backend/src/prompts.rs

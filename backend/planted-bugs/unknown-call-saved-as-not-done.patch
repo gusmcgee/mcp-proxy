@@ -1,4 +1,4 @@
-Must fail: a_failed_call_is_on_the_dashboard
+Must fail: a_row_says_who_called_what_when_and_how_long
 diff --git a/backend/src/prompts.rs b/backend/src/prompts.rs
 index 51d4a4e..409b62c 100644
 --- a/backend/src/prompts.rs

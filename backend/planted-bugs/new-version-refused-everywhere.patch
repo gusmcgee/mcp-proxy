@@ -1,4 +1,4 @@
-Must fail: old_and_new_servers_share_a_profile
+Must fail: calls_work_while_a_server_changes_its_version
 diff --git a/backend/src/proxy.rs b/backend/src/proxy.rs
 index 9be2909..2d368ec 100644
 --- a/backend/src/proxy.rs
