@@ -317,7 +317,7 @@ fn with_client(
     let mut form = form_urlencoded::Serializer::new(String::new());
     form.extend_pairs(fields)
         .append_pair("resource", &at.resource);
-    let in_header = match at.secret_in {
+    let in_header = match client.secret_in.unwrap_or(at.secret_in) {
         SecretIn::Header => true,
         SecretIn::Form => false,
         SecretIn::Either => !client.registered,

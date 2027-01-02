@@ -23,6 +23,7 @@ pub fn client_at(at: &MadeUp, secret: Option<&str>) -> Client {
         id: at.own("app"),
         secret: secret.map(Into::into),
         registered: false,
+        secret_in: None,
     }
 }
 
@@ -70,7 +71,7 @@ fn pairs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-async fn signed_in(at: &MadeUp, once: &Once) -> Result<SignIn, Wrong> {
+pub async fn signed_in(at: &MadeUp, once: &Once) -> Result<SignIn, Wrong> {
     exchange(&at.clients, &at.server(), once, &code(at, None)).await
 }
 

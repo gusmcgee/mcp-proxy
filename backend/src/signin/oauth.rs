@@ -60,6 +60,8 @@ pub struct Client {
     #[serde(serialize_with = "access::exposed_if_any")]
     pub secret: Option<SecretString>,
     pub registered: bool,
+    #[serde(default)]
+    pub secret_in: Option<SecretIn>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -127,6 +129,11 @@ pub async fn register(
                 .filter(|_| answer["token_endpoint_auth_method"] != "none")
                 .map(Into::into),
             registered: true,
+            secret_in: match text(&answer, "token_endpoint_auth_method") {
+                Some("client_secret_basic") => Some(SecretIn::Header),
+                Some("client_secret_post") => Some(SecretIn::Form),
+                _ => None,
+            },
         }),
         _ => Err(CANT_REGISTER),
     }

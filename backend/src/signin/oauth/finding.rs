@@ -2,7 +2,7 @@ use super::{
     AuthServer, LONGEST_WAIT, Said, SecretIn, Wrong, allowed, ask, challenge::parameter,
     is_only_for_now, texts,
 };
-use crate::upstream::Clients;
+use crate::upstream::{Clients, is_localhost};
 use axum::http::{
     HeaderMap, StatusCode,
     header::{ACCEPT, CONTENT_TYPE},
@@ -129,7 +129,7 @@ fn on_the_same_host(address: &Url, path: &str) -> Url {
 fn is_part_of(server: &Url, resource: &Url) -> bool {
     let parent = resource.path().trim_end_matches('/');
     let rest = server.path().strip_prefix(parent);
-    resource.origin() == server.origin()
+    with_one_name_for_localhost(resource).origin() == with_one_name_for_localhost(server).origin()
         && resource.fragment().is_none()
         && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
@@ -280,9 +280,21 @@ async fn read(
 }
 
 fn is_same_issuer(said: &str, asked_for: &str) -> bool {
-    let is_only_a_host = Url::parse(said).is_ok_and(|said| said.path() == "/");
+    let addresses = [said, asked_for].map(|one| Url::parse(one).ok());
+    let is_only_a_host = (addresses[0].as_ref()).is_some_and(|said| said.path() == "/");
     let [shorter, asked_shorter] = [said, asked_for].map(|one| one.trim_end_matches('/'));
-    said == asked_for || (is_only_a_host && shorter == asked_shorter)
+    let names_localhost_differently = matches!(&addresses, [Some(said), Some(asked_for)]
+        if said.host() != asked_for.host()
+            && with_one_name_for_localhost(said) == with_one_name_for_localhost(asked_for));
+    said == asked_for || (is_only_a_host && shorter == asked_shorter) || names_localhost_differently
+}
+
+fn with_one_name_for_localhost(address: &Url) -> Url {
+    let mut address = address.clone();
+    if is_localhost(&address) {
+        address.set_host(Some("localhost")).ok();
+    }
+    address
 }
 
 struct Page {

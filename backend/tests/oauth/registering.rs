@@ -104,6 +104,43 @@ async fn a_server_that_wants_secrets_gives_one() {
 }
 
 #[tokio::test]
+async fn a_registered_secret_is_sent_as_the_answer_says() {
+    let at = MadeUp::start().await;
+    at.says("/token", &signing_in::tokens(&at));
+    let (basic, post) = ("client_secret_basic", "client_secret_post");
+    for (published, answered, in_header) in [
+        (json!(null), json!(post), false),
+        (json!([basic]), json!(post), false),
+        (json!([post]), json!(basic), true),
+        (json!([basic, post]), json!(basic), true),
+        (json!([post]), json!(null), false),
+        (json!([basic]), json!("something_new"), true),
+    ] {
+        let mut page = at.about_sign_in();
+        page["token_endpoint_auth_methods_supported"] = published.clone();
+        at.says(OAUTH, &page);
+        let answer = json!({
+            "client_id": "app",
+            "client_secret": at.key("secret"),
+            "token_endpoint_auth_method": answered,
+        });
+        at.says("/register", &answer);
+        let client = register_at(&at, BACK).await.unwrap();
+        let once = Once::new(at.found().await, client, Wanted::default(), url(BACK)).unwrap();
+        at.asked();
+        signing_in::signed_in(&at, &once).await.unwrap();
+        let asked = at.asked().pop().unwrap();
+        let is_in_header = asked.headers.contains_key("authorization");
+        let is_in_form = asked.body.contains("client_secret=");
+        assert_eq!(
+            (is_in_header, is_in_form),
+            (in_header, !in_header),
+            "{published} {answered}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn it_registers_only_where_the_server_may_lead() {
     let at = MadeUp::start().await;
     at.says("/register", &json!({ "client_id": at.own("app") }));
