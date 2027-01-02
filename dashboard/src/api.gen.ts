@@ -160,7 +160,7 @@ export type ProfileLogin = {
   problem: LoginProblem | null;
 };
 
-export type Reason = "server_error" | "nothing_on_localhost" | "forwarder_gone" | "invalid_certificate" | "bad_address" | "bad_answers" | "leads_elsewhere" | "list_too_long" | "list_needs_access" | "refused_list";
+export type Reason = "server_error" | "nothing_on_localhost" | "forwarder_gone" | "sign_in_silent" | "invalid_certificate" | "bad_address" | "bad_answers" | "leads_elsewhere" | "list_too_long" | "list_needs_access" | "refused_list";
 
 export type Refusal = {
   error: string;

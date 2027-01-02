@@ -67,6 +67,7 @@ pub enum Reason {
     ServerError,
     NothingOnLocalhost,
     ForwarderGone,
+    SignInSilent,
     InvalidCertificate,
     BadAddress,
     BadAnswers,
@@ -93,8 +94,8 @@ impl SavedProblem {
             (
                 Some(NoAnswer),
                 Some(
-                    ServerError | NothingOnLocalhost | ForwarderGone | InvalidCertificate
-                    | BadAddress,
+                    ServerError | NothingOnLocalhost | ForwarderGone | SignInSilent
+                    | InvalidCertificate | BadAddress,
                 ),
             ) => NoAnswer,
             (Some(SignIn), Some(RefusedList)) => SignIn,

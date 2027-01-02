@@ -233,6 +233,7 @@ pub async fn exchange(
         ("code_verifier", &once.verifier),
     ];
     let answer = ask_for_access(clients, server, at, &once.client, &form).await?;
+    let answer = answer.ok_or(Wrong::NoAnswer)?;
     let tokens = tokens(&answer).ok_or(NO_ACCESS)?;
     let access = tokens.access.expose_secret();
     let account = who_signed_in(clients, server, once, &answer, access).await?;
@@ -247,18 +248,38 @@ pub async fn exchange(
     })
 }
 
-pub async fn renew(clients: &Clients, server: &Url, now: &SignIn) -> Result<Tokens, Wrong> {
+#[derive(Clone, Debug)]
+pub struct NewAccess {
+    pub tokens: Tokens,
+    server: AuthServer,
+}
+
+impl NewAccess {
+    pub fn replaces_the_old_in(self, sign_in: &mut SignIn) {
+        sign_in.tokens = self.tokens;
+        sign_in.server = self.server;
+    }
+}
+
+pub async fn renew(clients: &Clients, server: &Url, now: &SignIn) -> Result<NewAccess, Wrong> {
     let old = now.tokens.refresh.as_ref().ok_or(Wrong::Ended)?;
     let form = [
         ("grant_type", "refresh_token"),
         ("refresh_token", old.expose_secret()),
     ];
-    let at = where_to_renew(clients, server, &now.server).await?;
-    let answer = ask_for_access(clients, server, &at, &now.client, &form).await?;
-    let new = tokens(&answer).ok_or(Wrong::Ended)?;
-    Ok(Tokens {
-        refresh: new.refresh.or_else(|| Some(old.clone())),
-        ..new
+    let mut at = where_to_renew(clients, server, &now.server).await?;
+    let mut answer = ask_for_access(clients, server, &at, &now.client, &form).await?;
+    if answer.is_none() {
+        at = where_it_moved(clients, server, &at).await?;
+        answer = ask_for_access(clients, server, &at, &now.client, &form).await?;
+    }
+    let new = tokens(&answer.ok_or(Wrong::NoAnswer)?).ok_or(Wrong::Ended)?;
+    Ok(NewAccess {
+        tokens: Tokens {
+            refresh: new.refresh.or_else(|| Some(old.clone())),
+            ..new
+        },
+        server: at,
     })
 }
 
@@ -272,8 +293,27 @@ async fn where_to_renew(
         return Ok(saved.clone());
     };
     let now = discover(clients, server).await?;
-    now.filter(|now| now.issuer == saved.issuer)
+    now.and_then(|now| gives_access_at_the_address_of(now, saved))
         .ok_or(not_allowed)
+}
+
+async fn where_it_moved(
+    clients: &Clients,
+    server: &Url,
+    saved: &AuthServer,
+) -> Result<AuthServer, Wrong> {
+    let now = discover(clients, server).await.ok().flatten();
+    let now = now.filter(|now| now.issuer != saved.issuer || now.token != saved.token);
+    gives_access_at_the_address_of(now.ok_or(Wrong::NoAnswer)?, saved).ok_or(Wrong::Ended)
+}
+
+fn gives_access_at_the_address_of(now: AuthServer, saved: &AuthServer) -> Option<AuthServer> {
+    (now.issuer == saved.issuer).then(|| AuthServer {
+        token: now.token,
+        secret_in: now.secret_in,
+        answered_at_home: now.answered_at_home,
+        ..saved.clone()
+    })
 }
 
 async fn ask_for_access(
@@ -282,7 +322,7 @@ async fn ask_for_access(
     at: &AuthServer,
     client: &Client,
     fields: &[(&str, &str)],
-) -> Result<Value, Wrong> {
+) -> Result<Option<Value>, Wrong> {
     let request = allowed(clients, server, at.answered_at_home, &at.token)
         .await?
         .post(at.token.clone());
@@ -297,13 +337,19 @@ async fn ask_for_access(
         StatusCode::UNAUTHORIZED,
         StatusCode::FORBIDDEN,
     ];
+    let isnt_here = [
+        StatusCode::NOT_FOUND,
+        StatusCode::METHOD_NOT_ALLOWED,
+        StatusCode::GONE,
+    ];
     match text(&answer, "error") {
         Some(error) if ONLY_FOR_NOW.contains(&error) => Err(Wrong::NoAnswer),
         Some("invalid_client") if !client.registered => Err(Wrong::ClientId),
         Some("invalid_scope") => Err(Wrong::Permissions),
         Some(_) => Err(Wrong::Ended),
-        None if status.is_success() && answer.is_object() => Ok(answer),
+        None if status.is_success() && answer.is_object() => Ok(Some(answer)),
         None if refuses.contains(&status) => Err(Wrong::Ended),
+        None if status.is_redirection() || isnt_here.contains(&status) => Ok(None),
         None => Err(Wrong::NoAnswer),
     }
 }

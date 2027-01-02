@@ -267,6 +267,8 @@ const DATABASE_THAT_REFUSES_NEW_ACCESS: &str = "
     create trigger refuse before update of sign_in_encrypted on logins
       for each row execute function refuse()";
 
+const ONLY_THE_SIGN_IN: &str = "The server that gives out the access of the login \"work\" doesn't answer. The login works again when it does.";
+
 impl Setup {
     async fn both_wait_an_hour(&self) {
         self.server.wait(3601).await;
@@ -295,15 +297,23 @@ impl Setup {
         .await
     }
 
+    async fn why_no_answer(&self, login: &str) -> [String; 2] {
+        let login = self.shown(login).await;
+        ["problem", "reason"].map(|it| login[it].as_str().unwrap_or_default().to_owned())
+    }
+
     async fn problem_of(&self, login: &str) -> Value {
+        self.shown(login).await["problem"].clone()
+    }
+
+    async fn shown(&self, login: &str) -> Value {
         let logins = self
             .me
             .api("GET", "/api/logins", &Value::Null)
             .await
             .message;
         let mut logins = logins.as_array().unwrap().iter();
-        let login = logins.find(|it| it["name"] == login).unwrap();
-        login["problem"].clone()
+        logins.find(|it| it["name"] == login).unwrap().clone()
     }
 }
 
@@ -400,7 +410,7 @@ async fn a_sign_in_server_that_is_down_costs_one_wait_and_ends_nothing() {
     };
     for reply in tokio::join!(replies, goes_down).0 {
         assert!(!says_to_sign_in(&reply, "work"));
-        assert!(why(&reply).contains("can't be reached"), "{reply:?}");
+        assert!(why(&reply).contains(ONLY_THE_SIGN_IN), "{reply:?}");
     }
     assert_eq!(it.server.renewals().await, 1);
     assert_eq!(it.problem_of("work").await, "no_answer");
@@ -801,11 +811,46 @@ async fn a_slow_renewal_fails_its_call_and_keeps_the_login() {
     it.both_wait_an_hour().await;
     it.server.hold_renewals().await;
     let slow = it.search("work", "slow").await;
-    assert!(why(&slow).contains("can't be reached"), "{slow:?}");
+    assert!(why(&slow).contains(ONLY_THE_SIGN_IN), "{slow:?}");
+    assert_eq!(
+        it.why_no_answer("work").await,
+        ["no_answer", "sign_in_silent"]
+    );
     it.server.release_renewals().await;
     let after = it.search("work", "after").await;
     assert!(after.worked(), "{after:?}");
     assert_eq!(it.server.renewals().await, 1);
+    assert_eq!(it.problem_of("work").await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_server_that_gives_out_its_own_access_is_the_one_that_is_down() {
+    let it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let mut own = saved(&it.store, work).await;
+    own.server.token = it.server.url().parse().unwrap();
+    replace(&it.store, work, &own).await;
+    it.both_wait_an_hour().await;
+    it.server.mcp.go_down();
+    let down = it.search("work", "down").await;
+    assert!(why(&down).contains("can't be reached"), "{down:?}");
+    assert_eq!(it.why_no_answer("work").await, ["no_answer", ""]);
+    it.server.mcp.come_back();
+}
+
+#[tokio::test]
+async fn a_moved_sign_in_is_saved_with_the_new_access() {
+    let it = Setup::start(Habits::default()).await;
+    let work = it.add("work", "work").await;
+    let moved = json!({ "givesAccessAt": "/moved" });
+    it.server.lie(moved).await;
+    for hour in 1..=2 {
+        it.both_wait_an_hour().await;
+        assert!(it.search("work", &hour.to_string()).await.worked());
+        assert_eq!(it.server.renewals().await, hour);
+    }
+    let now = saved(&it.store, work).await;
+    assert_eq!(now.server.token.path(), "/moved");
 }
 
 #[tokio::test]

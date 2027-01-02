@@ -28,6 +28,8 @@ function why({ problem, reason, kind, server, tools_from }: Login): ReactNode {
           The proxy's part for localhost isn't running. <code>docker compose ps --all</code> shows it.
         </>
       );
+    case "sign_in_silent":
+      return "The server that gives out its access doesn't answer. The login works again when it does.";
     case "invalid_certificate":
       return "The certificate of its server isn't valid, so nothing is sent to it.";
     case "bad_address":

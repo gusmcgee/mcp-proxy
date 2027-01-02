@@ -28,6 +28,7 @@ pub enum Failure {
     ServerError(Option<u16>),
     NothingOnLocalhost { port: u16 },
     ForwarderGone,
+    SignInSilent,
     SignIn,
     Forbidden,
     ClientId,
@@ -178,6 +179,7 @@ impl Failure {
             Self::ServerError(_) => (NoAnswer, Some(ServerError)),
             Self::NothingOnLocalhost { .. } => (NoAnswer, Some(NothingOnLocalhost)),
             Self::ForwarderGone => (NoAnswer, Some(ForwarderGone)),
+            Self::SignInSilent => (NoAnswer, Some(SignInSilent)),
             Self::InvalidCertificate => (NoAnswer, Some(InvalidCertificate)),
             Self::LeadsToThisMachine | Self::LeadsNowhere => (NoAnswer, Some(BadAddress)),
             Self::LeadsToAnotherServer => (Unusable, Some(LeadsElsewhere)),
@@ -216,7 +218,8 @@ impl Failure {
             | Self::Silent
             | Self::ServerError(_)
             | Self::NothingOnLocalhost { .. }
-            | Self::ForwarderGone => Unreachable,
+            | Self::ForwarderGone
+            | Self::SignInSilent => Unreachable,
         }
     }
 }
@@ -258,6 +261,10 @@ fn explanation(app: &App, login: &Login, failure: &Failure, answers: Answers) ->
             format!("{unreachable} {} {state}", nothing_answers(*port))
         }
         Failure::ForwarderGone => format!("{unreachable} {FORWARDER_GONE} {state}"),
+        Failure::SignInSilent => format!(
+            "The server that gives out the access of the login {name:?} doesn't answer. \
+             The login works again when it does. {state}"
+        ),
         Failure::LeadsToThisMachine => format!(
             "{unreachable} Its address leads to the computer that the proxy runs on. \
              Add it again by its localhost address in the dashboard, at {logins}."

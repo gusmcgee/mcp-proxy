@@ -298,7 +298,7 @@ async fn everything_that_was_agreed_is_kept() {
         at.asked();
 
         let renewed = renew(&at.clients, &at.server(), &found).await.unwrap();
-        assert!(renewed.ends_at.unwrap() > clock::now() + Duration::minutes(59));
+        assert!(renewed.tokens.ends_at.unwrap() > clock::now() + Duration::minutes(59));
         let asked = at.asked().pop().unwrap();
         let both = format!("{}:{}", at.own("app"), at.key("secret"));
         let both = base64::prelude::BASE64_STANDARD.encode(both);

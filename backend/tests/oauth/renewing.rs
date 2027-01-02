@@ -46,7 +46,7 @@ async fn a_renewal_keeps_what_the_answer_leaves_out() {
         page["refresh_token"] = new.into();
         page["error"] = "".into();
         at.says("/token", &page);
-        let renewed = renew(&at.clients, &at.server(), &now).await.unwrap();
+        let renewed = renew(&at.clients, &at.server(), &now).await.unwrap().tokens;
         assert_eq!(renewed.access.expose_secret(), at.key("access"));
         assert_eq!(renewed.refresh.unwrap().expose_secret(), kept);
         assert_eq!(renewed.ends_at, None);
@@ -130,6 +130,92 @@ async fn a_server_that_is_down_doesnt_end_a_login() {
     let found = renew(&at.clients, &at.server(), &now).await;
     assert_eq!(found.unwrap_err(), Wrong::Ended);
     assert!(at.asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_renewal_finds_where_the_same_sign_in_moved() {
+    let at = MadeUp::start().await;
+    let old = sign_in(&at).await;
+    let location = at.url("/redirected");
+    let mut about = at.about_sign_in();
+    about["token_endpoint"] = at.url("/moved").into();
+    about["scopes_supported"] = json!(["openid"]);
+    at.says(OAUTH, &about);
+    at.says("/moved", &tokens(&at));
+    for status in [404, 405, 410, 301, 307, 308] {
+        at.answers_with("/token", status, &[(LOCATION, &location)], "");
+        let mut now = old.clone();
+        for first_asked in ["/token", "/moved"] {
+            let renewed = renew(&at.clients, &at.server(), &now).await.unwrap();
+            renewed.replaces_the_old_in(&mut now);
+            let looked_at = at.looked_at();
+            assert_eq!(looked_at[0], first_asked, "{status}");
+            assert_eq!(looked_at.last().unwrap(), "/moved", "{status}");
+            let asked = looked_at.iter().filter(|path| *path == first_asked);
+            assert_eq!(asked.count(), 1, "{status}");
+            assert!(!looked_at.contains(&"/redirected".into()), "{status}");
+        }
+        assert_eq!(now.tokens.access.expose_secret(), at.key("access"));
+        let expected = AuthServer {
+            token: url(&at.url("/moved")),
+            ..old.server.clone()
+        };
+        assert_eq!(now.server, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_renewal_looks_elsewhere_only_if_the_address_is_wrong() {
+    let at = MadeUp::start().await;
+    let now = sign_in(&at).await;
+    let mut about = at.about_sign_in();
+    about["token_endpoint"] = at.url("/moved").into();
+    at.says("/moved", &tokens(&at));
+    for (status, publishes, expected) in [
+        (503, &about, Wrong::NoAnswer),
+        (429, &about, Wrong::NoAnswer),
+        (200, &about, Wrong::NoAnswer),
+        (400, &about, Wrong::Ended),
+        (404, &at.about_sign_in(), Wrong::NoAnswer),
+        (404, &json!({}), Wrong::NoAnswer),
+    ] {
+        at.says(OAUTH, publishes);
+        at.answers("/token", status, "");
+        at.asked();
+        let renewed = renew(&at.clients, &at.server(), &now).await;
+        assert_eq!(renewed.unwrap_err(), expected, "{status}");
+        let looked_at = at.looked_at();
+        let asked = looked_at.iter().filter(|path| *path == "/token");
+        assert_eq!(asked.count(), 1, "{status}");
+        assert!(!looked_at.contains(&"/moved".into()), "{status}");
+        assert_eq!(looked_at.len() > 1, status == 404, "{looked_at:?}");
+    }
+}
+
+#[tokio::test]
+async fn another_sign_in_server_never_gets_the_old_ones_renewal() {
+    let at = MadeUp::start().await;
+    let now = sign_in(&at).await;
+    at.answers("/token", 404, "");
+    let mut server = at.about_server();
+    server["authorization_servers"] = json!([at.url("/other")]);
+    at.says(&at.about(), &server);
+    let mut other = at.about_sign_in();
+    other["issuer"] = at.url("/other").into();
+    for token in ["/other/token", "/token"] {
+        other["token_endpoint"] = at.url(token).into();
+        at.says(&format!("{OAUTH}/other"), &other);
+        at.says("/other/token", &tokens(&at));
+        at.asked();
+        let renewed = renew(&at.clients, &at.server(), &now).await;
+        assert_eq!(renewed.unwrap_err(), Wrong::Ended, "{token}");
+        let sent = at.asked().into_iter();
+        let sent: Vec<_> = sent
+            .filter(|asked| asked.body.contains(&at.key("renewal")))
+            .map(|asked| asked.path)
+            .collect();
+        assert_eq!(sent, ["/token"]);
+    }
 }
 
 #[tokio::test]
