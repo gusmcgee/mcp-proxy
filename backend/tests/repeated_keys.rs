@@ -85,6 +85,42 @@ async fn a_short_key_and_a_keys_prefix_arent_cut_out_of_answers() {
 }
 
 #[tokio::test]
+async fn a_key_without_a_name_in_the_address_is_hidden_in_errors() {
+    const KEY: &str = "made-up-key+in/address";
+    const DECODED: &str = "made-up-key in/address";
+    const ORDINARY_NAME: &str = "name_of_the_project";
+    let server = ScriptedServer::start().await;
+    let queries = [
+        KEY.to_owned(),
+        format!("{KEY}=="),
+        format!("{KEY}&{ORDINARY_NAME}=short"),
+        format!("{ORDINARY_NAME}=short&{KEY}"),
+        format!("{ORDINARY_NAME}=short&token={KEY}"),
+    ];
+    let labels: Vec<_> = (0..queries.len()).map(|n| format!("login-{n}")).collect();
+    let logins: Vec<_> = queries
+        .iter()
+        .zip(&labels)
+        .map(|(query, label)| {
+            let url = format!("{}?{query}", server.url);
+            json!({ "label": label, "url": url, "key": key_of("work") })
+        })
+        .collect();
+    let profile = json!({ "id": PROFILE, "logins": labels, "key": APP_KEY });
+    let proxy = Proxy::start_with(&json!({ "logins": logins, "profiles": [profile] })).await;
+    for (query, label) in queries.iter().zip(&labels) {
+        let text = format!("No access with {KEY} or {DECODED}, {ORDINARY_NAME} is wrong");
+        let error = json!({ "error": { "code": -32001, "message": text } });
+        let reply = proxy
+            .call(&Call::new(label, "send", &error.to_string()))
+            .await;
+        let expected = format!("No access with [hidden] or [hidden], {ORDINARY_NAME} is wrong");
+        let shown = &reply.message["error"]["message"];
+        assert_eq!(shown, &expected, "{query}: {reply:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_long_value_in_the_address_is_hidden_in_errors_and_works_in_answers() {
     let server = ScriptedServer::start().await;
     let proxy = proxy_for(&server, KEY).await;
