@@ -226,6 +226,11 @@ impl TestServer {
             .await;
     }
 
+    pub async fn report_for_another_call(&self, text: &str) {
+        let other = json!({ "text": text, "step": 1, "token": 4711 });
+        self.set("report", &other).await;
+    }
+
     pub async fn finish(&self, text: &str) {
         self.set("end-work", &json!({ "text": text, "worked": true }))
             .await;
@@ -242,6 +247,11 @@ impl TestServer {
 
     pub async fn told_to_stop(&self) -> Vec<String> {
         self.read("told-to-stop").await
+    }
+
+    pub async fn connections_of_others(&self) -> usize {
+        let open: usize = self.read("connections").await;
+        open - 1
     }
 
     pub async fn lists_asked_for(&self) -> usize {

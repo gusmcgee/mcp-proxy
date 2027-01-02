@@ -1,18 +1,16 @@
 mod clients;
 mod failure;
+mod listener;
 mod secrets;
 mod too_long;
 
-use crate::{
-    prompts,
-    store::{Credential, Login, Store},
-};
+use crate::store::{Credential, Login, Store};
+use listener::Listener;
 use reqwest::header::HeaderValue;
 use rmcp::{
     RoleClient,
     model::{
-        ClientConfig, DEFAULT_LIST_ALL_MAX_PAGES, Implementation, PaginatedRequestParams,
-        ProtocolVersion, Tool,
+        DEFAULT_LIST_ALL_MAX_PAGES, Implementation, PaginatedRequestParams, ProtocolVersion, Tool,
     },
     service::{ClientLifecycleMode, ClientServiceExt, RunningService},
     transport::{
@@ -31,13 +29,14 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, timeout, timeout_at};
-use too_long::NotesTooLongAnswers;
+use too_long::{EndsUseWhenDropped, InUse, NotesTooLongAnswers};
 use url::Url;
 
 pub use clients::{Clients, NotAllowed, is_localhost};
 pub use failure::{
     Failure, explain_failure, never_connected, nothing_answers, unanswered, unusable,
 };
+pub use listener::{Heard, Sent};
 
 pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
@@ -46,12 +45,13 @@ const MAX_LIST: usize = 2 * 1024 * 1024;
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Connection {
-    running: RunningService<RoleClient, ClientConfig>,
+    running: RunningService<RoleClient, Listener>,
     an_answer_was_too_long: Arc<AtomicBool>,
+    _in_use: EndsUseWhenDropped,
 }
 
 impl Deref for Connection {
-    type Target = RunningService<RoleClient, ClientConfig>;
+    type Target = RunningService<RoleClient, Listener>;
 
     fn deref(&self) -> &Self::Target {
         &self.running
@@ -156,18 +156,21 @@ async fn open(
     }
     let client = clients.for_server(url)?;
     let an_answer_was_too_long = Arc::<AtomicBool>::default();
-    let client = NotesTooLongAnswers::new(client.clone(), Arc::clone(&an_answer_was_too_long));
+    let (guard, in_use) = InUse::until_dropped();
+    let noted = Arc::clone(&an_answer_was_too_long);
+    let client = NotesTooLongAnswers::new(client.clone(), noted, in_use);
     let transport = StreamableHttpClientTransport::with_client(client, config);
     let transport = HidesSecrets::new(transport, url, credential);
     let mode = ClientLifecycleMode::Auto {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
         legacy_version: Some(ProtocolVersion::V_2025_11_25),
     };
-    let own = ClientConfig::new(prompts::capabilities_without_an_app(), own_name());
-    match timeout(PATIENCE, own.serve_with_lifecycle(transport, mode)).await {
+    let opening = Listener::default().serve_with_lifecycle(transport, mode);
+    match timeout(PATIENCE, opening).await {
         Ok(opened) => Ok(Connection {
             running: opened?,
             an_answer_was_too_long,
+            _in_use: guard,
         }),
         Err(_) => Err(Failure::Silent),
     }

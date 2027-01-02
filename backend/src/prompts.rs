@@ -1,12 +1,13 @@
 use crate::{
     api::App,
+    clock,
     proxy::{failed_before_any_call, found_by_the_check, profile},
     signin::access::Access,
     store::{Login, Route},
     tools,
     upstream::{
-        Connection, Failure, connect_for_one_call, explain_failure, learn_headers, never_connected,
-        unanswered, unusable,
+        Connection, Failure, Heard, Sent, connect_for_one_call, explain_failure, learn_headers,
+        never_connected, unanswered, unusable,
     },
 };
 use rmcp::{
@@ -24,6 +25,8 @@ use tokio::time::sleep;
 
 const MAX_TIMES_NOT_READY: usize = 10;
 const PAUSE_WHEN_NOT_READY: Duration = Duration::from_millis(250);
+const LONGEST_SILENCE: Duration = Duration::from_mins(4);
+const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 
 pub fn capabilities_without_an_app() -> ClientCapabilities {
     ClientCapabilities::default()
@@ -177,17 +180,21 @@ impl From<Failure> for NoResult {
     }
 }
 
-async fn connect(app: &App, login: &Login, wants_headers: bool) -> Result<Connection, Failure> {
+async fn connect(
+    app: &App,
+    login: &Login,
+    wants_headers: bool,
+) -> Result<Arc<Connection>, Failure> {
     let connection = connect_for_one_call(&app.clients, login).await?;
     if wants_headers {
         learn_headers(&connection).await?;
     }
-    Ok(connection)
+    Ok(Arc::new(connection))
 }
 
 async fn send_once(
-    app: &App,
-    connection: &Connection,
+    app: &Arc<App>,
+    connection: &Arc<Connection>,
     login: &Login,
     call: CallToolRequestParams,
     shows_forms: bool,
@@ -201,13 +208,17 @@ async fn send_once(
     about_the_app.set_client_capabilities(can);
     let options = PeerRequestOptions::no_options().with_meta(about_the_app);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(call));
-    let answer = async {
-        let sent = connection
-            .send_request_with_option(request, options)
-            .await?;
-        sent.await_response().await
+    let answer = match connection.send(request, options).await {
+        Ok(mut sent) => match answer_before_silence(&mut sent).await {
+            Some(answer) => answer,
+            None => {
+                sent.cancel_in_the_background(connection.clone(), "four minutes of silence");
+                tools::see_if_the_server_answers(app, login.clone());
+                return Err(said_nothing(login).into());
+            }
+        },
+        Err(error) => Err(error),
     };
-    let answer = answer.await;
     if answer.is_ok() {
         app.report_working_call(login).await;
     }
@@ -243,6 +254,24 @@ async fn send_once(
         },
     };
     Err(NoResult::Explained(error))
+}
+
+async fn answer_before_silence(sent: &mut Sent) -> Option<Result<ServerResult, ServiceError>> {
+    let mut last_sign = clock::running();
+    loop {
+        tokio::select! {
+            biased;
+            answer = &mut sent.request.rx => {
+                return Some(answer.unwrap_or(Err(ServiceError::TransportClosed)));
+            }
+            Some(Heard::Progress(_)) = sent.heard.recv() => last_sign = clock::running(),
+            () = sleep(PAUSE_BETWEEN_LOOKS) => {
+                if clock::running().saturating_sub(last_sign) >= LONGEST_SILENCE {
+                    return None;
+                }
+            }
+        }
+    }
 }
 
 fn labeled_forms(
@@ -321,6 +350,16 @@ fn asked_by_another(login: &Login) -> ErrorData {
         "was changed or replaced after it asked",
         " Call the tool again.",
     )
+}
+
+fn said_nothing(login: &Login) -> ErrorData {
+    let message = format!(
+        "The login {:?} said nothing for four minutes, so it isn't known whether the call went through. \
+         Check that before you try again.",
+        login.label
+    );
+    tracing::warn!("{message}");
+    ErrorData::internal_error(message, None)
 }
 
 fn explain(login: &Login, what: &str) -> ErrorData {
