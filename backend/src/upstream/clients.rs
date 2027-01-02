@@ -56,7 +56,7 @@ impl Clients {
         let only_on_the_internet = || names(|_, place| place == Place::Internet);
         let localhost = forwarder.map(|socket| {
             let client = |redirects| {
-                let builder = reqwest::Client::builder().unix_socket(&*socket);
+                let builder = named().unix_socket(&*socket);
                 builder
                     .pool_max_idle_per_host(0)
                     .redirect(redirects)
@@ -238,6 +238,10 @@ fn ipv4_inside(number: Ipv6Addr) -> Option<Ipv4Addr> {
     Some(((u32::from(high) << 16) | u32::from(low)).into())
 }
 
+fn named() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(concat!("mcp-trunk/", env!("CARGO_PKG_VERSION")))
+}
+
 fn client_with(names: NamesOfOtherMachines, redirects: Policy) -> anyhow::Result<reqwest::Client> {
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()?
@@ -246,7 +250,7 @@ fn client_with(names: NamesOfOtherMachines, redirects: Policy) -> anyhow::Result
         .with_no_client_auth();
     tls.alpn_protocols = vec!["http/1.1".into()];
     tls.resumption = Resumption::disabled();
-    let client = reqwest::Client::builder()
+    let client = named()
         .tls_backend_preconfigured(tls)
         .pool_max_idle_per_host(0)
         // A web proxy looks names up itself, so reqwest wouldn't ask the resolver below.

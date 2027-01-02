@@ -2,9 +2,10 @@ mod moving;
 mod nowhere;
 
 use super::{super::failure::leads_here, *};
+use axum::{Router, http::HeaderMap};
 use futures_util::future::join_all;
 use std::{
-    env,
+    env, fs,
     net::UdpSocket,
     sync::atomic::{AtomicUsize, Ordering::SeqCst},
     time::Duration,
@@ -18,6 +19,46 @@ fn own_address_in_the_network() -> IpAddr {
 
 fn by_number() -> PlaceOf {
     Arc::new(|address| Place::of(address.ip()))
+}
+
+#[tokio::test]
+async fn every_request_says_which_program_sends_it() {
+    let echo = Router::new().fallback(async |headers: HeaderMap| {
+        let said = headers.get_all("user-agent").iter();
+        let said: Vec<_> = said.map(|it| it.to_str().unwrap()).collect();
+        said.join(" and ")
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let socket = env::temp_dir().join(format!("mcp-trunk-name-{:x}", fastrand::u64(..)));
+    let forwarder = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(axum::serve(listener, echo.clone()).into_future());
+    tokio::spawn(axum::serve(forwarder, echo).into_future());
+
+    let Clients {
+        look_up: _,
+        place_of: _,
+        servers,
+        sign_ins_on_the_internet,
+        sign_ins_at_home_too,
+        sign_ins_on_its_own_host,
+        localhost,
+    } = Clients::new(Some(socket.clone())).unwrap();
+    let localhost = localhost.unwrap();
+    for (which, client) in [
+        ("servers", servers),
+        ("sign-ins on the internet", sign_ins_on_the_internet),
+        ("sign-ins at home too", sign_ins_at_home_too),
+        ("sign-ins on its own host", sign_ins_on_its_own_host),
+        ("servers on localhost", localhost.servers),
+        ("sign-ins on localhost", localhost.sign_ins),
+    ] {
+        let answer = client.get(&address).send().await.unwrap();
+        let said = answer.text().await.unwrap();
+        let expected = format!("mcp-trunk/{}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(said, expected, "{which}");
+    }
+    fs::remove_file(socket).unwrap();
 }
 
 #[tokio::test]
