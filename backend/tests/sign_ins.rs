@@ -670,8 +670,99 @@ async fn a_login_deleted_meanwhile_doesnt_come_back() {
     assert_refused(&it.start_again(&work, json!({})).await, "gone");
 }
 
+async fn open_login(it: &Setup, name: &str, address: &str) -> Value {
+    let new = json!({ "url": address, "name": name, "note": "", "profiles": [PROFILE] });
+    let added = it.me.api("POST", "/api/logins", &new).await;
+    assert_eq!(added.status, 201, "{added:?}");
+    added.message
+}
+
+async fn open_to_lists() -> Setup {
+    let anyone_lists_tools = true;
+    let habits = Habits {
+        anyone_lists_tools,
+        ..Habits::default()
+    };
+    Setup::start(habits).await
+}
+
 #[tokio::test]
-async fn only_a_login_with_a_sign_in_can_sign_in_again() {
+async fn a_login_without_a_key_signs_in_and_keeps_its_switches() {
+    let it = open_to_lists().await;
+    let app = json!({ "id": "by-hand", "callback": it.back() });
+    it.server.mcp.set("enter-app", &app).await;
+    let with_query = format!("{}?read_only=true", it.server.url());
+    for (name, address, account, own) in [
+        ("notes", it.server.url(), "work", json!({})),
+        (
+            "tasks",
+            with_query,
+            "home",
+            json!({ "own_client": { "id": "by-hand" } }),
+        ),
+    ] {
+        let login = open_login(&it, name, &address).await;
+        let id = &login["id"];
+        let switches = json!({ "on": [], "off": ["send"] });
+        let path = format!("/api/profiles/{PROFILE}/logins/{id}/tools");
+        assert_eq!(it.me.api("PUT", &path, &switches).await.status, 204);
+        let told = it.proxy.call(&Call::new(name, "search", "before")).await;
+        assert!(told.text.contains("Sign in"), "{told:?}");
+        let before = it.logins().await[name].clone();
+        assert_eq!(before["problem"], "sign_in");
+        let profiles = it.me.api("GET", "/api/profiles", &NO_BODY).await.message;
+
+        let page = go(&it.start_again(&login, own).await);
+        let signed_in = it.finish(&press(&page, account).await).await;
+        assert_eq!(
+            signed_in.message["account"],
+            format!("{account}@example.com")
+        );
+        assert_eq!(signed_in.message["before"], Value::Null);
+        assert_eq!(it.logins().await[name], before);
+
+        let kept = it.keep(&signed_in).await;
+        assert_eq!(kept.status, 201, "{kept:?}");
+        assert_eq!(kept.message["id"], *id);
+        assert_eq!(kept.message["kind"], "sign_in");
+        assert_eq!(kept.message["problem"], Value::Null);
+        let same = it.me.api("GET", "/api/profiles", &NO_BODY).await.message;
+        assert_eq!(same, profiles);
+    }
+    it.assert_calls_reach(&[("notes", "work"), ("tasks", "home")])
+        .await;
+}
+
+#[tokio::test]
+async fn a_key_that_a_login_got_meanwhile_stays() {
+    let it = open_to_lists().await;
+    let notes = open_login(&it, "notes", &it.server.url()).await;
+    let signed_in = it.sign_in_again(&notes, "work").await;
+    let path = format!("/api/logins/{}", notes["id"]);
+    let key = json!({ "key": "made-up-key" });
+    assert_eq!(it.me.api("PATCH", &path, &key).await.status, 200);
+    assert_refused(&it.keep(&signed_in).await, "got a key meanwhile");
+    assert_eq!(it.logins().await["notes"]["kind"], "key");
+}
+
+#[tokio::test]
+async fn a_first_sign_in_that_cant_work_says_what_to_do() {
+    let it = open_to_lists().await;
+    let notes = open_login(&it, "notes", &it.server.url()).await;
+    it.server
+        .lie(json!({ "resource": { "scopes_supported": ["admin"] } }))
+        .await;
+    let refused = it.sign_in_again(&notes, "work").await;
+    assert_refused(&refused, "A new login can ask for others");
+
+    let without_page = TestServer::open().await;
+    let plain = open_login(&it, "plain", &without_page.url()).await;
+    let refused = it.start_again(&plain, json!({})).await;
+    assert_refused(&refused, "has no sign-in page. It may want a key instead.");
+}
+
+#[tokio::test]
+async fn a_login_with_a_key_cant_sign_in_on_a_page() {
     let it = Setup::start(Habits::default()).await;
     let server = TestServer::locked().await;
     let new = json!({
@@ -679,7 +770,7 @@ async fn only_a_login_with_a_sign_in_can_sign_in_again() {
     });
     let login = it.me.api("POST", "/api/logins", &new).await.message;
     let refused = it.start_again(&login, json!({})).await;
-    assert_refused(&refused, "doesn't sign in on a page");
+    assert_refused(&refused, "has a key, so change that instead");
 }
 
 #[tokio::test]

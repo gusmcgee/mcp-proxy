@@ -287,10 +287,10 @@ fn explanation(app: &App, login: &Login, failure: &Failure, answers: Answers) ->
             ),
             Credential::Open if login.url.query().is_some() => format!(
                 "The server of the login {name:?} refuses its address. \
-                 If its key is in there, change the address in the dashboard, at {logins}."
+                 Sign in, or change the address if its key is in there, in the dashboard, at {logins}."
             ),
             Credential::Open => format!(
-                "The server of the login {name:?} needs a sign-in now. Give the login a key in the dashboard, at {logins}."
+                "The server of the login {name:?} needs a sign-in now. Sign in or give the login a key in the dashboard, at {logins}."
             ),
         },
         Failure::ClientId => format!(

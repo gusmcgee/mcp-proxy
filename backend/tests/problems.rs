@@ -618,9 +618,12 @@ async fn a_login_without_a_key_of_its_own_is_told_what_it_can_change() {
     for (login, why) in [
         (
             "address",
-            "refuses its address. If its key is in there, change the address",
+            "refuses its address. Sign in, or change the address if its key is in there,",
         ),
-        ("open", "needs a sign-in now. Give the login a key"),
+        (
+            "open",
+            "needs a sign-in now. Sign in or give the login a key",
+        ),
     ] {
         let reply = call(&proxy, login).await;
         let expected = format!("The server of the login {login:?} {why} {dashboard}");

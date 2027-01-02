@@ -141,7 +141,8 @@ pub async fn start(
 ) -> Result<Url, Problem> {
     let back = Url::parse(&return_address(app)).map_err(anyhow::Error::from)?;
     let found = discover(&app.clients, goal.url()).await.map_err(refuse)?;
-    let found = found.ok_or_else(|| refused("This server has no sign-in page."))?;
+    let found = found
+        .ok_or_else(|| refused("This server has no sign-in page. It may want a key instead."))?;
     let client_was_typed = matches!(own, Some(OwnClient::Typed { .. }));
     let client = match (own, &goal) {
         (Some(own), _) => Some(own_client(app, own, &found).await?),
@@ -217,7 +218,9 @@ pub async fn finish(
     app.sign_ins.started.use_up(&state)?;
     let goal = started.goal.clone();
     let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
-    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal) {
+    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal)
+        && login.sign_in().is_some()
+    {
         let untried = &started.once.asked.untried;
         let why = if stop_asking_for(&app.store, login.id, untried).await? {
             "This server refuses a permission, so nothing was saved. The ones that tools needed since the last sign-in \
@@ -432,16 +435,27 @@ async fn save_login(app: &App, finished: &Finished) -> Result<i64, Problem> {
         }
         Goal::Again(login) => {
             let access_version = loop {
-                let now = app.store.sign_in(login.id).await?;
-                let (now, version) = now.ok_or_else(logins::gone)?;
+                let now = app.store.saved_login(login.id).await?;
+                let now = now.ok_or_else(logins::gone)?;
+                if let Credential::Key { .. } = now.credential {
+                    return Err(refused("This login got a key meanwhile, so it keeps that."));
+                }
+                let (before, version) = app.store.sign_in(login.id).await?.unzip();
                 let mut new = finished.sign_in.clone();
-                if !finished.client_was_typed && now.client.is_same(&new.client) {
-                    new.client = now.client;
+                if let Some(before) = before {
+                    if !finished.client_was_typed && before.client.is_same(&new.client) {
+                        new.client = before.client;
+                    }
+                    if let Some(at_the_start) = login.sign_in() {
+                        keep_what_was_needed_meanwhile(
+                            &mut new,
+                            &at_the_start.asked,
+                            &before.asked,
+                        );
+                    }
                 }
-                if let Some(at_the_start) = login.sign_in() {
-                    keep_what_was_needed_meanwhile(&mut new, &at_the_start.asked, &now.asked);
-                }
-                let replaced = app.store.replace_sign_in(login.id, version, &new).await?;
+                let version = version.unwrap_or_default();
+                let replaced = app.store.replace_sign_in(&now, version, &new).await?;
                 if let Some(access_version) = replaced {
                     break access_version;
                 }

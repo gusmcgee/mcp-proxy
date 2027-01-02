@@ -213,6 +213,50 @@ test("a login without a problem can sign in again from its menu", async ({ page 
   expect(sent()).toEqual([[again, {}]]);
 });
 
+for (const [kind, other] of [
+  ["open", "Add key"],
+  ["address", "Change address"],
+] as const) {
+  test(`a login of the kind "${kind}" whose server wants a sign-in now can sign in there`, async ({ page }) => {
+    const why = "This server has no sign-in page. It may want a key instead.";
+    const sent = await start(page, {
+      logins: [{ ...login("mail_work"), kind, problem: "sign_in" }],
+      refuse: { "POST /api/logins/{id}/sign-in": [422, why] },
+    });
+    await page.goto("/logins");
+    const buttons = row(page, "mail_work").getByRole("button");
+    await expect(buttons).toHaveText(["", "Sign in", other]);
+    await button(page, "Sign in").click();
+    await expect(row(page, "mail_work").getByRole("alert")).toHaveText(why);
+    await expect(button(page, other)).toBeVisible();
+    expect(sent()).toEqual([[again, {}]]);
+  });
+}
+
+test("a login without a key can sign in with a client ID of its own", async ({ page }) => {
+  const sent = await start(page, { logins: [{ ...login("mail_work"), kind: "open", problem: null }] });
+  await page.goto("/logins");
+  await button(page, "More for mail_work").click();
+  await page.getByRole("menuitem", { name: "Sign in with a client ID" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Sign in to mail_work with a client ID");
+  await expect(dialog).toContainText(new URL("/signed-in", page.url()).href);
+  await field(page, "Client ID").fill("mine");
+  await field(page, "Client secret").fill(SECRET);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await leads(page);
+  expect(sent()).toEqual([[again, { own_client: { id: "mine", secret: SECRET } }]]);
+});
+
+test("a login without a key can sign in from its menu", async ({ page }) => {
+  const sent = await start(page, { logins: [{ ...login("mail_work"), kind: "open", problem: null }] });
+  await page.goto("/logins");
+  await button(page, "More for mail_work").click();
+  await page.getByRole("menuitem", { name: "Sign in", exact: true }).click();
+  await leads(page);
+  expect(sent()).toEqual([[again, {}]]);
+});
+
 test("a refused client ID can be corrected", async ({ page }) => {
   const sent = await start(page, { logins: [signsIn({ problem: "client_id", own_client: true })] });
   await page.goto("/logins");
