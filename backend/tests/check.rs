@@ -24,7 +24,7 @@ use url::Url;
 async fn usable(clients: &Clients, url: &str) -> Result<(Url, Vec<Tool>), String> {
     let own = Addresses::new("http://localhost:8801", 8800).unwrap();
     let url = check::address(&own, url)?;
-    let tools = check::tools(clients, &url, &Credential::Open).await?;
+    let (tools, _) = check::tools(clients, &url, &Credential::Open, None).await?;
     Ok((url, tools))
 }
 
@@ -79,7 +79,7 @@ async fn localhost_is_refused_in_every_form() {
     let url = format!("http://{}:{}/mcp", outside(), trap.port);
     let reason = reason(&clients, &url).await;
     assert!(reason.contains("can't be reached"), "{reason}");
-    assert_eq!(trap.sprung(), 1, "the trap notices nothing");
+    assert_ne!(trap.sprung(), 0, "the trap notices nothing");
 }
 
 #[tokio::test]

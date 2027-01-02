@@ -190,7 +190,7 @@ async fn use_server(
             header: None,
             key: now.tokens.access.clone(),
         };
-        let tools = upstream::tools(&clients, &server, &access).await;
+        let tools = upstream::tools(&clients, &server, &access, None).await;
         if let Err(failure) = tools {
             match failure {
                 Failure::SignIn => continue,

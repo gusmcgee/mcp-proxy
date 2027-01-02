@@ -2,7 +2,9 @@ use super::{Connection, own_name};
 use crate::prompts;
 use rmcp::{
     ClientHandler, RoleClient,
-    model::{ClientConfig, ClientRequest, ProgressNotificationParam, ProgressToken},
+    model::{
+        ClientConfig, ClientRequest, ProgressNotificationParam, ProgressToken, ProtocolVersion,
+    },
     service::{NotificationContext, PeerRequestOptions, RequestHandle, ServiceError},
 };
 use std::{sync::Arc, time::Duration};
@@ -66,6 +68,7 @@ impl Sent {
 impl ClientHandler for Listener {
     fn get_info(&self) -> ClientConfig {
         ClientConfig::new(prompts::capabilities_without_an_app(), own_name())
+            .with_protocol_version(ProtocolVersion::V_2025_11_25)
     }
 
     async fn on_progress(

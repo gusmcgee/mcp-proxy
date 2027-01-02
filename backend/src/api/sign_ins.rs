@@ -165,7 +165,9 @@ async fn finish(
         account: shown(&finished.sign_in.account),
         before: shown(&finished.before),
         others: finished.may_be_the_same.clone(),
-        tools: finished.tools.as_deref().map(logins::shown).transpose()?,
+        tools: (finished.tools.as_ref())
+            .map(|(tools, _)| logins::shown(tools))
+            .transpose()?,
         profiles: finished.goal.profiles().to_vec(),
         keep,
     }))

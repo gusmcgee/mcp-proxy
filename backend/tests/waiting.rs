@@ -183,7 +183,7 @@ async fn a_look_that_is_given_up_leaves_no_connection() {
         let server = TcpListener::bind((outside(), 0)).await.unwrap();
         let url = format!("http://{}/mcp", server.local_addr().unwrap());
         let (clients, url) = (Clients::new(None).unwrap(), url.parse().unwrap());
-        let look = tools(&clients, &url, &Credential::Open);
+        let look = tools(&clients, &url, &Credential::Open, None);
         let hang = async {
             let (mut connection, _) = server.accept().await.unwrap();
             connection.read_u8().await.unwrap();

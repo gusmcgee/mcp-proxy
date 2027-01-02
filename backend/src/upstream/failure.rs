@@ -1,4 +1,7 @@
-use super::clients::{LeadsHere, NotAllowed};
+use super::{
+    clients::{LeadsHere, NotAllowed},
+    odd_answers::ErrorForNoRequest,
+};
 use crate::{
     api::App,
     proxy::OWN_PROBLEM,
@@ -18,7 +21,7 @@ pub enum Failure {
     InvalidCertificate,
     Unreachable,
     Silent,
-    ServerError(u16),
+    ServerError(Option<u16>),
     NothingOnLocalhost { port: u16 },
     SignIn,
     Forbidden,
@@ -35,7 +38,6 @@ impl From<ClientInitializeError> for Failure {
     fn from(error: ClientInitializeError) -> Self {
         match error {
             ClientInitializeError::TransportError { error, .. } => error.into(),
-            ClientInitializeError::LegacyFallbackFailed { fallback, .. } => (*fallback).into(),
             ClientInitializeError::ConnectionClosed(_) => Self::Unreachable,
             _ => Self::Unusable,
         }
@@ -67,7 +69,12 @@ impl From<DynamicTransportError> for Failure {
             // In HTTP, a 504 says that the server behind a gateway didn't answer.
             StreamableHttpError::HttpStatus(error) if error.status == 504 => Self::Unreachable,
             // rmcp uses `HttpStatus` only for 429 and from 500 on.
-            StreamableHttpError::HttpStatus(error) => Self::ServerError(error.status),
+            StreamableHttpError::HttpStatus(error) => Self::ServerError(Some(error.status)),
+            StreamableHttpError::Io(error)
+                if (error.get_ref()).is_some_and(|error| error.is::<ErrorForNoRequest>()) =>
+            {
+                Self::ServerError(None)
+            }
             StreamableHttpError::Client(_) => Self::Unreachable,
             StreamableHttpError::AuthRequired(_) => Self::SignIn,
             StreamableHttpError::InsufficientScope(error) => Self::NeedsMoreAccess {
@@ -156,8 +163,9 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
     let state = state(app);
     explain(match failure {
         Failure::ServerError(status) => format!(
-            "The server of the login {name:?} answers with an error ({status}). \
-             The login works again when its server does. {state}"
+            "The server of the login {name:?} answers with an error{}. \
+             The login works again when its server does. {state}",
+            in_brackets(*status)
         ),
         Failure::Unreachable | Failure::Silent => {
             format!("{unreachable} The login works again when its server does. {state}")
@@ -223,6 +231,10 @@ pub async fn explain_failure(app: &App, login: &Login, failure: &Failure) -> Err
     })
 }
 
+pub fn in_brackets(status: Option<u16>) -> String {
+    status.map_or_else(String::new, |status| format!(" ({status})"))
+}
+
 fn state(app: &App) -> String {
     let logins = page_of_the_logins(app);
     format!("Its state is in the dashboard, at {logins}.")
@@ -247,7 +259,8 @@ fn didnt_work(login: &Login) -> String {
 pub async fn unanswered(app: &App, login: &Login, failure: &Failure) -> ErrorData {
     let what_happened = match failure {
         Failure::ServerError(status) => {
-            format!("got an error from its server instead of an answer ({status})")
+            let status = in_brackets(*status);
+            format!("got an error from its server instead of an answer{status}")
         }
         _ if matches!(failure.problem(), Some((LoginProblem::NoAnswer, _))) => {
             "didn't answer".into()

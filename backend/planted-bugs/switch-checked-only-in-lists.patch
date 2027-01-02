@@ -1,11 +1,12 @@
 Must fail: a_switch_changes_one_login_in_one_profile
 diff --git a/backend/src/store/tools.rs b/backend/src/store/tools.rs
+index d67450b..5facc0e 100644
 --- a/backend/src/store/tools.rs
 +++ b/backend/src/store/tools.rs
-@@ -236,7 +236,7 @@
+@@ -239,7 +239,7 @@ impl Store {
          let mut rows: Vec<FoundRow> = sqlx::query_as(
              "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                     tools_read_at is not null as tools_read, access_version, note, name, wants_headers,
+                     tools_read_at is not null as tools_read, access_version, note, speaks, name, wants_headers,
 -                    tool is null as switched_on
 +                    true as switched_on
               from logins

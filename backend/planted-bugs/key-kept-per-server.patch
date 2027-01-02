@@ -1,12 +1,12 @@
 Must fail: each_login_gets_its_own_call
 diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index e8ba26b..d1c0910 100644
+index ed4fdfc..2757a81 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -112,6 +112,14 @@ async fn open(
-     credential: &Credential,
-     longest_answer: usize,
- ) -> Result<Connection, Failure> {
+@@ -151,6 +151,14 @@ async fn open(
+     version: Speaks,
+     deadline: Instant,
+ ) -> Result<Connection, NotOpened> {
 +    static KEYS: tokio::sync::Mutex<std::collections::BTreeMap<Url, Credential>> =
 +        tokio::sync::Mutex::const_new(std::collections::BTreeMap::new());
 +    let mut keys = KEYS.lock().await;

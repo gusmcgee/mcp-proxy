@@ -4,6 +4,7 @@ use backend::{
     callers::Caller,
     settings::Settings,
     store::{Credential, Found, Login, NewLogin, NotAdded, Route, Store},
+    upstream::Speaks,
 };
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -197,7 +198,10 @@ async fn a_login_comes_back_with_its_key() {
         [login(home, "home", false), login(work, "work", false)]
     );
 
-    store.save_tools(work, 0, &plain(&["send"])).await.unwrap();
+    store
+        .save_tools(work, 0, &plain(&["send"]), Speaks::New)
+        .await
+        .unwrap();
     assert_eq!(
         logins(&store, "a").await,
         [login(home, "home", false), login(work, "work", true)]
@@ -247,7 +251,7 @@ async fn a_tool_is_only_found_in_its_own_profile() {
             let own: Vec<_> = own.into_iter().collect();
             let tools_of_login: Vec<_> = own.iter().map(String::as_str).collect();
             store
-                .save_tools(id, 0, &plain(&tools_of_login))
+                .save_tools(id, 0, &plain(&tools_of_login), Speaks::New)
                 .await
                 .unwrap();
             tools.extend(own.into_iter().map(|tool| (profile, label.clone(), tool)));
@@ -310,7 +314,10 @@ async fn a_name_that_two_logins_share_is_not_found() {
     let store = open(&database).await;
     for (label, tool) in [("a_", "x"), ("a", "_x")] {
         let id = add_login(&store, label).await;
-        store.save_tools(id, 0, &plain(&[tool])).await.unwrap();
+        store
+            .save_tools(id, 0, &plain(&[tool]), Speaks::New)
+            .await
+            .unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "first", &["a_"]).await;
@@ -338,8 +345,14 @@ async fn tools_read_with_an_old_key_are_not_saved() {
         .await;
     assert_eq!(new_key.unwrap(), Some(1));
 
-    store.save_tools(work, 1, &plain(&["new"])).await.unwrap();
-    store.save_tools(work, 0, &plain(&["old"])).await.unwrap();
+    store
+        .save_tools(work, 1, &plain(&["new"]), Speaks::New)
+        .await
+        .unwrap();
+    store
+        .save_tools(work, 0, &plain(&["old"]), Speaks::New)
+        .await
+        .unwrap();
 
     assert_eq!(find(&store, "a", "work__old").await, None);
     assert!(is_known(&store, "a", "work__new").await);
@@ -352,15 +365,18 @@ async fn saving_tools_replaces_the_old_ones() {
     let work = add_login(&store, "work").await;
     let home = add_login(&store, "home").await;
     add_profile(&store, "a", &["work", "home"]).await;
-    store.save_tools(home, 0, &plain(&["x"])).await.unwrap();
+    store
+        .save_tools(home, 0, &plain(&["x"]), Speaks::New)
+        .await
+        .unwrap();
 
     store
-        .save_tools(work, 0, &plain(&["x", "y"]))
+        .save_tools(work, 0, &plain(&["x", "y"]), Speaks::New)
         .await
         .unwrap();
     let with_one_named_twice = plain(&["y", "z", "z"]);
     store
-        .save_tools(work, 0, &with_one_named_twice)
+        .save_tools(work, 0, &with_one_named_twice, Speaks::New)
         .await
         .unwrap();
 
@@ -376,10 +392,16 @@ async fn a_list_of_a_login_deleted_meanwhile_is_dropped() {
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    store.save_tools(work, 0, &plain(&["x"])).await.unwrap();
+    store
+        .save_tools(work, 0, &plain(&["x"]), Speaks::New)
+        .await
+        .unwrap();
     assert!(store.delete_login(work).await.unwrap());
 
-    store.save_tools(work, 0, &plain(&["late"])).await.unwrap();
+    store
+        .save_tools(work, 0, &plain(&["late"]), Speaks::New)
+        .await
+        .unwrap();
     let stored = database.stored();
     assert!(!stored.contains("late"), "{stored}");
     assert!(!is_known(&store, "a", "work__x").await);
@@ -394,8 +416,13 @@ async fn two_lists_saved_at_once_never_mix() {
     let lists = [["a1", "a2"], ["b1", "b2"]].map(|names| plain(&names));
 
     for _ in 0..20 {
-        store.save_tools(work, 0, &plain(&["old"])).await.unwrap();
-        let saves = lists.each_ref().map(|list| store.save_tools(work, 0, list));
+        store
+            .save_tools(work, 0, &plain(&["old"]), Speaks::New)
+            .await
+            .unwrap();
+        let saves = lists
+            .each_ref()
+            .map(|list| store.save_tools(work, 0, list, Speaks::New));
         for saved in join_all(saves).await {
             saved.unwrap();
         }
@@ -426,7 +453,10 @@ async fn it_knows_which_tools_want_headers() {
     for (x, y) in [(false, true), (true, false)] {
         let tools = [("x", x), ("y", y), ("twice", x), ("twice", y)];
         let tools = tools.map(|(name, wants)| tool(name, wants));
-        store.save_tools(work, 0, &tools).await.unwrap();
+        store
+            .save_tools(work, 0, &tools, Speaks::New)
+            .await
+            .unwrap();
         let saved = [wants("x").await, wants("y").await];
         assert_eq!(saved, [x, y], "the names stay, and only this changes");
         assert!(wants("twice").await, "one of the two wants them");
@@ -532,7 +562,10 @@ async fn tools_that_the_version_before_saved_may_want_headers_until_they_are_lis
     let store = open(&database).await;
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
-    store.save_tools(work, 0, &plain(&["x"])).await.unwrap();
+    store
+        .save_tools(work, 0, &plain(&["x"]), Speaks::New)
+        .await
+        .unwrap();
     let wants = async || {
         let found = route(&store, "a", "work__x").await;
         found.unwrap().wants_headers
@@ -545,7 +578,10 @@ async fn tools_that_the_version_before_saved_may_want_headers_until_they_are_lis
     save_as_the_version_before();
     assert!(wants().await);
 
-    store.save_tools(work, 0, &plain(&["x"])).await.unwrap();
+    store
+        .save_tools(work, 0, &plain(&["x"]), Speaks::New)
+        .await
+        .unwrap();
     assert!(!wants().await);
 }
 
@@ -724,7 +760,10 @@ async fn odd_text_from_outside_breaks_nothing() {
     let too_long_for_an_index = "x".repeat(10_000);
     let odd = [with_a_zero, &too_long_for_an_index];
     let names = plain(&[odd[0], odd[1], "y"]);
-    store.save_tools(work, 0, &names).await.unwrap();
+    store
+        .save_tools(work, 0, &names, Speaks::New)
+        .await
+        .unwrap();
 
     assert_eq!(find(&store, "a", "work__y").await, found("work", "y"));
     for name in odd {

@@ -3,7 +3,10 @@ use crate::{
     store::{add_login, add_profile, open},
 };
 
-use backend::store::{Found, Store};
+use backend::{
+    store::{Found, Store},
+    upstream::Speaks,
+};
 use common::*;
 use rmcp::model::Tool;
 use serde_json::{Value, json};
@@ -89,7 +92,10 @@ async fn every_tool_starts_on_whatever_its_labels_say() {
         tools.push(tool(&name, says));
         expected.insert(name, effect.to_owned());
     }
-    store.save_tools(work, 0, &tools).await.unwrap();
+    store
+        .save_tools(work, 0, &tools, Speaks::New)
+        .await
+        .unwrap();
 
     let pool = PgPool::connect(&database.url()).await.unwrap();
     let saved: Vec<(String, String)> = sqlx::query_as("select name, effect from tools")
@@ -114,7 +120,10 @@ async fn a_tool_that_is_listed_twice_counts_as_the_worse_one() {
         .enumerate()
     {
         let name = ["work__x", "work__y"][number];
-        store.save_tools(work, 0, &[first, second]).await.unwrap();
+        store
+            .save_tools(work, 0, &[first, second], Speaks::New)
+            .await
+            .unwrap();
         assert_eq!(store.can_change("a").await.unwrap(), [name]);
     }
 }
@@ -129,7 +138,7 @@ async fn a_switch_changes_one_login_in_one_profile() {
     ];
     for login in [work, home] {
         store
-            .save_tools(login, 0, &[reads("search"), changes("send")])
+            .save_tools(login, 0, &[reads("search"), changes("send")], Speaks::New)
             .await
             .unwrap();
     }
@@ -199,8 +208,14 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
         reads("about"),
         changes("send"),
     ];
-    store.save_tools(work, 0, &tools).await.unwrap();
-    store.save_tools(home, 0, &[reads("search")]).await.unwrap();
+    store
+        .save_tools(work, 0, &tools, Speaks::New)
+        .await
+        .unwrap();
+    store
+        .save_tools(home, 0, &[reads("search")], Speaks::New)
+        .await
+        .unwrap();
     add_profile(&store, "a", &["work", "home"]).await;
     add_profile(&store, "b", &["home"]).await;
 
@@ -216,7 +231,10 @@ async fn an_offered_tool_is_as_the_server_gave_it() {
     assert_eq!(serde_json::to_value(found).unwrap(), expected);
 
     let renamed = tool("search", json!({ "readOnlyHint": true, "title": "New" }));
-    store.save_tools(home, 0, &[renamed]).await.unwrap();
+    store
+        .save_tools(home, 0, &[renamed], Speaks::New)
+        .await
+        .unwrap();
     let changed = store.offered("b").await.unwrap().pop().unwrap();
     assert_eq!(changed.annotations.unwrap().title.unwrap(), "New");
 }
@@ -229,14 +247,20 @@ async fn a_name_that_two_logins_share_is_not_offered() {
     for (label, name) in [("a_", "x"), ("a", "_x")] {
         last = add_login(&store, label).await;
         let tools = [reads(name), reads("own")];
-        store.save_tools(last, 0, &tools).await.unwrap();
+        store
+            .save_tools(last, 0, &tools, Speaks::New)
+            .await
+            .unwrap();
     }
     add_profile(&store, "both", &["a_", "a"]).await;
     add_profile(&store, "one", &["a"]).await;
     assert_eq!(offered(&store, "both").await, ["a__own", "a___own"]);
     assert_eq!(offered(&store, "one").await, ["a___x", "a__own"]);
 
-    store.save_tools(last, 0, &[reads("own")]).await.unwrap();
+    store
+        .save_tools(last, 0, &[reads("own")], Speaks::New)
+        .await
+        .unwrap();
     assert_eq!(
         offered(&store, "both").await,
         ["a__own", "a___own", "a___x"]
@@ -261,7 +285,10 @@ async fn a_tool_with_a_zero_in_its_text_is_left_out() {
         .map(|tool| serde_json::from_value(tool).unwrap())
         .collect();
     tools.push(reads("fine"));
-    store.save_tools(work, 0, &tools).await.unwrap();
+    store
+        .save_tools(work, 0, &tools, Speaks::New)
+        .await
+        .unwrap();
     assert_eq!(offered(&store, "a").await, ["work__fine"]);
 }
 
@@ -289,7 +316,7 @@ async fn an_update_from_before_the_switches_leaves_every_tool_on() {
     }
     assert!(offered(&store, "old").await.is_empty());
     let list = [reads("search"), changes("send")];
-    store.save_tools(work, 0, &list).await.unwrap();
+    store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
     let now = offered(&store, "old").await;
     assert_eq!(now, ["work__search", "work__send"]);
 }
@@ -303,7 +330,7 @@ async fn an_update_from_the_first_switches_turns_nothing_on_or_off() {
         add_profile(&store, profile, &["work"]).await;
     }
     let list = [reads("search"), changes("send")];
-    store.save_tools(work, 0, &list).await.unwrap();
+    store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
     drop(store);
     database.sql(
         "drop table tools_off;
@@ -326,7 +353,7 @@ async fn switches_survive_the_version_before() {
     let work = add_login(&store, "work").await;
     add_profile(&store, "a", &["work"]).await;
     let list = [reads("search"), changes("send")];
-    store.save_tools(work, 0, &list).await.unwrap();
+    store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
     assert!(switch(&store, "a", work, &[], &["send"]).await);
 
     database.sql(
@@ -334,7 +361,7 @@ async fn switches_survive_the_version_before() {
          insert into tools (login_id, name, wants_headers)
            select id, unnest(array['search', 'send']), false from logins",
     );
-    store.save_tools(work, 0, &list).await.unwrap();
+    store.save_tools(work, 0, &list, Speaks::New).await.unwrap();
     assert_eq!(offered(&store, "a").await, ["work__search"]);
 }
 
@@ -401,7 +428,10 @@ async fn only_a_switch_turns_a_tool_off_or_on() {
                     })
                     .collect();
                 let list = tools.iter().map(|tool| tool.name.to_string()).collect();
-                store.save_tools(ids[login], 0, &tools).await.unwrap();
+                store
+                    .save_tools(ids[login], 0, &tools, Speaks::New)
+                    .await
+                    .unwrap();
                 expected.save(login, &list);
             }
             _ if profiles > 0 => {
