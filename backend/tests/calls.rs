@@ -6,8 +6,8 @@ use crate::{
 
 use common::{old_app::OldApp, *};
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::time::timeout;
+use std::time::{Duration, Instant};
+use tokio::time::{sleep, timeout};
 
 const NOT_KNOWN: &str =
     "it isn't known whether the call went through. Check that before you try again.";
@@ -248,13 +248,25 @@ async fn a_call_works_when_it_cant_be_saved() {
 async fn a_call_doesnt_wait_until_its_saved_but_a_stop_does() {
     let server = ScriptedServer::start().await;
     let mut proxy = server.proxy().await;
-    let busy = proxy.block("calls", Duration::from_secs(4));
+    let lock = proxy.lock("calls").await;
     let answer = proxy.call(&send(&done())).await;
     assert!(answer.worked(), "{answer:?}");
-    assert!(!busy.is_finished(), "the call waited for the database");
     proxy.ask_to_stop();
+    sleep(Duration::from_millis(300)).await;
+    drop(lock);
     proxy.stopped().await;
-    busy.join().unwrap();
     let saved = proxy.saved_calls().await;
     assert_eq!(endings(&saved), ["worked"]);
+}
+
+#[tokio::test]
+async fn a_stop_takes_two_seconds_at_most_when_the_database_hangs() {
+    let server = ScriptedServer::start().await;
+    let mut proxy = server.proxy().await;
+    let _lock = proxy.lock("calls").await;
+    assert!(proxy.call(&send(&done())).await.worked());
+    let asked = Instant::now();
+    proxy.ask_to_stop();
+    proxy.stopped().await;
+    assert!(asked.elapsed() < Duration::from_secs(2));
 }

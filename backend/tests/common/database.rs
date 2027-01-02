@@ -163,6 +163,16 @@ impl Database {
         psql
     }
 
+    pub async fn lock(&self, table: &str) -> PgConnection {
+        let mut until_dropped = PgConnection::connect(&self.url()).await.unwrap();
+        let lock = format!("begin; lock table {table}");
+        sqlx::raw_sql(AssertSqlSafe(lock))
+            .execute(&mut until_dropped)
+            .await
+            .unwrap();
+        until_dropped
+    }
+
     pub async fn calls(&self) -> Vec<Value> {
         let mut connection = PgConnection::connect(&self.url()).await.unwrap();
         sqlx::query_scalar("select to_jsonb(calls) from calls order by id")

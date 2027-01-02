@@ -15,7 +15,7 @@ use tokio::{
 };
 
 const WAITING_TO_BE_SAVED: usize = 1000;
-const LONGEST_WAIT_AT_A_STOP: Duration = Duration::from_secs(5);
+const LONGEST_WAIT_AT_A_STOP: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_TRIES_TO_FORGET: Duration = Duration::from_secs(10);
 const PAUSE_BETWEEN_DELETIONS: Duration = Duration::from_hours(1);
 

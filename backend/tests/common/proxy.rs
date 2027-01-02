@@ -1,4 +1,5 @@
 use super::*;
+use sqlx::PgConnection;
 use std::collections::BTreeSet;
 
 pub(super) static CLIENT_FOR_CALLS_AT_ONCE: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -253,6 +254,10 @@ impl Proxy {
 
     pub fn logs(&self) -> String {
         fs::read_to_string(self.folder.join("log")).unwrap() + &self.database.logs()
+    }
+
+    pub async fn lock(&self, table: &str) -> PgConnection {
+        self.database.lock(table).await
     }
 
     pub async fn saved_calls(&self) -> Vec<Value> {
