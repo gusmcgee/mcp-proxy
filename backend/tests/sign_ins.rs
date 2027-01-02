@@ -64,6 +64,24 @@ impl Setup {
         kept.message
     }
 
+    fn back(&self) -> String {
+        format!("{}/signed-in", self.proxy.dashboard())
+    }
+
+    async fn add_with(
+        &self,
+        server: &SignInServer,
+        name: &str,
+        account: &str,
+        client: &Value,
+    ) -> Value {
+        let page = go(&self.start_at(server, name, client.clone()).await);
+        let finished = self.finish(&press(&page, account).await).await;
+        let kept = self.keep(&finished).await;
+        assert_eq!(kept.status, 201, "{finished:?}: {kept:?}");
+        kept.message
+    }
+
     async fn start_again(&self, login: &Value, body: Value) -> Reply {
         let path = format!("/api/logins/{}/sign-in", login["id"]);
         self.me.api("POST", &path, &body).await
@@ -722,6 +740,169 @@ async fn a_client_id_of_my_own_works_and_can_be_used_again() {
     for reply in [started, finished, office, checked, again] {
         assert_eq!(secrets_in(&reply.text), [""; 0]);
     }
+}
+
+struct Shared {
+    it: Setup,
+    id: String,
+    old: String,
+    office: Value,
+    cottage: Value,
+}
+
+impl Shared {
+    async fn start() -> Self {
+        let it = Setup::start(Habits {
+            who: Who::Nobody,
+            ..Habits::default()
+        })
+        .await;
+        let (id, old) = it.server.enter_app_by_hand(&it.back()).await;
+        let typed = own(&id, &old);
+        let office = it.add_with(&it.server, "office", "work", &typed).await;
+        let cottage = it.add_with(&it.server, "cottage", "home", &typed).await;
+        Self {
+            it,
+            id,
+            old,
+            office,
+            cottage,
+        }
+    }
+
+    async fn an_hour_later(&self) {
+        self.it.server.wait(3601).await;
+        self.it.proxy.wait(3601);
+    }
+}
+
+fn own(id: &str, secret: &str) -> Value {
+    json!({ "own_client": { "id": id, "secret": secret } })
+}
+
+#[tokio::test]
+async fn a_corrected_secret_goes_to_every_login_with_that_client_id() {
+    let shared = Shared::start().await;
+    let Shared {
+        it,
+        id,
+        old,
+        office,
+        ..
+    } = &shared;
+    it.add("registered", "home").await;
+    let (other, its_own) = it.server.enter_app("another-id", &it.back()).await;
+    it.add_with(&it.server, "other", "work", &own(&other, &its_own))
+        .await;
+    let elsewhere = SignInServer::start(Habits::default()).await;
+    elsewhere.enter_app(id, &it.back()).await;
+    it.add_with(&elsewhere, "elsewhere", "work", &own(id, old))
+        .await;
+    let all = [
+        ("office", "work"),
+        ("cottage", "home"),
+        ("registered", "home"),
+        ("other", "work"),
+    ];
+    let wrong = it.start_again(office, own(id, "made-up-key-wrong")).await;
+    let refused = it.finish(&press(&go(&wrong), "work").await).await;
+    assert_refused(&refused, "client ID or its secret");
+    shared.an_hour_later().await;
+    it.assert_calls_reach(&all).await;
+
+    let new = it.server.change_client_secret(id).await;
+    shared.an_hour_later().await;
+    for login in ["office", "cottage"] {
+        let refused = it.proxy.call(&Call::new(login, "search", "old")).await;
+        assert!(refused.text.contains("client ID"), "{refused:?}");
+        assert_eq!(it.logins().await[login]["problem"], "client_id");
+    }
+    let corrected = it.start_again(office, own(id, &new)).await;
+    let finished = it.finish(&press(&go(&corrected), "work").await).await;
+    assert_eq!(it.logins().await["cottage"]["problem"], "client_id");
+    assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+    for (name, login) in it.logins().await {
+        assert_eq!(login["problem"], Value::Null, "{name}");
+    }
+    it.assert_calls_reach(&all).await;
+    elsewhere.wait(3601).await;
+    let call = Call::new("elsewhere", "search", "its own secret");
+    let reply = it.proxy.call(&call).await;
+    assert!(reply.worked(), "{reply:?}");
+}
+
+#[tokio::test]
+async fn the_same_secret_entered_again_helps_every_login_that_was_refused() {
+    let shared = Shared::start().await;
+    let it = &shared.it;
+    it.proxy.sql("update logins set problem = 'client_id'");
+    let again = own(&shared.id, &shared.old);
+    let again = it.start_again(&shared.office, again).await;
+    let finished = it.finish(&press(&go(&again), "work").await).await;
+    assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+    assert_eq!(it.logins().await["cottage"]["problem"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_old_secret_that_is_saved_late_replaces_no_corrected_one() {
+    let shared = Shared::start().await;
+    let Shared {
+        it,
+        id,
+        office,
+        cottage,
+        ..
+    } = &shared;
+    let late = it.sign_in_again(cottage, "home").await;
+    let new = it.server.change_client_secret(id).await;
+    let corrected = it.start_again(office, own(id, &new)).await;
+    let finished = it.finish(&press(&go(&corrected), "work").await).await;
+    assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+    assert_eq!(it.keep(&late).await.status, 201, "{late:?}");
+    shared.an_hour_later().await;
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+}
+
+#[tokio::test]
+async fn a_late_refusal_of_the_old_secret_changes_nothing() {
+    let shared = Shared::start().await;
+    let Shared { it, id, office, .. } = &shared;
+    let new = it.server.change_client_secret(id).await;
+    shared.an_hour_later().await;
+    it.server.hold_renewals().await;
+    let call = Call::new("cottage", "search", "late");
+    let correct = async {
+        wait_for("The renewal", async || {
+            (it.server.renewals().await == 1).then_some(())
+        })
+        .await;
+        let corrected = it.start_again(office, own(id, &new)).await;
+        let finished = it.finish(&press(&go(&corrected), "work").await).await;
+        assert_eq!(it.keep(&finished).await.status, 201, "{finished:?}");
+        it.server.release_renewals().await;
+    };
+    let (refused, ()) = tokio::join!(it.proxy.call(&call), correct);
+    assert!(refused.text.contains("client ID"), "{refused:?}");
+    assert_eq!(it.logins().await["cottage"]["problem"], Value::Null);
+    it.assert_calls_reach(&[("office", "work"), ("cottage", "home")])
+        .await;
+}
+
+#[tokio::test]
+async fn a_client_id_that_works_is_offered_first() {
+    let shared = Shared::start().await;
+    let it = &shared.it;
+    let offered = async || {
+        let checked = it.check().await.message;
+        let reusable = checked["reusable"].as_array().unwrap().iter();
+        let names = reusable.map(|login| login["name"].as_str().unwrap().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(offered().await, ["cottage", "office"]);
+    it.proxy
+        .sql("update logins set problem = 'client_id' where label = 'cottage'");
+    assert_eq!(offered().await, ["office", "cottage"]);
 }
 
 #[tokio::test]

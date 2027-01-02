@@ -155,6 +155,12 @@ async fn check_server(
     let page = page.ok().flatten();
     let mut reusable = Vec::new();
     if let Some(page) = &page {
+        let shown = app.store.shown_logins(None).await?;
+        let works = |id| {
+            shown
+                .iter()
+                .any(|login| login.id == id && login.problem.is_none())
+        };
         for login in app.store.every_login().await? {
             if (login.own_client()).is_some_and(|client| client.issuer == page.issuer) {
                 reusable.push(Reusable {
@@ -163,6 +169,7 @@ async fn check_server(
                 });
             }
         }
+        reusable.sort_by_key(|login| !works(login.login));
     }
     Ok(Json(Checked {
         url: url.into(),
