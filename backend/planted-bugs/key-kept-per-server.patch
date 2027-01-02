@@ -15,6 +15,6 @@ index ed4fdfc..2757a81 100644
 +        .or_insert_with(|| credential.clone())
 +        .clone();
 +    drop(keys);
-     let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str())
-         .max_json_response_size(longest_answer)
-         .max_sse_event_size(longest_answer)
+     // rmcp would send a call again when the server has ended the session.
+     let mut config = config.reinit_on_expired_session(false);
+     match credential {
