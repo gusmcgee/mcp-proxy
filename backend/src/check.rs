@@ -1,7 +1,7 @@
 use crate::{
     settings::Addresses,
     store::Credential,
-    upstream::{self, Clients, Failure, is_localhost, nothing_answers},
+    upstream::{self, Clients, Failure, Speaks, in_brackets, is_localhost, nothing_answers},
 };
 use rmcp::model::Tool;
 use url::Url;
@@ -10,8 +10,9 @@ pub async fn tools(
     clients: &Clients,
     url: &Url,
     credential: &Credential,
-) -> Result<Vec<Tool>, String> {
-    let tools = upstream::tools(clients, url, credential).await;
+    known: Option<Speaks>,
+) -> Result<(Vec<Tool>, Speaks), String> {
+    let tools = upstream::tools(clients, url, credential, known).await;
     tools.map_err(|failure| why_not(clients, url, credential, &failure))
 }
 
@@ -25,7 +26,8 @@ pub fn why_not(clients: &Clients, url: &Url, credential: &Credential, failure: &
         Failure::InvalidCertificate => "This server's certificate isn't valid, so nothing was sent to it. Check the address.",
         Failure::ServerError(status) => {
             return format!(
-                "This server answers with an error of its own ({status}). Try again when it works."
+                "This server answers with an error of its own{}. Try again when it works.",
+                in_brackets(*status)
             );
         }
         Failure::Silent => "This server didn't answer within 10 seconds. Check that it's running, then try again.",

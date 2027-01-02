@@ -148,11 +148,12 @@ async fn finding_out_if_anything_is_there_takes_no_extra_time() {
         credential: Credential::Open,
         tools_read: true,
         access_version: 0,
+        speaks: None,
     };
 
     let started = Instant::now();
     let (listed, connected) = join!(
-        upstream::tools(&clients, &url, &Credential::Open),
+        upstream::tools(&clients, &url, &Credential::Open, None),
         upstream::connect_for_one_call(&clients, &login),
     );
     assert!(listed.is_err());

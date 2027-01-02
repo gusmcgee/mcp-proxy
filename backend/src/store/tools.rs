@@ -2,7 +2,7 @@ use super::{
     Store,
     logins::{Login, LoginRow},
 };
-use crate::clock;
+use crate::{clock, upstream::Speaks};
 use rmcp::model::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,6 +102,7 @@ impl Store {
         login: i64,
         access_version: i32,
         tools: &[Tool],
+        speaks: Speaks,
     ) -> anyhow::Result<()> {
         let mut names = Vec::new();
         let mut definitions = Vec::new();
@@ -118,12 +119,13 @@ impl Store {
         let saved = sqlx::query(
             "update logins
              set tools_read = true, tools_read_at = $2, problem = nullif(problem, 'no_answer'),
-                 reason = null
+                 reason = null, speaks = $4
              where id = $1 and access_version = $3",
         )
         .bind(login)
         .bind(clock::now())
         .bind(access_version)
+        .bind(speaks)
         .execute(&mut *change)
         .await?;
         if saved.rows_affected() == 0 {
@@ -236,7 +238,7 @@ impl Store {
         }
         let mut rows: Vec<FoundRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note, name, wants_headers,
+                    tools_read_at is not null as tools_read, access_version, note, speaks, name, wants_headers,
                     tool is null as switched_on
              from logins
              join profile_logins on profile_logins.login_id = id

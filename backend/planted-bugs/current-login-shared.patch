@@ -1,12 +1,12 @@
 Must fail: many_calls_at_once
 diff --git a/backend/src/upstream.rs b/backend/src/upstream.rs
-index e8ba26b..cfa0b96 100644
+index ed4fdfc..e1844ed 100644
 --- a/backend/src/upstream.rs
 +++ b/backend/src/upstream.rs
-@@ -112,6 +112,11 @@ async fn open(
-     credential: &Credential,
-     longest_answer: usize,
- ) -> Result<Connection, Failure> {
+@@ -151,6 +151,11 @@ async fn open(
+     version: Speaks,
+     deadline: Instant,
+ ) -> Result<Connection, NotOpened> {
 +    static CURRENT: tokio::sync::Mutex<Credential> =
 +        tokio::sync::Mutex::const_new(Credential::Open);
 +    *CURRENT.lock().await = credential.clone();

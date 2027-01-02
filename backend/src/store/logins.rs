@@ -2,6 +2,7 @@ use super::Store;
 use crate::{
     api::{apps::ProfileLogin, logins},
     signin::oauth::{Client, SignIn},
+    upstream::Speaks,
 };
 use anyhow::Context;
 use reqwest::header::HeaderName;
@@ -21,6 +22,7 @@ pub struct Login {
     pub credential: Credential,
     pub tools_read: bool,
     pub access_version: i32,
+    pub speaks: Option<Speaks>,
 }
 
 impl Login {
@@ -123,6 +125,7 @@ pub(super) struct LoginRow {
     tools_read: bool,
     access_version: i32,
     note: String,
+    speaks: Option<Speaks>,
 }
 
 #[derive(FromRow)]
@@ -273,7 +276,7 @@ impl Store {
     pub async fn saved_login(&self, id: i64) -> anyhow::Result<Option<Login>> {
         let row: Option<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note
+                    tools_read_at is not null as tools_read, access_version, note, speaks
              from logins where id = $1",
         )
         .bind(id)
@@ -285,7 +288,7 @@ impl Store {
     pub async fn every_login(&self) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note
+                    tools_read_at is not null as tools_read, access_version, note, speaks
              from logins order by label",
         )
         .fetch_all(&self.pool)
@@ -296,7 +299,7 @@ impl Store {
     pub async fn logins(&self, profile: &str) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note
+                    tools_read_at is not null as tools_read, access_version, note, speaks
              from logins join profile_logins on login_id = id
              where profile_id = $1 order by label",
         )
@@ -336,7 +339,7 @@ impl Store {
     ) -> anyhow::Result<Vec<Login>> {
         let rows: Vec<LoginRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note
+                    tools_read_at is not null as tools_read, access_version, note, speaks
              from logins
              where (tools_read_at between $2 and $3) is not true
                and ($1 is null or id in (select login_id from profile_logins where profile_id = $1))",
@@ -352,7 +355,7 @@ impl Store {
     pub async fn shown_logins(&self, only: Option<i64>) -> anyhow::Result<Vec<logins::Login>> {
         let rows: Vec<ShownRow> = sqlx::query_as(
             "select id, label, url, url_encrypted, key_encrypted, key_header, sign_in_encrypted,
-                    tools_read_at is not null as tools_read, access_version, note, problem, reason,
+                    tools_read_at is not null as tools_read, access_version, note, speaks, problem, reason,
                     tools_read_at,
                array(select jsonb_build_object(
                        'name', name,
@@ -422,6 +425,7 @@ impl Store {
             note: row.note,
             tools_read: row.tools_read,
             access_version: row.access_version,
+            speaks: row.speaks,
         })
     }
 }
