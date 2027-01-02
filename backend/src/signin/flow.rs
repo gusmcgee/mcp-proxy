@@ -218,11 +218,12 @@ pub async fn finish(
     app.sign_ins.started.use_up(&state)?;
     let goal = started.goal.clone();
     let sign_in = exchange(&app.clients, goal.url(), &started.once, &answer).await;
-    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal)
-        && login.sign_in().is_some()
-    {
+    if let (Err(Wrong::Permissions), Goal::Again(login)) = (&sign_in, &goal) {
         let untried = &started.once.asked.untried;
-        let why = if stop_asking_for(&app.store, login.id, untried).await? {
+        let why = if login.sign_in().is_none() {
+            "This server refuses a permission that was asked for, so nothing was saved. To ask for others, use \
+             \"Sign in with settings\" in the login's menu."
+        } else if stop_asking_for(&app.store, login.id, untried).await? {
             "This server refuses a permission, so nothing was saved. The ones that tools needed since the last sign-in \
              aren't asked for anymore. Sign in again."
         } else {

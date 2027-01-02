@@ -104,7 +104,7 @@ function Row({
           </Button>
         )}
         {isSolvedByAccess && (
-          <Button small onClick={() => setAsking("access")}>
+          <Button small variant={isSolvedBySignIn ? "outline" : "default"} onClick={() => setAsking("access")}>
             {ACCESS[kind].action}
           </Button>
         )}

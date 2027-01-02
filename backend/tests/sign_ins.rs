@@ -753,7 +753,17 @@ async fn a_first_sign_in_that_cant_work_says_what_to_do() {
         .lie(json!({ "resource": { "scopes_supported": ["admin"] } }))
         .await;
     let refused = it.sign_in_again(&notes, "work").await;
-    assert_refused(&refused, "A new login can ask for others");
+    assert_refused(
+        &refused,
+        "use \"Sign in with settings\" in the login's menu",
+    );
+    let settings = json!({ "scopes": "read", "extra": "tenant=a" });
+    let page = go(&it.start_again(&notes, settings).await);
+    assert_eq!(asked(&page, "tenant"), Some("a".into()));
+    let signed_in = it.finish(&press(&page, "work").await).await;
+    let kept = it.keep(&signed_in).await;
+    assert_eq!(kept.message["id"], notes["id"], "{kept:?}");
+    assert_eq!(kept.message["permissions"], json!(["read"]));
 
     let without_page = TestServer::open().await;
     let plain = open_login(&it, "plain", &without_page.url()).await;

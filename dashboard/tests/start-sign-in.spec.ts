@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type * as Api from "../src/api.gen";
 import { fake } from "./fake";
 import { nothingSticksOut } from "./layout";
@@ -226,6 +226,8 @@ for (const [kind, other] of [
     await page.goto("/logins");
     const buttons = row(page, "mail_work").getByRole("button");
     await expect(buttons).toHaveText(["", "Sign in", other]);
+    const look = (one: Locator) => one.evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(await look(button(page, other))).not.toBe(await look(button(page, "Sign in")));
     await button(page, "Sign in").click();
     await expect(row(page, "mail_work").getByRole("alert")).toHaveText(why);
     await expect(button(page, other)).toBeVisible();
@@ -233,19 +235,33 @@ for (const [kind, other] of [
   });
 }
 
-test("a login without a key can sign in with a client ID of its own", async ({ page }) => {
+test("a login without a key can sign in with settings of its own", async ({ page }) => {
   const sent = await start(page, { logins: [{ ...login("mail_work"), kind: "open", problem: null }] });
   await page.goto("/logins");
   await button(page, "More for mail_work").click();
-  await page.getByRole("menuitem", { name: "Sign in with a client ID" }).click();
+  await page.getByRole("menuitem", { name: "Sign in with settings" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toHaveAccessibleName("Sign in to mail_work with a client ID");
+  await expect(dialog).toHaveAccessibleName("Sign in to mail_work with settings");
   await expect(dialog).toContainText(new URL("/signed-in", page.url()).href);
   await field(page, "Client ID").fill("mine");
   await field(page, "Client secret").fill(SECRET);
+  await field(page, "Permissions").fill("read");
+  await field(page, "Parameters").fill("tenant=a");
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await leads(page);
-  expect(sent()).toEqual([[again, { own_client: { id: "mine", secret: SECRET } }]]);
+  const own_client = { id: "mine", secret: SECRET };
+  expect(sent()).toEqual([[again, { own_client, scopes: "read", extra: "tenant=a" }]]);
+});
+
+test("a first sign-in can ask for other permissions without a client ID", async ({ page }) => {
+  const sent = await start(page, { logins: [{ ...login("mail_work"), kind: "open", problem: null }] });
+  await page.goto("/logins");
+  await button(page, "More for mail_work").click();
+  await page.getByRole("menuitem", { name: "Sign in with settings" }).click();
+  await field(page, "Permissions").fill("read");
+  await page.keyboard.press("Enter");
+  await leads(page);
+  expect(sent()).toEqual([[again, { scopes: "read", extra: "" }]]);
 });
 
 test("a login without a key can sign in from its menu", async ({ page }) => {

@@ -193,6 +193,7 @@ export type SignIn = {
 };
 
 export type SignInAgain = {
+  extra?: string | null;
   own_client?: ClientId | null;
   scopes?: string | null;
 };

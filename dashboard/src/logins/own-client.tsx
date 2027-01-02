@@ -15,9 +15,22 @@ export const asOwnClient = ({ from, client, secret }: TypedClient): Api.ClientId
 
 const PLAIN = { autoComplete: "off", autoCapitalize: "none", spellCheck: false };
 
-export const ClientFields = ({ typed: { client, secret }, onTyped, ...props }: Props & { labelBeside?: boolean }) => (
+export const ClientFields = ({
+  typed: { client, secret },
+  onTyped,
+  optional = false,
+  ...props
+}: Props & { labelBeside?: boolean; optional?: boolean }) => (
   <>
-    <Field {...PLAIN} {...props} label="Client ID" value={client} onValue={(client) => onTyped({ client })} required />
+    <Field
+      {...PLAIN}
+      {...props}
+      label="Client ID"
+      hint={optional && "Only if the server needs one of your own."}
+      value={client}
+      onValue={(client) => onTyped({ client })}
+      required={!optional}
+    />
     <Field
       {...props}
       type="password"

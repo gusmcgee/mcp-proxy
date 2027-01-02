@@ -386,9 +386,9 @@ for (const { kind, offers } of [
   { kind: "key" as const, offers: ["Change note", "Change key", "Delete"] },
   {
     kind: "address" as const,
-    offers: ["Change note", "Sign in", "Sign in with a client ID", "Change address", "Delete"],
+    offers: ["Change note", "Sign in", "Sign in with settings", "Change address", "Delete"],
   },
-  { kind: "open" as const, offers: ["Change note", "Sign in", "Sign in with a client ID", "Add key", "Delete"] },
+  { kind: "open" as const, offers: ["Change note", "Sign in", "Sign in with settings", "Add key", "Delete"] },
   {
     kind: "sign_in" as const,
     offers: ["Change note", "Sign in again", "Change client ID", "Change permissions", "Delete"],

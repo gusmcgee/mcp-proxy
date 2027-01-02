@@ -40,6 +40,7 @@ pub struct NewSignIn {
 pub struct SignInAgain {
     own_client: Option<ClientId>,
     scopes: Option<String>,
+    extra: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -106,9 +107,7 @@ async fn start(
 ) -> Result<Json<SignInPage>, Problem> {
     let asked = Asked {
         scopes: each(&new.scopes),
-        extra: form_urlencoded::parse(new.extra.trim().as_bytes())
-            .into_owned()
-            .collect(),
+        extra: pairs(&new.extra),
         ..Asked::default()
     };
     let login = logins::NewLogin {
@@ -150,11 +149,19 @@ async fn start_again(
             ..Asked::default()
         };
     }
+    if let Some(extra) = again.extra {
+        asked.extra = pairs(&extra);
+    }
     go(&app, &headers, Goal::Again(login), again.own_client, asked).await
 }
 
 fn each(scopes: &str) -> Vec<String> {
     scopes.split_whitespace().map(Into::into).collect()
+}
+
+fn pairs(extra: &str) -> Vec<(String, String)> {
+    let pairs = form_urlencoded::parse(extra.trim().as_bytes());
+    pairs.into_owned().collect()
 }
 
 async fn go(
