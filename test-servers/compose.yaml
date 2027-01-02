@@ -75,6 +75,7 @@ services:
 
   localhost:
     network_mode: service:dashboard
+    extra_hosts: !reset []
 
   dashboard:
     ports:
