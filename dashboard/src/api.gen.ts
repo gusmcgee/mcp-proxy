@@ -19,7 +19,7 @@ export type Approval = {
   says: string;
 };
 
-export type CallReason = "silent" | "cut_off" | "server_error" | "unusable" | "app_ended" | "unreachable" | "refused" | "more_access" | "cant_show" | "not_supported" | "nobody_answered" | "not_allowed_anymore" | "own_problem";
+export type CallReason = "silent" | "cut_off" | "server_error" | "unusable" | "too_large" | "app_ended" | "unreachable" | "refused" | "more_access" | "cant_show" | "not_supported" | "nobody_answered" | "not_allowed_anymore" | "own_problem";
 
 export type Calls = {
   calls: Array<SavedCall>;

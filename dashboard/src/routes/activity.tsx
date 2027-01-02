@@ -15,9 +15,7 @@ function Activity() {
   const loaded = useInfiniteQuery(callsQuery(!all));
   const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = loaded;
   const newest = data?.pages[0]?.newest_end;
-  useEffect(() => {
-    if (newest) haveSeen(newest);
-  }, [newest]);
+  useEffect(() => haveSeen(newest), [newest]);
   return (
     <>
       <div className="flex items-center justify-between gap-3 pb-1 pl-[13px]">

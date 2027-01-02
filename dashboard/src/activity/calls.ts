@@ -28,8 +28,8 @@ export const callsQuery = (onlyProblems: boolean) =>
     getNextPageParam: ({ calls, has_older }) => (has_older ? calls.at(-1)!.id : undefined),
   });
 
-export function haveSeen(newest: string) {
-  if (localStorage.getItem(NEWEST_SEEN) === newest) return;
+export function haveSeen(newest?: string | null) {
+  if (!newest || localStorage.getItem(NEWEST_SEEN) === newest) return;
   localStorage.setItem(NEWEST_SEEN, newest);
   void queryClient.invalidateQueries({ queryKey: newsQuery.queryKey });
 }

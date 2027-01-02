@@ -18,6 +18,7 @@ const SENTENCES: Record<CallReason, string> = {
   cut_off: "The connection to the server broke off before its answer came.",
   server_error: "The server answered with an error instead of a result.",
   unusable: "The server's answer couldn't be used.",
+  too_large: "The server's answer was larger than 16 MB. Ask for less at once.",
   app_ended: "The app ended without warning before the answer came.",
   unreachable: "The server couldn't be reached.",
   refused: "The server refused this login.",
