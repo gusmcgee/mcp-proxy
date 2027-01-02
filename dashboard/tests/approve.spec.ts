@@ -174,6 +174,59 @@ test("more than ten tools are only counted until you open their list, so the but
   await expect(names.last()).toBeVisible();
 });
 
+test("an open page shows within ten seconds what the app would get now, and keeps what you did", async ({ page }) => {
+  await page.clock.install();
+  const can_change = Array.from({ length: 11 }, (_, number) => `notes__change_${number}`);
+  const { backend } = await openAsAnApp(page, { approval: { ...approval, can_change } });
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Claude Code (laptop)");
+  await page.getByText("11 tools").click();
+
+  const added = { name: "mail", account: null, problem: null };
+  backend.approval = { ...approval, logins: [...approval.logins, added], can_change: [...can_change, "mail__send"] };
+  await page.clock.runFor(10_000);
+  await expect(page.getByText("mail", { exact: true })).toBeVisible();
+  await expect(page.getByText("mail__send")).toBeVisible();
+  await expect(name).toHaveValue("Claude Code (laptop)");
+
+  backend.approval = { ...approval, logins: [added], can_change: [] };
+  backend.refuse = { "POST /api/approval": [409, "This profile already has an app with this name."] };
+  await button(page, "Approve").click();
+  await expect(page.getByRole("alert")).toHaveText("This profile already has an app with this name.");
+  await expect(page.getByText("maps", { exact: true })).toHaveCount(0);
+
+  backend.refuse = { "GET /api/approval": [422, "This profile is gone."] };
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole("alert")).toHaveText("This profile is gone.");
+  await expect(buttons(page)).toHaveCount(0);
+});
+
+test("a question that was still open when you approved doesn't make the page say that you can't", async ({ page }) => {
+  await page.clock.install();
+  const { backend } = await openAsAnApp(page, { go: ADDRESS_THAT_OPENS_A_PROGRAM });
+  await expect(button(page, "Approve")).toBeEnabled();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("/api/approval?*", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const asked = page.waitForRequest("/api/approval?*");
+  await page.clock.runFor(10_000);
+  await asked;
+  await button(page, "Approve").click();
+  await expect(page.getByRole("status")).toContainText("Approved");
+
+  backend.refuse = { "GET /api/approval": [422, "This request was approved already."] };
+  const answered = page.waitForResponse("/api/approval?*");
+  answer();
+  await answered;
+  await page.clock.runFor(20_000);
+  await expect(page.getByRole("status")).toContainText("Approved");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(backend.requests.filter(({ request }) => request === "GET /api/approval")).toHaveLength(2);
+});
+
 test("a profile without servers says so", async ({ page }) => {
   await openAsAnApp(page, { approval: { ...approval, logins: [] } });
   await expect(page.getByRole("main")).toContainText("the app won't have any tools yet");
